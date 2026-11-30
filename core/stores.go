@@ -400,7 +400,7 @@ func (r *realTaskStore) ParseTasks(ctx context.Context, content string) []featur
 
 func (r *realTaskStore) ToggleTask(ctx context.Context, date string, index int) error {
 	if r.emitEvents {
-		return r.changeWithEvent(ctx, date, index, nil)
+		return r.changeTrackedTask(ctx, date, index, "", nil)
 	}
 	ctx, span := telemetry.StartSpan(ctx)
 	defer span.End()
@@ -445,7 +445,7 @@ func (r *realTaskStore) ToggleTask(ctx context.Context, date string, index int) 
 
 func (r *realTaskStore) SetTaskStatus(ctx context.Context, date string, index int, newState features.TaskState) error {
 	if r.emitEvents {
-		return r.changeWithEvent(ctx, date, index, &newState)
+		return r.changeTrackedTask(ctx, date, index, "", &newState)
 	}
 	ctx, span := telemetry.StartSpan(ctx)
 	defer span.End()

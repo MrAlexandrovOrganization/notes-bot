@@ -1,15 +1,52 @@
 package notifications
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 
+	"notes-bot/internal/automationevents"
+	notes "notes-bot/proto/notes"
 	pb "notes-bot/proto/notifications"
 )
+
+type reminderTaskCore struct {
+	notes.NotesServiceClient
+	requests []*notes.AddTaskOnceRequest
+}
+
+func (c *reminderTaskCore) AddReminderTaskOnce(_ context.Context, request *notes.AddTaskOnceRequest, _ ...grpc.CallOption) (*notes.SuccessResponse, error) {
+	c.requests = append(c.requests, request)
+	if len(c.requests) == 1 {
+		return nil, errors.New("synthetic lost response")
+	}
+	return &notes.SuccessResponse{Success: true}, nil
+}
+
+func TestReminderTaskCreationKeepsOccurrenceIdentityOnRetry(t *testing.T) {
+	core := &reminderTaskCore{}
+	s := &Scheduler{coreStub: core, cfg: &Config{TimezoneOffsetHours: 3, DayStartHour: 5}}
+	reminder := &Reminder{ID: 42, Title: "Synthetic reminder", NextFireAt: utc("2026-11-30 01:00")}
+	_, _, err := s.createReminderTask(t.Context(), reminder)
+	require.Error(t, err)
+	date, id, err := s.createReminderTask(t.Context(), reminder)
+	require.NoError(t, err)
+	require.Equal(t, "29-Nov-2026", date)
+	require.Equal(t, core.requests[0], core.requests[1])
+	require.EqualValues(t, 42, core.requests[1].ReminderId)
+	require.Equal(t, automationevents.ReminderTaskID(core.requests[1].OperationId), id)
+	reminder.NextFireAt = reminder.NextFireAt.Add(24 * time.Hour)
+	nextDate, nextID, err := s.createReminderTask(t.Context(), reminder)
+	require.NoError(t, err)
+	require.Equal(t, "30-Nov-2026", nextDate)
+	require.NotEqual(t, id, nextID)
+}
 
 const tzMoscow = 3 // UTC+3
 

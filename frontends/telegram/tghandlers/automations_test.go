@@ -19,6 +19,7 @@ import (
 
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/telegram/config"
+	"notes-bot/frontends/telegram/resources"
 	"notes-bot/frontends/telegram/tgstates"
 	pb "notes-bot/proto/automation/v1"
 )
@@ -108,6 +109,62 @@ func TestAutomationWizardPersistsTaskIdentityAndDelay(t *testing.T) {
 	require.Equal(t, core.task.ID, client.rule.GetTaskStatus().TaskId)
 	action("save")
 	require.Equal(t, 1, client.saves)
+}
+
+type automationReminders struct {
+	clients.NotificationsService
+	reminder *clients.ReminderInfo
+}
+
+func (n *automationReminders) GetReminder(_ context.Context, id, user int64) (*clients.ReminderInfo, error) {
+	if n.reminder.ID == id && n.reminder.UserID == user {
+		return n.reminder, nil
+	}
+	return nil, nil
+}
+
+func TestReminderAutomationWizardSkipsTaskLookupAndFrequency(t *testing.T) {
+	ctx := t.Context()
+	state := &noteFlowState{}
+	client := &automationClient{}
+	notifications := &automationReminders{reminder: &clients.ReminderInfo{
+		ID: 42, UserID: 101, Title: "<Pay> & file", CreateTask: true,
+	}}
+	transport := &noteFlowHTTP{}
+	b, err := telego.NewBot("123:"+strings.Repeat("a", 35), telego.WithHTTPClient(&http.Client{Transport: transport}), telego.WithDiscardLogger())
+	require.NoError(t, err)
+	app := &App{Automations: client, Notifications: notifications, State: state, Logger: zap.NewNop()}
+	q := &telego.CallbackQuery{Message: &telego.Message{MessageID: 1, Chat: telego.Chat{ID: 101}}}
+	action := func(parts ...string) {
+		t.Helper()
+		require.NoError(t, app.handleAutomationAction(ctx, b, q, 101, append([]string{"automation"}, parts...)))
+	}
+	text := func(value string) {
+		t.Helper()
+		uc, err := state.GetContext(ctx, 101)
+		require.NoError(t, err)
+		automationStateText(app, ctx, b, nil, 101, 101, value, uc)
+	}
+	action("reminder", "42")
+	require.Equal(t, tgstates.StateAutomationStatus, state.value.State)
+	require.Contains(t, transport.forms[len(transport.forms)-1].Get("text"), "&lt;Pay&gt; &amp; file")
+	action("status", "2")
+	action("action", "notify")
+	text("Send a receipt")
+	text("5")
+	require.Equal(t, tgstates.StateAutomationConfirm, state.value.State)
+	confirm := transport.forms[len(transport.forms)-1]
+	require.Contains(t, confirm.Get("text"), resources.AutomationOncePerTask)
+	require.Contains(t, confirm.Get("reply_markup"), "automation:save")
+
+	action("save")
+	require.Equal(t, 1, client.saves)
+	require.EqualValues(t, 42, client.rule.GetReminderTaskStatus().GetReminderId())
+	require.Equal(t, pb.TaskStatus_TASK_STATUS_COMPLETED, client.rule.GetReminderTaskStatus().GetTargetStatus())
+	require.EqualValues(t, 300, client.rule.DelaySeconds)
+	require.Equal(t, "Send a receipt", client.rule.GetNotify().GetText())
+	require.False(t, client.rule.Repeat)
+	require.Nil(t, client.rule.GetTaskStatus())
 }
 func TestAutomationDeliveryUsesSharedLeasePolicy(t *testing.T) {
 	for _, expired := range []bool{false, true} {

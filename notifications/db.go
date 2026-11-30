@@ -194,19 +194,19 @@ func GetDueReminders(ctx context.Context, pool *pgxpool.Pool) ([]*Reminder, erro
 	return result, nil
 }
 
-func UpdateNextFire(ctx context.Context, pool *pgxpool.Pool, reminderID int64, nextFireAt *time.Time) error {
+func UpdateNextFire(ctx context.Context, pool *pgxpool.Pool, reminderID int64, firedAt time.Time, nextFireAt *time.Time) error {
 	ctx, span := telemetry.StartSpan(ctx)
 	defer span.End()
 
 	var err error
 	if nextFireAt == nil {
 		_, err = pool.Exec(ctx,
-			"UPDATE reminders SET is_active = FALSE, last_fired_at = NOW() WHERE id = $1",
-			reminderID)
+			"UPDATE reminders SET is_active = FALSE, last_fired_at = NOW() WHERE id = $1 AND next_fire_at = $2 AND is_active",
+			reminderID, firedAt)
 	} else {
 		_, err = pool.Exec(ctx,
-			"UPDATE reminders SET next_fire_at = $1, last_fired_at = NOW() WHERE id = $2",
-			*nextFireAt, reminderID)
+			"UPDATE reminders SET next_fire_at = $1, last_fired_at = NOW() WHERE id = $2 AND next_fire_at = $3 AND is_active",
+			*nextFireAt, reminderID, firedAt)
 	}
 	if err != nil {
 		return fmt.Errorf("update next fire: %w", err)

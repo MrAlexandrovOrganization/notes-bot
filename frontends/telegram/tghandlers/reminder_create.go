@@ -332,7 +332,7 @@ func (a *App) finalizeReminderFromUpdate(ctx context.Context, tgBot *telego.Bot,
 		log.Error("list reminders", zap.Error(err))
 		reminders = nil // fallback to empty list
 	}
-	kb := tgkeyboards.RemindersList(reminders, 0)
+	kb := tgkeyboards.RemindersList(reminders, 0, a.Automations != nil)
 
 	var msgText tgfmt.HTML
 	if result != nil {

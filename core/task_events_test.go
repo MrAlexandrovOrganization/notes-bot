@@ -18,8 +18,79 @@ import (
 
 	"notes-bot/core/features"
 	"notes-bot/internal/automationevents"
+	"notes-bot/internal/taskidentity"
 	pb "notes-bot/proto/automation/v1"
+	notespb "notes-bot/proto/notes"
 )
+
+func TestReminderTaskIdentitySurvivesRetriesAndStatusChanges(t *testing.T) {
+	setupNotesEnv(t)
+	ctx := t.Context()
+	notes := &realNoteStore{}
+	tasks := &realTaskStore{emitEvents: true}
+	srv := NewNotesServer(nil, notes, nil, tasks)
+	req := &notespb.AddTaskOnceRequest{
+		Date: "12-Nov-2026", TaskText: "Pay recurring bill", OperationId: "reminder:42:1", ReminderId: 42,
+	}
+	require.NoError(t, notes.EnsureNote(ctx, req.Date))
+	require.NoError(t, tasks.AddTask(ctx, req.Date, req.TaskText))
+	_, err := srv.AddReminderTaskOnce(ctx, req)
+	require.NoError(t, err)
+	id := automationevents.ReminderTaskID(req.OperationId)
+	later := proto.Clone(req).(*notespb.AddTaskOnceRequest)
+	later.OperationId = "reminder:42:2"
+	_, err = srv.AddReminderTaskOnce(ctx, later)
+	require.NoError(t, err)
+
+	statusRequest := &notespb.SetTaskStatusRequest{
+		Date: req.Date, TaskId: id, TaskIndex: -1, Status: notespb.TaskStatus_TASK_STATUS_COMPLETED,
+	}
+	_, err = srv.SetTaskStatus(ctx, statusRequest)
+	require.NoError(t, err)
+	_, err = srv.AddReminderTaskOnce(ctx, req)
+	require.NoError(t, err)
+	_, err = srv.SetTaskStatus(ctx, statusRequest)
+	require.NoError(t, err)
+
+	wrongReminder := proto.Clone(req).(*notespb.AddTaskOnceRequest)
+	wrongReminder.ReminderId++
+	_, err = srv.AddReminderTaskOnce(ctx, wrongReminder)
+	require.Equal(t, codes.AlreadyExists, status.Code(err))
+	wrongReminder.ReminderId = 0
+	_, err = srv.AddReminderTaskOnce(ctx, wrongReminder)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	_, err = srv.AddTaskOnce(ctx, wrongReminder)
+	require.Equal(t, codes.AlreadyExists, status.Code(err))
+
+	list, err := srv.GetTasks(ctx, &notespb.DateRequest{Date: req.Date})
+	require.NoError(t, err)
+	require.Len(t, list.Tasks, 3)
+	require.Equal(t, notespb.TaskState_TASK_STATE_PENDING, list.Tasks[0].State)
+	require.Equal(t, id, list.Tasks[1].Id)
+	require.Equal(t, req.TaskText, list.Tasks[1].Text)
+	require.Equal(t, notespb.TaskState_TASK_STATE_COMPLETED, list.Tasks[1].State)
+	require.NotEqual(t, id, list.Tasks[2].Id)
+	require.Equal(t, notespb.TaskState_TASK_STATE_PENDING, list.Tasks[2].State)
+	note, err := srv.GetNote(ctx, &notespb.DateRequest{Date: req.Date})
+	require.NoError(t, err)
+	require.NotContains(t, note.Content, taskidentity.TaskMarkerPrefix)
+
+	require.NoError(t, tasks.SetTaskStatus(ctx, req.Date, 1, features.TaskStatePending))
+	_, err = srv.SetTaskStatus(ctx, statusRequest)
+	require.NoError(t, err)
+	events, err := (&TaskEventsServer{Enabled: true}).ReadEvents(ctx, &pb.ReadEventsRequest{})
+	require.NoError(t, err)
+	require.Len(t, events.Events, 3)
+	for i, event := range events.Events {
+		change := event.GetTaskStatusChanged()
+		require.Equal(t, id, change.TaskId)
+		require.Equal(t, req.ReminderId, change.ReminderId)
+		require.EqualValues(t, i+1, change.Revision)
+	}
+	statusRequest.TaskId = uuid.NewString()
+	_, err = srv.SetTaskStatus(ctx, statusRequest)
+	require.Equal(t, codes.NotFound, status.Code(err))
+}
 
 func TestTaskEventsIdentityAndAcknowledgement(t *testing.T) {
 	daily := setupNotesEnv(t)

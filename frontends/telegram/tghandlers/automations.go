@@ -69,6 +69,24 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 			return err
 		}
 		return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationChoose), tgkeyboards.AutomationTasks(d.Choices, 0))
+	case "reminder":
+		id, err := strconv.ParseInt(arg, 10, 64)
+		if err != nil || id <= 0 || a.Notifications == nil {
+			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationReminderMissing), tgkeyboards.AutomationCancel())
+		}
+		reminder, err := a.Notifications.GetReminder(ctx, id, user)
+		if err != nil && status.Code(err) != codes.NotFound {
+			return err
+		}
+		if !reminder.CanAutomate() {
+			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationReminderMissing), tgkeyboards.AutomationCancel())
+		}
+		d := tgstates.AutomationDraft{ReminderID: id, TaskTitle: reminder.Title, RequestID: uuid.NewString()}
+		if err = set(tgstates.StateAutomationStatus, d); err != nil {
+			return err
+		}
+		text := resources.AutomationReminderSource(reminder.Title) + "\n\n" + resources.AutomationStatusPrompt
+		return replyToCallback(ctx, b, q, tgfmt.Escape(text), tgkeyboards.AutomationStatuses())
 	case "tasks":
 		if uc.State != tgstates.StateAutomationTask {
 			return nil
@@ -151,15 +169,18 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 		if err = set(tgstates.StateAutomationConfirm, d); err != nil {
 			return err
 		}
-		return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationConfirm(d.TaskTitle, d.Date, d.TargetStatus, d.DelaySeconds/60, d.Text, d.TaskText, d.Repeat)), tgkeyboards.GeoKeyboard(tgkeyboards.GeoButton(resources.GeoSave, "automation:save"), tgkeyboards.GeoButton(resources.GeoCancel, "automation:list:0")))
+		return replyToCallback(ctx, b, q, tgfmt.Escape(automationConfirmation(d)), tgkeyboards.AutomationSave())
 	case "save":
 		if uc.State != tgstates.StateAutomationConfirm {
 			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.GeoStale), tgkeyboards.AutomationCancel())
 		}
 		d := uc.AutomationDraft
-		rule := &pb.Rule{
-			Trigger:      &pb.Rule_TaskStatus{TaskStatus: &pb.TaskTrigger{Date: d.Date, TaskId: d.TaskID, TargetStatus: pb.TaskStatus(d.TargetStatus)}},
-			DelaySeconds: d.DelaySeconds, Repeat: d.Repeat,
+		rule := &pb.Rule{DelaySeconds: d.DelaySeconds}
+		if d.ReminderID != 0 {
+			rule.Trigger = &pb.Rule_ReminderTaskStatus{ReminderTaskStatus: &pb.ReminderTaskTrigger{ReminderId: d.ReminderID, TargetStatus: pb.TaskStatus(d.TargetStatus)}}
+		} else {
+			rule.Trigger = &pb.Rule_TaskStatus{TaskStatus: &pb.TaskTrigger{Date: d.Date, TaskId: d.TaskID, TargetStatus: pb.TaskStatus(d.TargetStatus)}}
+			rule.Repeat = d.Repeat
 		}
 		if d.Text != "" {
 			rule.Action = &pb.Rule_Notify{Notify: &pb.NotifyAction{Text: d.Text}}
@@ -168,6 +189,9 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 			rule.CreateTask = &pb.CreateTaskAction{Text: d.TaskText}
 		}
 		_, err := a.Automations.CreateRule(ctx, &pb.CreateRuleRequest{UserId: user, RequestId: d.RequestID, Rule: rule})
+		if d.ReminderID != 0 && status.Code(err) == codes.NotFound {
+			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationReminderMissing), tgkeyboards.AutomationCancel())
+		}
 		if err != nil {
 			return err
 		}
@@ -184,8 +208,17 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 			if strconv.FormatInt(r.Id, 10) != arg {
 				continue
 			}
-			t := r.GetTaskStatus()
-			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationConfirm(r.TaskTitle, t.Date, int32(t.TargetStatus), r.DelaySeconds/60, r.GetNotify().GetText(), r.GetCreateTask().GetText(), r.Repeat)), tgkeyboards.GeoKeyboard(tgkeyboards.GeoButton(resources.GeoDelete, "automation:confirmdelete:"+arg), tgkeyboards.GeoButton(resources.GeoBack, "automation:list:0")))
+			d := tgstates.AutomationDraft{
+				TaskTitle: r.TaskTitle, DelaySeconds: r.DelaySeconds, Repeat: r.Repeat,
+				Text: r.GetNotify().GetText(), TaskText: r.GetCreateTask().GetText(),
+			}
+			if reminder := r.GetReminderTaskStatus(); reminder != nil {
+				d.ReminderID, d.TargetStatus = reminder.GetReminderId(), int32(reminder.GetTargetStatus())
+			} else {
+				task := r.GetTaskStatus()
+				d.Date, d.TargetStatus = task.GetDate(), int32(task.GetTargetStatus())
+			}
+			return replyToCallback(ctx, b, q, tgfmt.Escape(automationConfirmation(d)), tgkeyboards.GeoKeyboard(tgkeyboards.GeoButton(resources.GeoDelete, "automation:confirmdelete:"+arg), tgkeyboards.GeoButton(resources.GeoBack, "automation:list:0")))
 		}
 		return nil
 	case "confirmdelete":
@@ -264,6 +297,9 @@ func automationStateText(a *App, ctx context.Context, b *telego.Bot, _ *telego.U
 			next = tgstates.StateAutomationRepeat
 			prompt = resources.AutomationRepeatPrompt
 			kb = tgkeyboards.AutomationFrequency()
+			if d.ReminderID != 0 {
+				next, prompt, kb = tgstates.StateAutomationConfirm, automationConfirmation(d), tgkeyboards.AutomationSave()
+			}
 		}
 	}
 	if prompt == "" {
@@ -272,6 +308,10 @@ func automationStateText(a *App, ctx context.Context, b *telego.Bot, _ *telego.U
 		return
 	}
 	a.replyToStateMessage(ctx, b, chat, user, tgfmt.Escape(prompt), kb)
+}
+
+func automationConfirmation(d tgstates.AutomationDraft) string {
+	return resources.AutomationConfirm(d.TaskTitle, d.Date, d.TargetStatus, d.DelaySeconds/60, d.Text, d.TaskText, d.Repeat, d.ReminderID != 0)
 }
 func (a *App) RunAutomationDeliveries(ctx context.Context, b *telego.Bot) {
 	if a.Automations == nil {

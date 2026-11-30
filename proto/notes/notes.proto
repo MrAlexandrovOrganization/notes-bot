@@ -19,6 +19,7 @@ service NotesService {
   rpc TrackTask(TrackTaskRequest) returns (TaskResponse);
   rpc AddTask(AddTaskRequest) returns (SuccessResponse);
   rpc AddTaskOnce(AddTaskOnceRequest) returns (SuccessResponse);
+  rpc AddReminderTaskOnce(AddTaskOnceRequest) returns (SuccessResponse);
   rpc AppendToNote(AppendRequest) returns (SuccessResponse);
   rpc AppendToNoteByPath(AppendByPathRequest) returns (SuccessResponse);
   rpc ListDirectory(ListDirectoryRequest) returns (ListDirectoryResponse);
@@ -89,6 +90,8 @@ message SetTaskStatusRequest {
   string date = 1;
   int32 task_index = 2;
   TaskStatus status = 3;
+  // When set, resolves the task by permanent ID, regardless of its index.
+  string task_id = 4;
 }
 
 message AddTaskRequest {
@@ -100,6 +103,7 @@ message AddTaskOnceRequest {
   string date = 1;
   string task_text = 2;
   string operation_id = 3;
+  int64 reminder_id = 4;
 }
 
 message AppendRequest {

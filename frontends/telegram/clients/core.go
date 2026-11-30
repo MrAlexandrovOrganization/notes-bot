@@ -134,6 +134,13 @@ func (c *CoreClient) SetTaskStatus(ctx context.Context, date string, taskIndex i
 	return resp.Success, nil
 }
 
+func (c *CoreClient) CompleteTaskByID(ctx context.Context, date, taskID string) (bool, error) {
+	resp, err := c.stub.SetTaskStatus(ctx, &pb.SetTaskStatusRequest{
+		Date: date, TaskIndex: -1, TaskId: taskID, Status: pb.TaskStatus_TASK_STATUS_COMPLETED,
+	})
+	return resp.GetSuccess(), err
+}
+
 func (c *CoreClient) AddTask(ctx context.Context, date, taskText string) (bool, error) {
 	resp, err := c.stub.AddTask(ctx, &pb.AddTaskRequest{Date: date, TaskText: taskText})
 	if err != nil {

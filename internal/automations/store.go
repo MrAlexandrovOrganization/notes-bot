@@ -35,7 +35,18 @@ func (s *Store) Create(ctx context.Context, user int64, request string, r *pb.Ru
 		return err
 	}
 	hash := sha256.Sum256(canonical)
-	trigger := r.GetTaskStatus()
+	var subject string
+	var target pb.TaskStatus
+	repeat := r.Repeat
+	if trigger := r.GetReminderTaskStatus(); trigger != nil {
+		subject = automationevents.ReminderSubject(trigger.ReminderId)
+		target = trigger.TargetStatus
+		repeat = true // The rule stays armed for future tasks.
+	} else {
+		trigger := r.GetTaskStatus()
+		subject = automationevents.Subject(trigger.Date, trigger.TaskId)
+		target = trigger.TargetStatus
+	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -47,7 +58,7 @@ func (s *Store) Create(ctx context.Context, user int64, request string, r *pb.Ru
 	var saved []byte
 	var id int64
 	var armed bool
-	if err = tx.QueryRow(ctx, query("create_rule"), user, request, data, hash[:], automationevents.TaskStatusChangedType, automationevents.Subject(trigger.Date, trigger.TaskId), trigger.TargetStatus, r.DelaySeconds, r.Repeat).Scan(&id, &armed, &saved); err != nil {
+	if err = tx.QueryRow(ctx, query("create_rule"), user, request, data, hash[:], automationevents.TaskStatusChangedType, subject, target, r.DelaySeconds, repeat).Scan(&id, &armed, &saved); err != nil {
 		return err
 	}
 	stored := new(pb.Rule)
@@ -123,7 +134,7 @@ func (s *Store) Ingest(ctx context.Context, e *pb.Event, now time.Time) error {
 	if _, err = tx.Exec(ctx, query("inbox_add"), e.Source, e.Id, e.Subject, change.Revision, hash[:], raw, at); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, query("matching"), e.Type, e.Subject, change.After, at)
+	rows, err := tx.Query(ctx, query("matching"), e.Type, e.Subject, change.After, at, automationevents.ReminderSubject(change.ReminderId))
 	if err != nil {
 		return err
 	}
@@ -154,6 +165,15 @@ func (s *Store) Ingest(ctx context.Context, e *pb.Event, now time.Time) error {
 		expiry := due.Add(24 * time.Hour)
 		if !expiry.After(now) {
 			continue
+		}
+		if r.GetReminderTaskStatus() != nil {
+			tag, err := tx.Exec(ctx, query("record_reminder_task"), m.id, change.TaskId)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				continue
+			}
 		}
 		if notify := r.GetNotify(); notify != nil {
 			if _, err = tx.Exec(ctx, query("enqueue"), m.id, e.Source, e.Id, m.user, notify.Text, due, expiry); err != nil {

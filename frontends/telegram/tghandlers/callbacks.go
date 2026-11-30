@@ -2,6 +2,7 @@ package tghandlers
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"runtime/debug"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/mymmrac/telego"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -450,6 +452,19 @@ func (a *App) handleReminderAction(ctx context.Context, tgBot *telego.Bot, query
 				dateStr = parts[4]
 			}
 			a.HandleReminderDone(ctx, tgBot, query, userID, reminderID, createTaskFlag, dateStr)
+		}
+
+	case "done_task":
+		if len(parts) == 4 {
+			rawID, err := base64.RawURLEncoding.DecodeString(parts[3])
+			if err != nil {
+				return nil
+			}
+			id, err := uuid.FromBytes(rawID)
+			if err != nil {
+				return nil
+			}
+			return a.completeReminderTask(ctx, tgBot, query, parts[2], id.String())
 		}
 
 	case "postpone_date":

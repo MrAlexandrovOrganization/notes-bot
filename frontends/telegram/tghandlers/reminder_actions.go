@@ -3,6 +3,7 @@ package tghandlers
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/mymmrac/telego"
 	"go.uber.org/zap"
@@ -46,7 +47,7 @@ func (a *App) HandleMenuNotifications(ctx context.Context, tgBot *telego.Bot, qu
 	}
 
 	page := uc.ReminderListPage
-	kb := tgkeyboards.RemindersList(reminders, page)
+	kb := tgkeyboards.RemindersList(reminders, page, a.Automations != nil)
 	replyToCallback(ctx, tgBot, query, reminderListText(reminders, page, a.Cfg.TimezoneOffsetHours), &kb)
 	log.Info("user opened reminders", zap.Int64("user_id", userID))
 }
@@ -64,7 +65,7 @@ func (a *App) HandleReminderPage(ctx context.Context, tgBot *telego.Bot, query *
 		replyToCallback(ctx, tgBot, query, tgfmt.Escape("❌ Ошибка при загрузке напоминаний."), nil)
 		return
 	}
-	kb := tgkeyboards.RemindersList(reminders, page)
+	kb := tgkeyboards.RemindersList(reminders, page, a.Automations != nil)
 	replyToCallback(ctx, tgBot, query, reminderListText(reminders, page, a.Cfg.TimezoneOffsetHours), &kb)
 }
 
@@ -88,7 +89,7 @@ func (a *App) HandleReminderDelete(ctx context.Context, tgBot *telego.Bot, query
 		log.Error("list reminders", zap.Error(err))
 		reminders = nil // fallback to empty list
 	}
-	kb := tgkeyboards.RemindersList(reminders, 0)
+	kb := tgkeyboards.RemindersList(reminders, 0, a.Automations != nil)
 	var text tgfmt.HTML
 	if len(reminders) > 0 {
 		text = tgfmt.Raw("Напоминание удалено.\n\n") + reminderListText(reminders, 0, a.Cfg.TimezoneOffsetHours)
@@ -141,10 +142,33 @@ func (a *App) HandleReminderDone(ctx context.Context, tgBot *telego.Bot, query *
 
 func acknowledgedReminderText(title string) tgfmt.HTML {
 	return tgfmt.Join(
-		tgfmt.Escape("🔔 Напоминание: "),
+		tgfmt.Escape(resources.ReminderNoticePrefix),
 		tgfmt.Blockquote(tgfmt.Escape(title)),
 		tgfmt.Raw("\n\n✅ Принято!"),
 	)
+}
+
+func (a *App) completeReminderTask(ctx context.Context, b *telego.Bot, q *telego.CallbackQuery, date, taskID string) error {
+	message, ok := q.Message.(*telego.Message)
+	if !ok || message == nil {
+		return nil
+	}
+	completer, ok := a.Core.(clients.IdentifiedTaskService)
+	if !ok {
+		_ = sendText(ctx, b, message.Chat.ID, tgfmt.Escape(resources.ReminderTaskCompletionError), nil, true)
+		return nil
+	}
+	done, err := completer.CompleteTaskByID(ctx, date, taskID)
+	if err != nil || !done {
+		applog.With(ctx, a.Logger).Warn("complete reminder task", zap.Error(err))
+		_ = sendText(ctx, b, message.Chat.ID, tgfmt.Escape(resources.ReminderTaskCompletionError), nil, true)
+		return nil
+	}
+	text := tgfmt.Join(tgfmt.Escape(message.Text), tgfmt.Raw("\n\n✅ Принято!"))
+	if title, ok := strings.CutPrefix(message.Text, resources.ReminderNoticePrefix); ok {
+		text = acknowledgedReminderText(strings.TrimPrefix(title, "\n"))
+	}
+	return replyToCallback(ctx, b, q, text, nil)
 }
 
 // HandleReminderReject dismisses the current reminder firing without affecting the schedule.
@@ -192,7 +216,7 @@ func (a *App) HandleReminderCancel(ctx context.Context, tgBot *telego.Bot, query
 		log.Error("list reminders", zap.Error(err))
 		reminders = nil // fallback to empty list
 	}
-	kb := tgkeyboards.RemindersList(reminders, 0)
+	kb := tgkeyboards.RemindersList(reminders, 0, a.Automations != nil)
 	var text tgfmt.HTML
 	if len(reminders) == 0 {
 		text = tgfmt.Raw("🔔 Уведомления:\n\nНапоминаний пока нет.")

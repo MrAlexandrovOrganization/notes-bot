@@ -127,6 +127,7 @@ type AutomationDraft struct {
 	RequestID           string             `json:"request_id"`
 	Choices             []AutomationChoice `json:"choices"`
 	TaskID              string             `json:"task_id"`
+	ReminderID          int64              `json:"reminder_id,omitempty"`
 	TaskTitle           string             `json:"task_title"`
 	TargetStatus        int32              `json:"target_status"`
 	Text                string             `json:"text"`

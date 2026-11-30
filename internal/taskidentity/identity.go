@@ -8,27 +8,43 @@ import (
 
 const TaskMarkerPrefix = "<!-- notes-bot:task:"
 
-var taskMarker = regexp.MustCompile(`\s+<!-- notes-bot:task:([0-9a-f-]{36}):([0-9]+):([0-9a-f-]{36}|-) -->$`)
+var taskMarker = regexp.MustCompile(`\s+<!-- notes-bot:task:([0-9a-f-]{36}):([0-9]+):([0-9a-f-]{36}|-)(?::reminder:([1-9][0-9]{0,18}))? -->$`)
+
+type Identity struct {
+	ID         string
+	Revision   uint64
+	EventID    string
+	ReminderID int64
+}
 
 // TaskIdentity is internal metadata; it never becomes the displayed task title.
-func TaskIdentity(line string) (id string, revision uint64, eventID string) {
+func TaskIdentity(line string) Identity {
 	m := taskMarker.FindStringSubmatch(line)
 	if m == nil {
-		return "", 0, ""
+		return Identity{}
 	}
-	revision, _ = strconv.ParseUint(m[2], 10, 64)
-	eventID = m[3]
+	revision, _ := strconv.ParseUint(m[2], 10, 64)
+	eventID := m[3]
 	if eventID == "-" {
 		eventID = ""
 	}
-	return m[1], revision, eventID
+	reminderID, err := strconv.ParseInt(m[4], 10, 64)
+	if err != nil {
+		reminderID = 0
+	}
+	return Identity{ID: m[1], Revision: revision, EventID: eventID, ReminderID: reminderID}
 }
 func StripTaskIdentity(line string) string { return taskMarker.ReplaceAllString(line, "") }
-func WithTaskIdentity(line, id string, revision uint64, eventID string) string {
+func WithTaskIdentity(line string, identity Identity) string {
+	eventID := identity.EventID
 	if eventID == "" {
 		eventID = "-"
 	}
-	return strings.TrimRight(StripTaskIdentity(line), " \t") + " " + TaskMarkerPrefix + id + ":" + strconv.FormatUint(revision, 10) + ":" + eventID + " -->"
+	marker := TaskMarkerPrefix + identity.ID + ":" + strconv.FormatUint(identity.Revision, 10) + ":" + eventID
+	if identity.ReminderID > 0 {
+		marker += ":reminder:" + strconv.FormatInt(identity.ReminderID, 10)
+	}
+	return strings.TrimRight(StripTaskIdentity(line), " \t") + " " + marker + " -->"
 }
 
 // Visible removes internal identity stamps from user-facing note content.

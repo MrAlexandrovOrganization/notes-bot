@@ -37,6 +37,7 @@ type ReminderEvent struct {
 	ReminderID int64  `json:"reminder_id"`
 	CreateTask bool   `json:"create_task"`
 	TodayDate  string `json:"today_date"`
+	TaskID     string `json:"task_id,omitempty"`
 	IsActive   bool   `json:"is_active"`
 }
 

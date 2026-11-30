@@ -32,6 +32,8 @@ message TaskStatusChanged {
   TaskStatus before = 4;
   TaskStatus after = 5;
   uint64 revision = 6;
+  // Zero for tasks created outside scheduled reminders.
+  int64 reminder_id = 7;
 }
 
 // The source owns the meaning of each versioned event type and stable subject.
@@ -62,6 +64,10 @@ message TaskTrigger {
   string task_id = 2;
   TaskStatus target_status = 3;
 }
+message ReminderTaskTrigger {
+  int64 reminder_id = 1;
+  TaskStatus target_status = 2;
+}
 message NotifyAction {
   string text = 1;
 }
@@ -72,6 +78,7 @@ message Rule {
   int64 id = 1;
   oneof trigger {
     TaskTrigger task_status = 2;
+    ReminderTaskTrigger reminder_task_status = 9;
   }
   oneof action {
     NotifyAction notify = 3;

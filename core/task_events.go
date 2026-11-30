@@ -29,7 +29,10 @@ import (
 	pb "notes-bot/proto/notes"
 )
 
-var errTaskIndex = errors.New("invalid task index")
+var (
+	errTaskIndex    = errors.New("invalid task index")
+	errTaskNotFound = errors.New("task not found")
+)
 
 type taskIntent struct {
 	BeforeHash string          `json:"before_hash"`
@@ -128,6 +131,9 @@ func recoverTaskIntent(ctx context.Context, path string) error {
 					return errors.New("duplicate task id")
 				}
 				found = true
+				if task.ReminderID != change.ReminderId {
+					return errors.New("task recovery reminder conflict")
+				}
 				if task.Revision == change.Revision && task.LastEventID == e.Id {
 					applied = true
 				} else if task.Revision != change.Revision-1 || featureTaskStatus(task.State) != change.Before {
@@ -177,10 +183,12 @@ func validateTaskIDs(tasks []features.Task) error {
 }
 func markTask(content string, t features.Task, id string, revision uint64, event string) string {
 	lines := strings.Split(content, "\n")
-	lines[t.LineNumber-1] = taskidentity.WithTaskIdentity(lines[t.LineNumber-1], id, revision, event)
+	lines[t.LineNumber-1] = taskidentity.WithTaskIdentity(lines[t.LineNumber-1], taskidentity.Identity{
+		ID: id, Revision: revision, EventID: event, ReminderID: t.ReminderID,
+	})
 	return strings.Join(lines, "\n")
 }
-func (r *realTaskStore) changeWithEvent(ctx context.Context, date string, index int, target *features.TaskState) error {
+func (r *realTaskStore) changeTrackedTask(ctx context.Context, date string, index int, taskID string, target *features.TaskState) error {
 	path, err := dailyNotePath(ctx, date)
 	if err != nil {
 		return err
@@ -201,6 +209,18 @@ func (r *realTaskStore) changeWithEvent(ctx context.Context, date string, index 
 	if err = validateTaskIDs(tasks); err != nil {
 		return err
 	}
+	if taskID != "" {
+		index = -1
+		for i, task := range tasks {
+			if task.ID == taskID {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return errTaskNotFound
+		}
+	}
 	if index < 0 || index >= len(tasks) {
 		return errTaskIndex
 	}
@@ -219,6 +239,17 @@ func (r *realTaskStore) changeWithEvent(ctx context.Context, date string, index 
 	if next == task.State {
 		return nil
 	}
+	updated, err := features.SetTaskStatusContent(ctx, string(content), index, next)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !r.emitEvents {
+		return writeFileAtomic(path, []byte(updated), info.Mode().Perm())
+	}
 	if task.Revision >= math.MaxInt64 {
 		return errors.New("task revision exhausted")
 	}
@@ -226,16 +257,21 @@ func (r *realTaskStore) changeWithEvent(ctx context.Context, date string, index 
 	if id == "" {
 		id = uuid.NewString()
 	}
-	updated, err := features.SetTaskStatusContent(ctx, string(content), index, next)
-	if err != nil {
-		return err
-	}
 	eventID := uuid.NewString()
 	revision := task.Revision + 1
 	updated = markTask(updated, task, id, revision, eventID)
 	carrier := propagation.MapCarrier{}
 	otel.GetTextMapPropagator().Inject(ctx, carrier)
-	e := &apb.Event{Id: eventID, Source: automationevents.CoreSource, Type: automationevents.TaskStatusChangedType, Subject: automationevents.Subject(date, id), OccurredAt: timestamppb.Now(), Traceparent: carrier["traceparent"], Tracestate: carrier["tracestate"], Data: &apb.Event_TaskStatusChanged{TaskStatusChanged: &apb.TaskStatusChanged{Date: date, TaskId: id, Title: automationevents.TaskLabel(task.Text), Before: featureTaskStatus(task.State), After: featureTaskStatus(next), Revision: revision}}}
+	e := &apb.Event{
+		Id: eventID, Source: automationevents.CoreSource, Type: automationevents.TaskStatusChangedType,
+		Subject: automationevents.Subject(date, id), OccurredAt: timestamppb.Now(),
+		Traceparent: carrier["traceparent"], Tracestate: carrier["tracestate"],
+		Data: &apb.Event_TaskStatusChanged{TaskStatusChanged: &apb.TaskStatusChanged{
+			Date: date, TaskId: id, Title: automationevents.TaskLabel(task.Text),
+			Before: featureTaskStatus(task.State), After: featureTaskStatus(next),
+			Revision: revision, ReminderId: task.ReminderID,
+		}},
+	}
 	eventJSON, err := protojson.Marshal(e)
 	if err != nil {
 		return err
@@ -248,10 +284,6 @@ func (r *realTaskStore) changeWithEvent(ctx context.Context, date string, index 
 	if err = writeFileAtomic(taskIntentPath(path), raw, 0600); err != nil {
 		return err
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
 	if err = writeFileAtomic(path, []byte(updated), info.Mode().Perm()); err != nil {
 		return err
 	}
@@ -259,6 +291,10 @@ func (r *realTaskStore) changeWithEvent(ctx context.Context, date string, index 
 }
 func (r *realTaskStore) ToggleTaskAtomically(ctx context.Context, date string, index int) error {
 	return r.ToggleTask(ctx, date, index)
+}
+
+func (r *realTaskStore) SetTaskStatusByID(ctx context.Context, date, id string, target features.TaskState) error {
+	return r.changeTrackedTask(ctx, date, 0, id, &target)
 }
 func (r *realTaskStore) TrackTask(ctx context.Context, date string, index int, expected string) (features.Task, error) {
 	if !r.emitEvents {

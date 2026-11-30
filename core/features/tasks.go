@@ -24,6 +24,7 @@ type Task struct {
 	ID          string
 	Revision    uint64
 	LastEventID string
+	ReminderID  int64
 	Text        string
 	State       TaskState
 	Index       int
@@ -64,7 +65,7 @@ func ParseTasks(ctx context.Context, content string) []Task {
 
 	for i, line := range lines {
 		stripped := strings.TrimSpace(line)
-		id, revision, eventID := taskidentity.TaskIdentity(stripped)
+		identity := taskidentity.TaskIdentity(stripped)
 		stripped = taskidentity.StripTaskIdentity(stripped)
 
 		taskText := ""
@@ -92,11 +93,14 @@ func ParseTasks(ctx context.Context, content string) []Task {
 		}
 
 		tasks = append(tasks, Task{
-			Text: taskText,
-			ID:   id, Revision: revision, LastEventID: eventID,
-			State:      state,
-			Index:      taskIndex,
-			LineNumber: lineOffset + i,
+			Text:        taskText,
+			ID:          identity.ID,
+			Revision:    identity.Revision,
+			LastEventID: identity.EventID,
+			ReminderID:  identity.ReminderID,
+			State:       state,
+			Index:       taskIndex,
+			LineNumber:  lineOffset + i,
 		})
 
 		taskIndex++
@@ -125,7 +129,7 @@ func SetTaskStatusContent(ctx context.Context, content string, taskIndex int, ne
 	}
 
 	line := lines[lineIdx]
-	id, revision, eventID := taskidentity.TaskIdentity(line)
+	identity := taskidentity.TaskIdentity(line)
 	line = taskidentity.StripTaskIdentity(line)
 
 	var newLine string
@@ -181,8 +185,8 @@ func SetTaskStatusContent(ctx context.Context, content string, taskIndex int, ne
 		return "", fmt.Errorf("invalid task state: %d", newState)
 	}
 
-	if id != "" {
-		newLine = taskidentity.WithTaskIdentity(newLine, id, revision, eventID)
+	if identity.ID != "" {
+		newLine = taskidentity.WithTaskIdentity(newLine, identity)
 	}
 	lines[lineIdx] = newLine
 	return strings.Join(lines, "\n"), nil

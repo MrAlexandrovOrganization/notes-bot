@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"notes-bot/frontends/telegram/clients"
+	"notes-bot/frontends/telegram/resources"
 )
 
 // --- MainMenu ---
@@ -37,7 +38,7 @@ func TestMainMenu_IgnoresArgument(t *testing.T) {
 // --- ReminderNotification ---
 
 func TestReminderNotification_WithTask(t *testing.T) {
-	kb := ReminderNotification(42, true, "01-Mar-2026")
+	kb := ReminderNotification(42, true, "01-Mar-2026", "")
 	var cbs []string
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
@@ -52,7 +53,7 @@ func TestReminderNotification_WithTask(t *testing.T) {
 }
 
 func TestReminderNotification_WithoutTask(t *testing.T) {
-	kb := ReminderNotification(42, false, "")
+	kb := ReminderNotification(42, false, "", "")
 	var cbs []string
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
@@ -69,7 +70,7 @@ func TestReminderNotification_WithoutTask(t *testing.T) {
 
 func TestReminderNotification_CreateTaskFalseEmptyDate(t *testing.T) {
 	// createTask=true but todayDate="" → falls back to "reminder:done:ID:0"
-	kb := ReminderNotification(7, true, "")
+	kb := ReminderNotification(7, true, "", "")
 	var cbs []string
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
@@ -84,7 +85,7 @@ func TestReminderNotification_CreateTaskFalseEmptyDate(t *testing.T) {
 // --- RemindersList ---
 
 func TestRemindersList_Empty(t *testing.T) {
-	kb := RemindersList(nil, 0)
+	kb := RemindersList(nil, 0, false)
 	var cbs []string
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
@@ -103,7 +104,7 @@ func TestRemindersList_WithReminders(t *testing.T) {
 		{ID: 1, Title: "Morning standup"},
 		{ID: 2, Title: "Evening review"},
 	}
-	kb := RemindersList(reminders, 0)
+	kb := RemindersList(reminders, 0, false)
 	var deleteCbs []string
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
@@ -116,9 +117,33 @@ func TestRemindersList_WithReminders(t *testing.T) {
 	assert.Contains(t, deleteCbs, "reminder:delete:2")
 }
 
+func TestRemindersListOffersAutomationForEligibleReminder(t *testing.T) {
+	reminders := []*clients.ReminderInfo{
+		{ID: 1, Title: "Pay bill", CreateTask: true},
+		{ID: 2, Title: "Read message"},
+		{ID: 3, Title: "Legacy\nreminder", CreateTask: true},
+	}
+	for _, enabled := range []bool{true, false} {
+		keyboard := RemindersList(reminders, 0, enabled)
+		var callbacks []string
+		for _, row := range keyboard.InlineKeyboard {
+			for _, button := range row {
+				if button.Text == resources.AutomationSetupReminder {
+					callbacks = append(callbacks, button.CallbackData)
+				}
+			}
+		}
+		if enabled {
+			require.Equal(t, []string{"automation:reminder:1"}, callbacks)
+		} else {
+			require.Empty(t, callbacks)
+		}
+	}
+}
+
 func TestRemindersList_LongTitleTruncated(t *testing.T) {
 	longTitle := strings.Repeat("X", 50)
-	kb := RemindersList([]*clients.ReminderInfo{{ID: 1, Title: longTitle}}, 0)
+	kb := RemindersList([]*clients.ReminderInfo{{ID: 1, Title: longTitle}}, 0, false)
 	for _, row := range kb.InlineKeyboard {
 		for _, btn := range row {
 			if strings.Contains(btn.Text, "🔔") {
@@ -135,7 +160,7 @@ func TestRemindersList_Pagination(t *testing.T) {
 		reminders[i] = &clients.ReminderInfo{ID: int64(i + 1), Title: fmt.Sprintf("R%d", i+1)}
 	}
 
-	kb0 := RemindersList(reminders, 0)
+	kb0 := RemindersList(reminders, 0, false)
 	var nextCbs []string
 	for _, row := range kb0.InlineKeyboard {
 		for _, btn := range row {
@@ -153,7 +178,7 @@ func TestRemindersList_SecondPage(t *testing.T) {
 		reminders[i] = &clients.ReminderInfo{ID: int64(i + 1), Title: fmt.Sprintf("R%d", i+1)}
 	}
 
-	kb1 := RemindersList(reminders, 1)
+	kb1 := RemindersList(reminders, 1, false)
 	var prevCbs []string
 	for _, row := range kb1.InlineKeyboard {
 		for _, btn := range row {

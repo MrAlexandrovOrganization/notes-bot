@@ -79,3 +79,8 @@ var _ SearchService = (*SearchClient)(nil)
 type TrackedTaskService interface {
 	TrackTask(context.Context, string, int, string) (*Task, error)
 }
+
+// IdentifiedTaskService changes a task's status by ID under Core's note lock.
+type IdentifiedTaskService interface {
+	CompleteTaskByID(ctx context.Context, date, taskID string) (bool, error)
+}

@@ -58,6 +58,7 @@ func (a *App) renderReminders(w http.ResponseWriter, r *http.Request, formError 
 			Title:        rem.Title,
 			ScheduleType: scheduleLabel(rem.ScheduleType),
 			NextFireAt:   timeutil.FormatLocalTime(rem.NextFireAt, a.Cfg.TimezoneOffsetHours),
+			CanAutomate:  a.Automations != nil && rem.CanAutomate(),
 		}
 	}
 	a.render(w, r, views.Reminders(views.RemindersData{

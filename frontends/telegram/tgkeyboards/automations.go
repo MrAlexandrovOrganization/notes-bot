@@ -20,6 +20,9 @@ func AutomationRules(rules []*pb.Rule, page int) *telego.InlineKeyboardMarkup {
 	var rows [][]telego.InlineKeyboardButton
 	for _, r := range rules[page*size : min(len(rules), (page+1)*size)] {
 		label := r.TaskTitle
+		if r.GetReminderTaskStatus() != nil {
+			label = resources.AutomationReminderSource(label)
+		}
 		if !r.Armed {
 			label = "✓ " + label
 		}
@@ -64,4 +67,8 @@ func AutomationActions() *telego.InlineKeyboardMarkup {
 }
 func AutomationFrequency() *telego.InlineKeyboardMarkup {
 	return GeoKeyboard(GeoButton(resources.AutomationOnce, "automation:repeat:once"), GeoButton(resources.AutomationRepeat, "automation:repeat:always"), GeoButton(resources.GeoCancel, "automation:list:0"))
+}
+
+func AutomationSave() *telego.InlineKeyboardMarkup {
+	return GeoKeyboard(GeoButton(resources.GeoSave, "automation:save"), GeoButton(resources.GeoCancel, "automation:list:0"))
 }

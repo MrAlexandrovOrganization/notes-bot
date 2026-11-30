@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"notes-bot/internal/grpcutil"
+	"notes-bot/internal/taskactions"
 	apb "notes-bot/proto/automation/v1"
 	geopb "notes-bot/proto/georeminders/v1"
 	pb "notes-bot/proto/notifications"
@@ -23,6 +24,10 @@ type ReminderInfo struct {
 	NextFireAt   time.Time
 	IsActive     bool
 	CreateTask   bool
+}
+
+func (r *ReminderInfo) CanAutomate() bool {
+	return r != nil && r.CreateTask && taskactions.ValidTitle(r.Title)
 }
 
 type NotificationsClient struct {

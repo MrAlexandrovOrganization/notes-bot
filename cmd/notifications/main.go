@@ -119,7 +119,7 @@ func main() {
 		logger.Warn("failed to register active reminders gauge", zap.Error(err))
 	}
 
-	scheduler := notifications.NewScheduler(ctx, pool, cfg)
+	scheduler := notifications.NewScheduler(ctx, pool, cfg, autoEnabled)
 	schedulerDone := make(chan struct{})
 	go func() {
 		defer close(schedulerDone)
@@ -132,6 +132,7 @@ func main() {
 	}
 
 	grpcServer := grpcutil.NewServer(logger)
+	reminderServer := notifications.NewNotificationsServer(pool, cfg)
 	var actionWorkers sync.WaitGroup
 	var core notespb.NotesServiceClient
 	var events apb.CoreEventsServiceClient
@@ -156,7 +157,7 @@ func main() {
 		if err := autoStore.RegisterMetrics(); err != nil {
 			logger.Warn("automation metrics unavailable")
 		}
-		autoServer := &automations.Server{Store: autoStore, Owner: owner, Core: core, Events: events}
+		autoServer := &automations.Server{Store: autoStore, Owner: owner, Core: core, Events: events, Reminders: reminderServer}
 		actionWorkers.Go(func() {
 			taskactions.Run(ctx, core, autoStore.TaskQueue(), "automation", owner, func() { logger.Warn("automation task action failed; retry retained") })
 		})
@@ -205,7 +206,7 @@ func main() {
 	} else {
 		close(geoDone)
 	}
-	pb.RegisterNotificationsServiceServer(grpcServer, notifications.NewNotificationsServer(pool, cfg))
+	pb.RegisterNotificationsServiceServer(grpcServer, reminderServer)
 	grpcutil.RegisterHealth(grpcServer)
 
 	go func() {

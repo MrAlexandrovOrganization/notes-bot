@@ -17,6 +17,13 @@ const TaskStatusChangedType = "notes.task.status_changed.v1"
 const CoreSource = "notes-core"
 
 func Subject(date, id string) string { return "task/" + date + "/" + id }
+
+func ReminderSubject(id int64) string { return fmt.Sprintf("reminder/%d", id) }
+
+func ReminderTaskID(operationID string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("notes-bot:reminder-task:"+operationID)).String()
+}
+
 func ValidStatus(s pb.TaskStatus) bool {
 	return s >= pb.TaskStatus_TASK_STATUS_PENDING && s <= pb.TaskStatus_TASK_STATUS_REJECTED
 }
@@ -28,7 +35,7 @@ func Validate(e *pb.Event) error {
 		return errors.New("invalid event id")
 	}
 	t := e.GetTaskStatusChanged()
-	if t == nil || t.Revision == 0 || t.Revision > math.MaxInt64 || !ValidStatus(t.Before) || !ValidStatus(t.After) || t.Before == t.After {
+	if t == nil || t.Revision == 0 || t.Revision > math.MaxInt64 || t.ReminderId < 0 || !ValidStatus(t.Before) || !ValidStatus(t.After) || t.Before == t.After {
 		return errors.New("invalid task transition")
 	}
 	if _, err := time.Parse("02-Jan-2006", t.Date); err != nil {

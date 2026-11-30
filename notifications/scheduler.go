@@ -3,6 +3,7 @@ package notifications
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -19,10 +20,13 @@ import (
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"notes-bot/internal/applog"
+	"notes-bot/internal/automationevents"
 	"notes-bot/internal/kafkacarrier"
+	"notes-bot/internal/taskactions"
 	"notes-bot/internal/telemetry"
 	"notes-bot/internal/timeutil"
 	pb "notes-bot/proto/notes"
@@ -195,17 +199,18 @@ func paramIntSlice(params map[string]any, key string, def []int) []int {
 }
 
 type Scheduler struct {
-	pool     *pgxpool.Pool
-	producer *kafka.Writer
-	cfg      *Config
-	metrics  *notifMetrics
+	pool               *pgxpool.Pool
+	producer           *kafka.Writer
+	cfg                *Config
+	metrics            *notifMetrics
+	automationsEnabled bool
 
 	mu       sync.Mutex
 	coreConn *grpc.ClientConn
 	coreStub pb.NotesServiceClient
 }
 
-func NewScheduler(ctx context.Context, pool *pgxpool.Pool, cfg *Config) *Scheduler {
+func NewScheduler(ctx context.Context, pool *pgxpool.Pool, cfg *Config, automationsEnabled bool) *Scheduler {
 	_, span := telemetry.StartSpan(ctx)
 	defer span.End()
 
@@ -216,10 +221,11 @@ func NewScheduler(ctx context.Context, pool *pgxpool.Pool, cfg *Config) *Schedul
 		AllowAutoTopicCreation: true,
 	}
 	return &Scheduler{
-		pool:     pool,
-		producer: w,
-		cfg:      cfg,
-		metrics:  newNotifMetrics(),
+		pool:               pool,
+		producer:           w,
+		cfg:                cfg,
+		metrics:            newNotifMetrics(),
+		automationsEnabled: automationsEnabled,
 	}
 }
 
@@ -288,12 +294,35 @@ func (s *Scheduler) addTaskToToday(ctx context.Context, title, todayDate string)
 	}
 }
 
+func (s *Scheduler) createReminderTask(ctx context.Context, r *Reminder) (date, id string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	stub := s.getCoreStub(ctx)
+	if stub == nil {
+		return "", "", errors.New("core task service unavailable")
+	}
+	// Both the operation key and the note date stay fixed across retries.
+	operationID := fmt.Sprintf("reminder:%d:%d", r.ID, r.NextFireAt.UnixMicro())
+	date = timeutil.TodayDateAt(r.NextFireAt, s.cfg.TimezoneOffsetHours, s.cfg.DayStartHour)
+	resp, err := stub.AddReminderTaskOnce(ctx, &pb.AddTaskOnceRequest{
+		Date: date, TaskText: r.Title, OperationId: operationID, ReminderId: r.ID,
+	})
+	if err != nil {
+		return "", "", err
+	}
+	if !resp.GetSuccess() {
+		return "", "", errors.New("core did not confirm the task write")
+	}
+	return date, automationevents.ReminderTaskID(operationID), nil
+}
+
 type reminderEvent struct {
 	UserID     int64  `json:"user_id"`
 	Title      string `json:"title"`
 	ReminderID int64  `json:"reminder_id"`
 	CreateTask bool   `json:"create_task"`
 	TodayDate  string `json:"today_date"`
+	TaskID     string `json:"task_id,omitempty"`
 	IsActive   bool   `json:"is_active"`
 }
 
@@ -368,8 +397,10 @@ func (s *Scheduler) tick(ctx context.Context) {
 		return
 	}
 
-	// Resolve today's date once — used by all reminders that need CreateTask.
-	todayDate := s.getTodayDateStr(ctx)
+	// Preserve the firing day's date for the legacy reminder path.
+	dateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	todayDate := s.getTodayDateStr(dateCtx)
+	cancel()
 
 	g, gCtx := errgroup.WithContext(ctx)
 	for _, r := range due {
@@ -379,6 +410,16 @@ func (s *Scheduler) tick(ctx context.Context) {
 				return nil
 			}
 
+			taskDate, taskID := todayDate, ""
+			if s.automationsEnabled && r.CreateTask && taskactions.ValidTitle(r.Title) {
+				var err error
+				taskDate, taskID, err = s.createReminderTask(gCtx, r)
+				if err != nil {
+					log.Warn("reminder task write failed, keeping reminder due for retry",
+						zap.Int64("id", r.ID), zap.String("code", status.Code(err).String()))
+					return nil
+				}
+			}
 			// Publish BEFORE advancing next_fire: if Kafka is unavailable the
 			// reminder stays due and fires again on the next tick
 			// (at-least-once delivery).
@@ -387,7 +428,8 @@ func (s *Scheduler) tick(ctx context.Context) {
 				Title:      r.Title,
 				ReminderID: r.ID,
 				CreateTask: r.CreateTask,
-				TodayDate:  todayDate,
+				TodayDate:  taskDate,
+				TaskID:     taskID,
 				IsActive:   r.IsActive,
 			}); err != nil {
 				log.Error("publish failed, keeping reminder due for retry",
@@ -397,12 +439,12 @@ func (s *Scheduler) tick(ctx context.Context) {
 				return nil
 			}
 
-			if r.CreateTask {
+			if r.CreateTask && taskID == "" {
 				s.addTaskToToday(gCtx, r.Title, todayDate)
 			}
 
 			nextFire := ComputeNextFire(gCtx, r.ScheduleType, r.ScheduleParams, time.Now().UTC(), s.cfg.TimezoneOffsetHours)
-			if err := UpdateNextFire(gCtx, s.pool, r.ID, nextFire); err != nil {
+			if err := UpdateNextFire(gCtx, s.pool, r.ID, r.NextFireAt, nextFire); err != nil {
 				log.Error("update next fire", zap.Int64("id", r.ID), zap.Error(err))
 			}
 

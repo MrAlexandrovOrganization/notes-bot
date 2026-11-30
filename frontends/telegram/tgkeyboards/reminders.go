@@ -1,22 +1,29 @@
 package tgkeyboards
 
 import (
+	"encoding/base64"
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/mymmrac/telego"
 	tu "github.com/mymmrac/telego/telegoutil"
 
 	"notes-bot/frontends/telegram/clients"
+	"notes-bot/frontends/telegram/resources"
 )
 
 const remindersPerPage = 5
 
 // ReminderNotification builds the action keyboard attached to a fired reminder message.
-func ReminderNotification(reminderID int64, createTask bool, todayDate string) telego.InlineKeyboardMarkup {
+func ReminderNotification(reminderID int64, createTask bool, todayDate, taskID string) telego.InlineKeyboardMarkup {
 	doneCB := fmt.Sprintf("reminder:done:%d:0", reminderID)
 	if createTask && todayDate != "" {
-		doneCB = fmt.Sprintf("reminder:done:%d:1:%s", reminderID, todayDate)
+		if id, err := uuid.Parse(taskID); err == nil {
+			doneCB = "reminder:done_task:" + todayDate + ":" + base64.RawURLEncoding.EncodeToString(id[:])
+		} else if taskID == "" {
+			doneCB = fmt.Sprintf("reminder:done:%d:1:%s", reminderID, todayDate)
+		}
 	}
 	return *tu.InlineKeyboard(
 		tu.InlineKeyboardRow(
@@ -30,7 +37,7 @@ func ReminderNotification(reminderID int64, createTask bool, todayDate string) t
 	)
 }
 
-func RemindersList(reminders []*clients.ReminderInfo, page int) telego.InlineKeyboardMarkup {
+func RemindersList(reminders []*clients.ReminderInfo, page int, canAutomate bool) telego.InlineKeyboardMarkup {
 	total := len(reminders)
 	totalPages := (total + remindersPerPage - 1) / remindersPerPage
 	if totalPages == 0 {
@@ -54,6 +61,9 @@ func RemindersList(reminders []*clients.ReminderInfo, page int) telego.InlineKey
 			tu.InlineKeyboardButton("🔔 "+label).WithCallbackData("reminder:noop"),
 			tu.InlineKeyboardButton("🗑").WithCallbackData(fmt.Sprintf("reminder:delete:%d", r.ID)),
 		))
+		if canAutomate && r.CanAutomate() {
+			rows = append(rows, GeoButton(resources.AutomationSetupReminder, fmt.Sprintf("automation:reminder:%d", r.ID)))
+		}
 	}
 
 	if totalPages > 1 {

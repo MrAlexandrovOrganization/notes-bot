@@ -38,6 +38,14 @@ const (
 	CreateTaskDisabled        = "⬜ Создавать задачу"
 )
 
+const (
+	AutomationSetupReminder     = "Настроить автоматизацию"
+	AutomationReminderMissing   = "Напоминание с созданием задачи недоступно."
+	AutomationOncePerTask       = "Один раз для каждой созданной задачи"
+	ReminderTaskCompletionError = "Не удалось завершить задачу из напоминания."
+	ReminderNoticePrefix        = "🔔 Напоминание: "
+)
+
 func AutomationStatus(state int32) string {
 	switch state {
 	case 2:
@@ -48,10 +56,19 @@ func AutomationStatus(state int32) string {
 		return "возвращена к выполнению"
 	}
 }
-func AutomationConfirm(title, date string, state, minutes int32, notification, task string, repeat bool) string {
+func AutomationReminderSource(title string) string {
+	return fmt.Sprintf("Задача из напоминания «%s»", title)
+}
+
+func AutomationConfirm(title, date string, state, minutes int32, notification, task string, repeat, fromReminder bool) string {
+	source := fmt.Sprintf("задача «%s» (%s)", title, date)
 	frequency := AutomationOnce
 	if repeat {
 		frequency = AutomationRepeat
+	}
+	if fromReminder {
+		source = fmt.Sprintf("задача из напоминания «%s»", title)
+		frequency = AutomationOncePerTask
 	}
 	actions := ""
 	if notification != "" {
@@ -60,7 +77,7 @@ func AutomationConfirm(title, date string, state, minutes int32, notification, t
 	if task != "" {
 		actions += "\n" + AutomationCreateTask + " — " + task
 	}
-	return fmt.Sprintf("⚡ Когда задача «%s» (%s) будет %s\n\nОжидание — %d мин.%s\nПовторение — %s", title, date, AutomationStatus(state), minutes, actions, frequency)
+	return fmt.Sprintf("⚡ Когда %s будет %s\n\nОжидание — %d мин.%s\nПовторение — %s", source, AutomationStatus(state), minutes, actions, frequency)
 }
 func AutomationExecution(title string, state, kind string, attempts int32, due string) string {
 	label := map[string]string{"pending": "запланировано", "sending": "выполняется", "sent": "выполнено", "expired": "срок истёк", "cancelled": "отменено"}[state]

@@ -18,14 +18,20 @@ import (
 	"notes-bot/internal/taskactions"
 	pb "notes-bot/proto/automation/v1"
 	notes "notes-bot/proto/notes"
+	notifications "notes-bot/proto/notifications"
 )
+
+type ReminderReader interface {
+	GetReminder(context.Context, *notifications.GetReminderRequest) (*notifications.ReminderResponse, error)
+}
 
 type Server struct {
 	pb.UnimplementedAutomationsServiceServer
-	Store  *Store
-	Owner  int64
-	Core   notes.NotesServiceClient
-	Events pb.CoreEventsServiceClient
+	Store     *Store
+	Owner     int64
+	Core      notes.NotesServiceClient
+	Events    pb.CoreEventsServiceClient
+	Reminders ReminderReader
 }
 
 func (s *Server) authorize(user int64) error {
@@ -44,18 +50,21 @@ func safeError(err error) error {
 	return status.Error(codes.Unavailable, "automations temporarily unavailable")
 }
 func validateRule(r *pb.Rule) error {
-	if r == nil || r.GetTaskStatus() == nil || (r.GetNotify() == nil && r.GetCreateTask() == nil) {
+	if r == nil || (r.GetNotify() == nil && r.GetCreateTask() == nil) {
 		return status.Error(codes.InvalidArgument, "task trigger and at least one action required")
 	}
-	t := r.GetTaskStatus()
-	if _, err := time.Parse("02-Jan-2006", t.Date); err != nil {
-		return status.Error(codes.InvalidArgument, "invalid task date")
-	}
-	if _, err := uuid.Parse(t.TaskId); err != nil {
-		return status.Error(codes.InvalidArgument, "invalid task id")
-	}
-	if !automationevents.ValidStatus(t.TargetStatus) {
-		return status.Error(codes.InvalidArgument, "invalid target status")
+	if t := r.GetTaskStatus(); t != nil {
+		if _, err := time.Parse("02-Jan-2006", t.Date); err != nil {
+			return status.Error(codes.InvalidArgument, "invalid task date")
+		}
+		if _, err := uuid.Parse(t.TaskId); err != nil {
+			return status.Error(codes.InvalidArgument, "invalid task id")
+		}
+		if !automationevents.ValidStatus(t.TargetStatus) {
+			return status.Error(codes.InvalidArgument, "invalid target status")
+		}
+	} else if t := r.GetReminderTaskStatus(); t == nil || t.ReminderId <= 0 || !automationevents.ValidStatus(t.TargetStatus) || r.Repeat {
+		return status.Error(codes.InvalidArgument, "invalid reminder task trigger")
 	}
 	if notify := r.GetNotify(); notify != nil {
 		notify.Text = strings.TrimSpace(notify.Text)
@@ -86,27 +95,57 @@ func (s *Server) CreateRule(ctx context.Context, r *pb.CreateRuleRequest) (*pb.C
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	tasks, err := s.Core.GetTasks(ctx, &notes.DateRequest{Date: r.Rule.GetTaskStatus().Date})
-	if err != nil {
-		return nil, safeError(err)
+	if err := s.resolveRuleSource(ctx, r.UserId, r.Rule); err != nil {
+		return nil, err
 	}
-	found := false
-	for _, t := range tasks.Tasks {
-		if t.Id == r.Rule.GetTaskStatus().TaskId {
-			if found {
-				return nil, status.Error(codes.FailedPrecondition, "duplicate task identity")
-			}
-			found = true
-			r.Rule.TaskTitle = automationevents.TaskLabel(t.Text)
-		}
-	}
-	if !found {
-		return nil, status.Error(codes.NotFound, "tracked task not found")
-	}
-	if err = s.Store.Create(ctx, r.UserId, r.RequestId, r.Rule); errors.Is(err, pgx.ErrNoRows) {
+	err := s.Store.Create(ctx, r.UserId, r.RequestId, r.Rule)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, status.Error(codes.FailedPrecondition, "request conflict or rule limit reached")
 	}
 	return &pb.CreateRuleResponse{Rule: r.Rule}, safeError(err)
+}
+
+func (s *Server) resolveRuleSource(ctx context.Context, user int64, r *pb.Rule) error {
+	if trigger := r.GetReminderTaskStatus(); trigger != nil {
+		if s.Reminders == nil {
+			return status.Error(codes.Unavailable, "reminders temporarily unavailable")
+		}
+		resp, err := s.Reminders.GetReminder(ctx, &notifications.GetReminderRequest{UserId: user, ReminderId: trigger.ReminderId})
+		if status.Code(err) == codes.NotFound {
+			return status.Error(codes.NotFound, "reminder not found")
+		}
+		if err != nil {
+			return safeError(err)
+		}
+		reminder := resp.GetReminder()
+		if reminder.GetId() != trigger.ReminderId || reminder.GetUserId() != user {
+			return status.Error(codes.NotFound, "reminder not found")
+		}
+		if !reminder.GetCreateTask() || !taskactions.ValidTitle(reminder.GetTitle()) {
+			return status.Error(codes.FailedPrecondition, "reminder does not create a trackable task")
+		}
+		r.TaskTitle = automationevents.TaskLabel(reminder.Title)
+		return nil
+	}
+	trigger := r.GetTaskStatus()
+	tasks, err := s.Core.GetTasks(ctx, &notes.DateRequest{Date: trigger.Date})
+	if err != nil {
+		return safeError(err)
+	}
+	found := false
+	for _, t := range tasks.Tasks {
+		if t.Id == trigger.TaskId {
+			if found {
+				return status.Error(codes.FailedPrecondition, "duplicate task identity")
+			}
+			found = true
+			r.TaskTitle = automationevents.TaskLabel(t.Text)
+		}
+	}
+	if !found {
+		return status.Error(codes.NotFound, "tracked task not found")
+	}
+	return nil
 }
 func (s *Server) ListRules(ctx context.Context, r *pb.ListRulesRequest) (*pb.ListRulesResponse, error) {
 	if err := s.authorize(r.GetUserId()); err != nil {

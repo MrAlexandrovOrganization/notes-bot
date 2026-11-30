@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -337,6 +338,27 @@ func (s *NotesServer) SetTaskStatus(ctx context.Context, req *pb.SetTaskStatusRe
 		newState = features.TaskStateRejected
 	default:
 		return nil, status.Error(codes.InvalidArgument, "invalid task status")
+	}
+
+	if taskID := req.GetTaskId(); taskID != "" {
+		id, parseErr := uuid.Parse(taskID)
+		if parseErr != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid task id")
+		}
+		store, ok := s.tasks.(interface {
+			SetTaskStatusByID(context.Context, string, string, features.TaskState) error
+		})
+		if !ok {
+			return nil, status.Error(codes.Unimplemented, "task identity lookup unavailable")
+		}
+		err = store.SetTaskStatusByID(ctx, req.Date, id.String(), newState)
+		if errors.Is(err, errTaskNotFound) || errors.Is(err, fs.ErrNotExist) {
+			return nil, status.Error(codes.NotFound, "task not found")
+		}
+		if err != nil {
+			return nil, status.Error(codes.Internal, "task transition failed")
+		}
+		return &pb.SuccessResponse{Success: true}, nil
 	}
 
 	if err := s.tasks.SetTaskStatus(ctx, req.Date, int(req.TaskIndex), newState); err != nil {

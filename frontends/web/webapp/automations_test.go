@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc"
 
 	"notes-bot/frontends/telegram/clients"
+	"notes-bot/frontends/telegram/resources"
 	pb "notes-bot/proto/automation/v1"
 )
 
@@ -34,10 +35,11 @@ func (c *webAutomationCore) TrackTask(_ context.Context, _ string, index int, ex
 type webAutomationClient struct {
 	pb.AutomationsServiceClient
 	created *pb.CreateRuleRequest
+	rules   []*pb.Rule
 }
 
 func (c *webAutomationClient) ListRules(context.Context, *pb.ListRulesRequest, ...grpc.CallOption) (*pb.ListRulesResponse, error) {
-	return &pb.ListRulesResponse{}, nil
+	return &pb.ListRulesResponse{Rules: c.rules}, nil
 }
 func (c *webAutomationClient) ListExecutions(context.Context, *pb.ListExecutionsRequest, ...grpc.CallOption) (*pb.ListExecutionsResponse, error) {
 	return &pb.ListExecutionsResponse{}, nil
@@ -84,4 +86,60 @@ func TestWebAutomationFormAndOwnerScope(t *testing.T) {
 	require.Equal(t, "File report", auto.created.Rule.GetCreateTask().GetText())
 	form.Set("minutes", "-1")
 	require.Equal(t, http.StatusBadRequest, request("POST", "/automations", form, true).Code)
+}
+
+func TestWebReminderCardConfiguresAutomationBeforeTaskExists(t *testing.T) {
+	a := testApp(t)
+	a.Cfg.RootID = 101
+	a.Notifications = &fakeNotifications{reminders: []*clients.ReminderInfo{
+		{ID: 42, Title: "<Pay> & file", CreateTask: true},
+		{ID: 43, Title: "Read message"},
+	}}
+	auto := &webAutomationClient{}
+	a.Automations = auto
+	router := a.NewRouter()
+	cookie := &http.Cookie{Name: sessionCookieName, Value: a.signSession(newSessionID(), time.Now().Add(time.Hour))}
+	request := func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	const setupPath = "/automations?reminder=42"
+	card := request(http.MethodGet, "/reminders", nil)
+	require.Equal(t, http.StatusOK, card.Code)
+	require.Contains(t, card.Body.String(), setupPath)
+	require.Contains(t, card.Body.String(), resources.AutomationSetupReminder)
+	require.NotContains(t, card.Body.String(), "/automations?reminder=43")
+
+	page := request(http.MethodGet, setupPath, nil)
+	require.Equal(t, http.StatusOK, page.Code)
+	require.Contains(t, page.Body.String(), "&lt;Pay&gt; &amp; file")
+	require.Contains(t, page.Body.String(), `name="reminder_id" value="42"`)
+	require.Contains(t, page.Body.String(), resources.AutomationOncePerTask)
+	require.NotContains(t, page.Body.String(), `name="repeat"`)
+	require.Equal(t, http.StatusNotFound, request(http.MethodGet, "/automations?reminder=43", nil).Code)
+	require.Equal(t, http.StatusNotFound, request(http.MethodGet, "/automations?reminder=44", nil).Code)
+
+	form := url.Values{"reminder_id": {"42"}, "request_id": {uuid.NewString()}, "status": {"3"}, "task_text": {"Follow up"}, "minutes": {"10"}, "repeat": {"yes"}}
+	saved := request(http.MethodPost, "/automations", form)
+	require.Equal(t, http.StatusSeeOther, saved.Code)
+	require.EqualValues(t, 101, auto.created.UserId)
+	rule := auto.created.Rule
+	require.EqualValues(t, 42, rule.GetReminderTaskStatus().GetReminderId())
+	require.Equal(t, pb.TaskStatus_TASK_STATUS_REJECTED, rule.GetReminderTaskStatus().GetTargetStatus())
+	require.EqualValues(t, 600, rule.DelaySeconds)
+	require.Equal(t, "Follow up", rule.GetCreateTask().GetText())
+	require.False(t, rule.Repeat)
+	require.Nil(t, rule.GetTaskStatus())
+
+	rule.Armed = true
+	rule.TaskTitle = "<Pay> & file"
+	auto.rules = []*pb.Rule{rule}
+	list := request(http.MethodGet, setupPath, nil)
+	require.Equal(t, http.StatusOK, list.Code)
+	require.Contains(t, list.Body.String(), " — отклонена")
 }

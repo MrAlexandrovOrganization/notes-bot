@@ -7,6 +7,7 @@ import (
 	"go.uber.org/zap"
 
 	"notes-bot/frontends/telegram/bot"
+	"notes-bot/frontends/telegram/resources"
 	"notes-bot/frontends/telegram/tgfmt"
 	"notes-bot/frontends/telegram/tgkeyboards"
 )
@@ -15,9 +16,9 @@ import (
 // for each fired reminder. The returned func is safe to pass to bot.RunKafkaConsumer.
 func (a *App) MakeReminderHandler(tgBot *telego.Bot) func(context.Context, bot.ReminderEvent) error {
 	return func(ctx context.Context, ev bot.ReminderEvent) error {
-		kb := tgkeyboards.ReminderNotification(ev.ReminderID, ev.CreateTask, ev.TodayDate)
+		kb := tgkeyboards.ReminderNotification(ev.ReminderID, ev.CreateTask, ev.TodayDate, ev.TaskID)
 		text := tgfmt.Join(
-			tgfmt.Escape("🔔 Напоминание: "),
+			tgfmt.Escape(resources.ReminderNoticePrefix),
 			tgfmt.Blockquote(tgfmt.Escape(ev.Title)),
 		)
 		if err := sendText(ctx, tgBot, ev.UserID, text, &kb, false); err != nil {

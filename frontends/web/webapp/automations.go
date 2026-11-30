@@ -44,16 +44,39 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	date, err := a.resolveDate(ctx, r)
-	if err != nil {
-		http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
-		return
-	}
-	data := views.AutomationsData{Date: date, RequestID: uuid.NewString()}
-	data.Tasks, err = a.Core.GetTasks(ctx, date)
-	if err != nil {
-		http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
-		return
+	data := views.AutomationsData{RequestID: uuid.NewString()}
+	if raw := r.URL.Query().Get("reminder"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 || r.URL.Query().Get("task") != "" {
+			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
+			return
+		}
+		if a.Notifications == nil {
+			http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
+			return
+		}
+		reminder, err := a.Notifications.GetReminder(ctx, id, a.Cfg.RootID)
+		if err != nil && status.Code(err) != codes.NotFound {
+			http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
+			return
+		}
+		if !reminder.CanAutomate() {
+			http.Error(w, resources.AutomationReminderMissing, http.StatusNotFound)
+			return
+		}
+		data.Reminder = reminder
+	} else {
+		date, err := a.resolveDate(ctx, r)
+		if err != nil {
+			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
+			return
+		}
+		data.Date = date
+		data.Tasks, err = a.Core.GetTasks(ctx, date)
+		if err != nil {
+			http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
+			return
+		}
 	}
 	out, err := a.Automations.ListRules(ctx, &pb.ListRulesRequest{UserId: a.Cfg.RootID})
 	if err != nil {
@@ -122,9 +145,17 @@ func (a *App) handleCreateAutomation(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	rule := &pb.Rule{
-		Trigger:      &pb.Rule_TaskStatus{TaskStatus: &pb.TaskTrigger{Date: r.FormValue("date"), TaskId: r.FormValue("task_id"), TargetStatus: pb.TaskStatus(state)}},
-		DelaySeconds: int32(minutes * 60), Repeat: r.FormValue("repeat") == "yes",
+	rule := &pb.Rule{DelaySeconds: int32(minutes * 60)}
+	if raw := r.FormValue("reminder_id"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 || r.FormValue("task_id") != "" || r.FormValue("date") != "" {
+			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
+			return
+		}
+		rule.Trigger = &pb.Rule_ReminderTaskStatus{ReminderTaskStatus: &pb.ReminderTaskTrigger{ReminderId: id, TargetStatus: pb.TaskStatus(state)}}
+	} else {
+		rule.Trigger = &pb.Rule_TaskStatus{TaskStatus: &pb.TaskTrigger{Date: r.FormValue("date"), TaskId: r.FormValue("task_id"), TargetStatus: pb.TaskStatus(state)}}
+		rule.Repeat = r.FormValue("repeat") == "yes"
 	}
 	if text := strings.TrimSpace(r.FormValue("text")); text != "" {
 		rule.Action = &pb.Rule_Notify{Notify: &pb.NotifyAction{Text: text}}
@@ -138,6 +169,10 @@ func (a *App) handleCreateAutomation(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err := a.Automations.CreateRule(ctx, &pb.CreateRuleRequest{UserId: a.Cfg.RootID, RequestId: r.FormValue("request_id"), Rule: rule})
 	if err != nil {
+		if rule.GetReminderTaskStatus() != nil && status.Code(err) == codes.NotFound {
+			http.Error(w, resources.AutomationReminderMissing, http.StatusNotFound)
+			return
+		}
 		http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
 		return
 	}
