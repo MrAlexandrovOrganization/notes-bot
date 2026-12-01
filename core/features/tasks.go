@@ -24,11 +24,11 @@ type Task struct {
 	ID          string
 	Revision    uint64
 	LastEventID string
-	ReminderID  int64
-	Text        string
-	State       TaskState
-	Index       int
-	LineNumber  int
+	taskidentity.Origin
+	Text       string
+	State      TaskState
+	Index      int
+	LineNumber int
 }
 
 func (t Task) Completed() bool {
@@ -97,7 +97,7 @@ func ParseTasks(ctx context.Context, content string) []Task {
 			ID:          identity.ID,
 			Revision:    identity.Revision,
 			LastEventID: identity.EventID,
-			ReminderID:  identity.ReminderID,
+			Origin:      identity.Origin,
 			State:       state,
 			Index:       taskIndex,
 			LineNumber:  lineOffset + i,

@@ -40,6 +40,124 @@ func TestCoreAutomationIntegration(t *testing.T) {
 		testCoreToAutomationRecoveryOverGRPC(t, dir)
 	})
 	t.Run("runs once per reminder task", testReminderRuleRunsOncePerOccurrence)
+	t.Run("chains generated tasks by their scheduled day", testAutomationTaskChain)
+}
+
+func testAutomationTaskChain(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	const owner = 101
+	const inputDate = "11-Jan-2001"
+	root := core.NewDefaultNotesServer()
+	outbox := &core.TaskEventsServer{Enabled: true}
+	queue := store.TaskQueue()
+	server := &Server{Store: store, Owner: owner}
+
+	// Fix the logical day boundary at the start of this hour so the suite
+	// remains deterministic across midnight.
+	now := time.Now().UTC()
+	store.Day.StartHour = now.Hour()
+	createdDate := store.Day.Date(now)
+	weekday := pb.TaskWeekday((int(now.Weekday())+6)%7 + 1)
+
+	_, err := root.EnsureNote(ctx, &notes.DateRequest{Date: inputDate})
+	require.NoError(t, err)
+	_, err = root.AddTask(ctx, &notes.AddTaskRequest{Date: inputDate, TaskText: "Pay"})
+	require.NoError(t, err)
+	input, err := root.TrackTask(ctx, &notes.TrackTaskRequest{Date: inputDate, ExpectedText: "Pay"})
+	require.NoError(t, err)
+	parent := taskRule(input.Task.Id, 0, true)
+	parent.GetTaskStatus().Date = inputDate
+	parent.Action = nil
+	parent.CreateTask = &pb.CreateTaskAction{Text: "Save receipt"}
+	require.NoError(t, store.Create(ctx, owner, uuid.NewString(), parent))
+	foreignParent := taskRule(uuid.NewString(), 0, false)
+	foreignParent.CreateTask = &pb.CreateTaskAction{Text: "Save receipt"}
+	require.NoError(t, store.Create(ctx, owner+1, uuid.NewString(), foreignParent))
+	notifyOnly := taskRule(uuid.NewString(), 0, false)
+	require.NoError(t, store.Create(ctx, owner, uuid.NewString(), notifyOnly))
+
+	createNext := func(parentID int64, occurrence *pb.TaskOccurrence, output string) (*pb.CreateRuleResponse, error) {
+		rule := &pb.Rule{Trigger: &pb.Rule_AutomationTaskStatus{AutomationTaskStatus: &pb.AutomationTaskTrigger{
+			RuleId: parentID, TargetStatus: pb.TaskStatus_TASK_STATUS_COMPLETED, Occurrence: occurrence,
+		}}}
+		if output != "" {
+			rule.CreateTask = &pb.CreateTaskAction{Text: output}
+		} else {
+			rule.Action = &pb.Rule_Notify{Notify: &pb.NotifyAction{Text: "Done"}}
+		}
+		return server.CreateRule(ctx, &pb.CreateRuleRequest{UserId: owner, RequestId: uuid.NewString(), Rule: rule})
+	}
+	_, err = createNext(foreignParent.Id, nil, "")
+	require.Equal(t, codes.NotFound, status.Code(err))
+	_, err = createNext(notifyOnly.Id, nil, "")
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	child, err := createNext(parent.Id, &pb.TaskOccurrence{Day: &pb.TaskOccurrence_Weekday{Weekday: weekday}}, "File receipt")
+	require.NoError(t, err)
+	require.Equal(t, "Save receipt", child.Rule.TaskTitle)
+	exact := func(day time.Time) *pb.TaskOccurrence {
+		return &pb.TaskOccurrence{Day: &pb.TaskOccurrence_Date{Date: day.Format(time.DateOnly)}}
+	}
+	grandchild, err := createNext(child.Rule.Id, exact(now), "")
+	require.NoError(t, err)
+	_, err = createNext(parent.Id, exact(now.AddDate(0, 0, 1)), "")
+	require.NoError(t, err)
+
+	change := func(date, id string, target notes.TaskStatus) {
+		t.Helper()
+		_, err := root.SetTaskStatus(ctx, &notes.SetTaskStatusRequest{Date: date, TaskIndex: -1, TaskId: id, Status: target})
+		require.NoError(t, err)
+		pending, err := outbox.ReadEvents(ctx, &pb.ReadEventsRequest{})
+		require.NoError(t, err)
+		require.Len(t, pending.Events, 1)
+		event := pending.Events[0]
+		require.NoError(t, store.Ingest(ctx, event, time.Now()))
+		require.NoError(t, store.Ingest(ctx, event, time.Now()))
+		_, err = outbox.AckEvent(ctx, &pb.AckEventRequest{Event: event})
+		require.NoError(t, err)
+	}
+	deliver := func(producerID int64) string {
+		t.Helper()
+		job, err := queue.ClaimTask(ctx, owner)
+		require.NoError(t, err)
+		require.NotNil(t, job)
+		require.Equal(t, producerID, job.AutomationRuleID)
+		require.Equal(t, createdDate, job.Date)
+		request := &notes.AddTaskOnceRequest{
+			Date: job.Date, TaskText: job.Text, OperationId: "task-action:automation:" + job.OperationKey,
+			AutomationRuleId: job.AutomationRuleID,
+		}
+		for range 2 {
+			_, err = root.AddAutomationTaskOnce(ctx, request)
+			require.NoError(t, err)
+		}
+		require.NoError(t, queue.CompleteTask(ctx, owner, job.ID, job.LeaseToken, true))
+		return automationevents.AutomationTaskID(request.OperationId)
+	}
+	completed := notes.TaskStatus_TASK_STATUS_COMPLETED
+	pending := notes.TaskStatus_TASK_STATUS_PENDING
+	for occurrence := 0; occurrence < 2; occurrence++ {
+		if occurrence != 0 {
+			change(inputDate, input.Task.Id, pending)
+		}
+		change(inputDate, input.Task.Id, completed)
+		first := deliver(parent.Id)
+		change(createdDate, first, completed)
+		second := deliver(child.Rule.Id)
+		change(createdDate, second, completed)
+		change(createdDate, first, pending)
+		change(createdDate, first, completed)
+	}
+	tasks, err := root.GetTasks(ctx, &notes.DateRequest{Date: createdDate})
+	require.NoError(t, err)
+	require.Len(t, tasks.Tasks, 4)
+	runs, err := store.Executions(ctx, owner)
+	require.NoError(t, err)
+	var producers []int64
+	for _, run := range runs {
+		producers = append(producers, run.RuleId)
+	}
+	require.ElementsMatch(t, []int64{parent.Id, parent.Id, child.Rule.Id, child.Rule.Id, grandchild.Rule.Id, grandchild.Rule.Id}, producers)
 }
 
 func testReminderRuleRunsOncePerOccurrence(t *testing.T) {

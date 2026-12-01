@@ -42,13 +42,14 @@ func (c *automationCore) TrackTask(_ context.Context, _ string, index int, expec
 type automationClient struct {
 	pb.AutomationsServiceClient
 	rule      *pb.Rule
+	rules     []*pb.Rule
 	saves     int
 	delivery  *pb.Delivery
 	completed *pb.CompleteDeliveryRequest
 }
 
 func (c *automationClient) ListRules(context.Context, *pb.ListRulesRequest, ...grpc.CallOption) (*pb.ListRulesResponse, error) {
-	return &pb.ListRulesResponse{}, nil
+	return &pb.ListRulesResponse{Rules: c.rules}, nil
 }
 func (c *automationClient) CreateRule(_ context.Context, r *pb.CreateRuleRequest, _ ...grpc.CallOption) (*pb.CreateRuleResponse, error) {
 	if _, err := uuid.Parse(r.RequestId); err != nil {
@@ -146,11 +147,19 @@ func TestReminderAutomationWizardSkipsTaskLookupAndFrequency(t *testing.T) {
 		automationStateText(app, ctx, b, nil, 101, 101, value, uc)
 	}
 	action("reminder", "42")
-	require.Equal(t, tgstates.StateAutomationStatus, state.value.State)
+	require.Equal(t, tgstates.StateAutomationOccurrence, state.value.State)
 	require.Contains(t, transport.forms[len(transport.forms)-1].Get("text"), "&lt;Pay&gt; &amp; file")
+	action("occurrence", "any")
+	require.Equal(t, tgstates.StateAutomationStatus, state.value.State)
 	action("status", "2")
 	action("action", "notify")
 	text("Send a receipt")
+	raw, err := json.Marshal(state.value)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "occurrence_date")
+	require.NotContains(t, string(raw), "occurrence_weekday")
+	state.value = tgstates.UserContext{}
+	require.NoError(t, json.Unmarshal(raw, &state.value))
 	text("5")
 	require.Equal(t, tgstates.StateAutomationConfirm, state.value.State)
 	confirm := transport.forms[len(transport.forms)-1]
@@ -161,11 +170,102 @@ func TestReminderAutomationWizardSkipsTaskLookupAndFrequency(t *testing.T) {
 	require.Equal(t, 1, client.saves)
 	require.EqualValues(t, 42, client.rule.GetReminderTaskStatus().GetReminderId())
 	require.Equal(t, pb.TaskStatus_TASK_STATUS_COMPLETED, client.rule.GetReminderTaskStatus().GetTargetStatus())
+	require.Nil(t, client.rule.GetReminderTaskStatus().GetOccurrence())
 	require.EqualValues(t, 300, client.rule.DelaySeconds)
 	require.Equal(t, "Send a receipt", client.rule.GetNotify().GetText())
 	require.False(t, client.rule.Repeat)
 	require.Nil(t, client.rule.GetTaskStatus())
 }
+
+func TestAutomationNextStepSelectsTaskOccurrenceAndPreservesItInDraft(t *testing.T) {
+	cases := []struct {
+		name       string
+		choice     string
+		label      string
+		occurrence *pb.TaskOccurrence
+	}{
+		{
+			name: "exact date", choice: "date", label: "02.12.2026",
+			occurrence: &pb.TaskOccurrence{Day: &pb.TaskOccurrence_Date{Date: "2026-12-02"}},
+		},
+		{
+			name: "weekday", choice: "7", label: "Воскресенье",
+			occurrence: &pb.TaskOccurrence{Day: &pb.TaskOccurrence_Weekday{Weekday: pb.TaskWeekday_TASK_WEEKDAY_SUNDAY}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			state := &noteFlowState{}
+			baseTrigger := &pb.Rule_ReminderTaskStatus{ReminderTaskStatus: &pb.ReminderTaskTrigger{
+				ReminderId: 13, TargetStatus: pb.TaskStatus_TASK_STATUS_COMPLETED,
+				Occurrence: &pb.TaskOccurrence{Day: &pb.TaskOccurrence_Weekday{Weekday: pb.TaskWeekday_TASK_WEEKDAY_MONDAY}},
+			}}
+			client := &automationClient{rules: []*pb.Rule{
+				{Id: 42, TaskTitle: "Reminder", Trigger: baseTrigger, CreateTask: &pb.CreateTaskAction{Text: "<Follow-up> & check"}},
+				{Id: 43, TaskTitle: "Reminder", Trigger: baseTrigger},
+			}}
+			transport := &noteFlowHTTP{}
+			bot, err := telego.NewBot("123:"+strings.Repeat("a", 35), telego.WithHTTPClient(&http.Client{Transport: transport}), telego.WithDiscardLogger())
+			require.NoError(t, err)
+			app := &App{Automations: client, State: state, Logger: zap.NewNop()}
+			query := &telego.CallbackQuery{Message: &telego.Message{MessageID: 1, Chat: telego.Chat{ID: 101}}}
+			action := func(parts ...string) {
+				t.Helper()
+				require.NoError(t, app.handleAutomationAction(ctx, bot, query, 101, append([]string{"automation"}, parts...)))
+			}
+			text := func(value string) {
+				t.Helper()
+				uc, err := state.GetContext(ctx, 101)
+				require.NoError(t, err)
+				automationStateText(app, ctx, bot, nil, 101, 101, value, uc)
+			}
+			action("list", "0")
+			require.Contains(t, transport.forms[len(transport.forms)-1].Get("reply_markup"), "Понедельник · Reminder")
+			action("view", "43")
+			require.NotContains(t, transport.forms[len(transport.forms)-1].Get("reply_markup"), resources.AutomationNextStep)
+			action("parent", "43")
+			require.Contains(t, transport.forms[len(transport.forms)-1].Get("text"), resources.AutomationParentMissing)
+			action("view", "42")
+			view := transport.forms[len(transport.forms)-1]
+			require.Contains(t, view.Get("text"), "Понедельник")
+			require.Contains(t, view.Get("reply_markup"), resources.AutomationNextStep)
+			require.Contains(t, view.Get("reply_markup"), "automation:parent:42")
+			action("parent", "42")
+			require.Equal(t, tgstates.StateAutomationOccurrence, state.value.State)
+			require.Contains(t, transport.forms[len(transport.forms)-1].Get("text"), "&lt;Follow-up&gt; &amp; check")
+			action("occurrence", tc.choice)
+			if tc.choice == "date" {
+				require.Equal(t, tgstates.StateAutomationOccurrenceDate, state.value.State)
+				text("2026-02-31")
+				require.Equal(t, tgstates.StateAutomationOccurrenceDate, state.value.State)
+				text(tc.occurrence.GetDate())
+			}
+			require.Equal(t, tgstates.StateAutomationStatus, state.value.State)
+			action("status", "3")
+			action("action", "task")
+			text("Another task")
+			text("0")
+			require.Equal(t, tgstates.StateAutomationConfirm, state.value.State)
+			confirmation := transport.forms[len(transport.forms)-1].Get("text")
+			require.Contains(t, confirmation, tc.label)
+			require.Contains(t, confirmation, resources.AutomationOncePerTask)
+			raw, err := json.Marshal(state.value)
+			require.NoError(t, err)
+			state.value = tgstates.UserContext{}
+			require.NoError(t, json.Unmarshal(raw, &state.value))
+			action("save")
+			require.Equal(t, 1, client.saves)
+			trigger := client.rule.GetAutomationTaskStatus()
+			require.EqualValues(t, 42, trigger.GetRuleId())
+			require.Equal(t, pb.TaskStatus_TASK_STATUS_REJECTED, trigger.GetTargetStatus())
+			require.True(t, proto.Equal(tc.occurrence, trigger.GetOccurrence()))
+			require.Equal(t, "Another task", client.rule.GetCreateTask().GetText())
+			require.False(t, client.rule.Repeat)
+		})
+	}
+}
+
 func TestAutomationDeliveryUsesSharedLeasePolicy(t *testing.T) {
 	for _, expired := range []bool{false, true} {
 		t.Run(strconv.FormatBool(expired), func(t *testing.T) {

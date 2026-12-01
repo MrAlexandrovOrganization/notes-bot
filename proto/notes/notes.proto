@@ -20,6 +20,7 @@ service NotesService {
   rpc AddTask(AddTaskRequest) returns (SuccessResponse);
   rpc AddTaskOnce(AddTaskOnceRequest) returns (SuccessResponse);
   rpc AddReminderTaskOnce(AddTaskOnceRequest) returns (SuccessResponse);
+  rpc AddAutomationTaskOnce(AddTaskOnceRequest) returns (SuccessResponse);
   rpc AppendToNote(AppendRequest) returns (SuccessResponse);
   rpc AppendToNoteByPath(AppendByPathRequest) returns (SuccessResponse);
   rpc ListDirectory(ListDirectoryRequest) returns (ListDirectoryResponse);
@@ -104,6 +105,7 @@ message AddTaskOnceRequest {
   string task_text = 2;
   string operation_id = 3;
   int64 reminder_id = 4;
+  int64 automation_rule_id = 5;
 }
 
 message AppendRequest {

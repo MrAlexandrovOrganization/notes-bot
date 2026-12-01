@@ -7,4 +7,4 @@ WITH next AS (
 )
 UPDATE geo_task_executions d SET status='sending',lease_token=$2,lease_until=now()+interval '45 seconds',attempts=attempts+1
 FROM next WHERE d.id=next.id
-RETURNING d.id,d.lease_token,d.title,d.expires_at,d.task_date,next.request_id::text || ':' || d.event_sequence::text
+RETURNING d.id,d.lease_token,d.title,d.expires_at,d.task_date,next.request_id::text || ':' || d.event_sequence::text,0::bigint

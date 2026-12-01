@@ -20,8 +20,14 @@ func Subject(date, id string) string { return "task/" + date + "/" + id }
 
 func ReminderSubject(id int64) string { return fmt.Sprintf("reminder/%d", id) }
 
+func AutomationSubject(id int64) string { return fmt.Sprintf("automation/%d", id) }
+
 func ReminderTaskID(operationID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("notes-bot:reminder-task:"+operationID)).String()
+}
+
+func AutomationTaskID(operationID string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("notes-bot:automation-task:"+operationID)).String()
 }
 
 func ValidStatus(s pb.TaskStatus) bool {
@@ -40,6 +46,15 @@ func Validate(e *pb.Event) error {
 	}
 	if _, err := time.Parse("02-Jan-2006", t.Date); err != nil {
 		return errors.New("invalid task date")
+	}
+	if t.AutomationRuleId < 0 || (t.AutomationRuleId > 0 && (t.ReminderId > 0 || t.GeneratedTaskDate == "")) ||
+		(t.GeneratedTaskDate != "" && t.AutomationRuleId == 0 && t.ReminderId == 0) {
+		return errors.New("invalid generated task source")
+	}
+	if t.GeneratedTaskDate != "" {
+		if _, err := time.Parse("02-Jan-2006", t.GeneratedTaskDate); err != nil {
+			return errors.New("invalid generated task date")
+		}
 	}
 	if _, err := uuid.Parse(t.TaskId); err != nil {
 		return errors.New("invalid task id")

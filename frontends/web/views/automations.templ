@@ -2,10 +2,11 @@ package views
 
 import (
 	"fmt"
+	"strconv"
+
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/telegram/resources"
 	pb "notes-bot/proto/automation/v1"
-	"strconv"
 )
 
 type AutomationsData struct {
@@ -15,6 +16,7 @@ type AutomationsData struct {
 	Executions []AutomationExecution
 	Selected   *clients.Task
 	Reminder   *clients.ReminderInfo
+	SourceRule *pb.Rule
 	RequestID  string
 	Error      string
 }
@@ -26,6 +28,7 @@ type AutomationExecution struct {
 }
 
 templ Automations(d AutomationsData) {
+	{{ generatedSource := d.Reminder != nil || d.SourceRule != nil }}
 	@Page("Автоматизации", "automations") {
 		<div class="space-y-6">
 			@ErrorBanner(d.Error)
@@ -36,6 +39,8 @@ templ Automations(d AutomationsData) {
 					<div class="border-t border-slate-100 pt-3">
 						if trigger := rule.GetReminderTaskStatus(); trigger != nil {
 							<p class="font-medium">{ resources.AutomationReminderSource(rule.TaskTitle) } — { resources.AutomationStatus(int32(trigger.GetTargetStatus())) }</p>
+						} else if trigger := rule.GetAutomationTaskStatus(); trigger != nil {
+							<p class="font-medium">{ resources.AutomationRuleSource(rule.TaskTitle) } — { resources.AutomationStatus(int32(trigger.GetTargetStatus())) }</p>
 						} else {
 							<p class="font-medium">{ rule.TaskTitle } — { resources.AutomationStatus(int32(rule.GetTaskStatus().GetTargetStatus())) }</p>
 						}
@@ -46,8 +51,11 @@ templ Automations(d AutomationsData) {
 							<p>{ resources.AutomationCreateTask } — { task.GetText() }</p>
 						}
 						<p class="text-sm text-slate-500">
-							if rule.GetReminderTaskStatus() != nil {
+							if rule.GetReminderTaskStatus() != nil || rule.GetAutomationTaskStatus() != nil {
 								{ resources.AutomationOncePerTask } ·
+								if occurrence := automationRuleOccurrence(rule); occurrence != nil {
+									{ resources.AutomationOccurrenceLabel(occurrence) } ·
+								}
 							} else {
 								{ rule.GetTaskStatus().GetDate() } ·
 							}
@@ -56,26 +64,32 @@ templ Automations(d AutomationsData) {
 						if !rule.Armed {
 							<p class="text-sm text-slate-500">Уже сработало</p>
 						}
+						if rule.GetCreateTask() != nil {
+							<a class="text-sm underline" href={ templ.URL(fmt.Sprintf("/automations?source_rule=%d#automation-setup", rule.Id)) }>{ resources.AutomationNextStep }</a>
+						}
 						<form method="post" action={ fmt.Sprintf("/automations/%d/delete", rule.Id) }>
 							<button class="text-sm text-red-600" type="submit">Удалить и отменить ожидающие действия</button>
 						</form>
 					</div>
 				}
 			</section>
-			<section class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+			<section id="automation-setup" class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
 				<h2 class="font-medium">{ resources.AutomationNew }</h2>
-				if d.Reminder == nil {
+				if !generatedSource {
 					<form method="get" action="/automations" class="flex gap-2">
 						<label>Дата Notes <input name="date" value={ d.Date } placeholder="12-Nov-2026" required class="rounded border px-2 py-1"/></label>
 						<button type="submit" class="rounded bg-slate-900 px-3 py-1 text-white">Выбрать</button>
 					</form>
 				}
-				if d.Selected != nil || d.Reminder != nil {
+				if d.Selected != nil || generatedSource {
 					<form method="post" action="/automations" class="space-y-3">
 						<input type="hidden" name="request_id" value={ d.RequestID }/>
 						if d.Reminder != nil {
 							<input type="hidden" name="reminder_id" value={ strconv.FormatInt(d.Reminder.ID, 10) }/>
 							<p class="font-medium">{ resources.AutomationReminderSource(d.Reminder.Title) }</p>
+						} else if d.SourceRule != nil {
+							<input type="hidden" name="source_rule_id" value={ strconv.FormatInt(d.SourceRule.Id, 10) }/>
+							<p class="font-medium">{ resources.AutomationRuleSource(d.SourceRule.GetCreateTask().GetText()) }</p>
 						} else {
 							<input type="hidden" name="date" value={ d.Date }/>
 							<input type="hidden" name="task_id" value={ d.Selected.ID }/>
@@ -87,6 +101,9 @@ templ Automations(d AutomationsData) {
 								<option value="2">Выполнена</option><option value="3">Отклонена</option><option value="1">Возвращена к выполнению</option>
 							</select>
 						</label>
+						if generatedSource {
+							@automationOccurrenceFields()
+						}
 						<label class="block">Подождать минут (0 — сразу) <input type="number" name="minutes" min="0" max="43200" value="0" required class="rounded border px-2 py-1"/></label>
 						<fieldset class="space-y-2">
 							<legend class="font-medium">Действия</legend>
@@ -94,7 +111,7 @@ templ Automations(d AutomationsData) {
 							<label class="block">{ resources.AutomationNotify } <input name="text" maxlength="500" placeholder="Текст уведомления" class="w-full rounded border px-2 py-1"/></label>
 							<label class="block">{ resources.AutomationCreateTask } <input name="task_text" maxlength="500" placeholder="Название задачи" class="w-full rounded border px-2 py-1"/></label>
 						</fieldset>
-						if d.Reminder != nil {
+						if generatedSource {
 							<p class="text-sm text-slate-500">{ resources.AutomationOncePerTask }</p>
 						} else {
 							<label class="block"><input type="checkbox" name="repeat" value="yes"/> При каждом таком изменении</label>
@@ -134,4 +151,45 @@ templ Automations(d AutomationsData) {
 			</section>
 		</div>
 	}
+}
+
+func automationRuleOccurrence(rule *pb.Rule) *pb.TaskOccurrence {
+	if trigger := rule.GetAutomationTaskStatus(); trigger != nil {
+		return trigger.GetOccurrence()
+	}
+	return rule.GetReminderTaskStatus().GetOccurrence()
+}
+
+templ automationOccurrenceFields() {
+	<label class="block">
+		{ resources.AutomationOccurrencePrompt }
+		<select id="automation-occurrence" name="occurrence" class="rounded border px-2 py-1">
+			<option value="any">{ resources.AutomationOccurrenceAny }</option>
+			<option value="date">{ resources.AutomationOccurrenceExact }</option>
+			for weekday := int32(1); weekday <= 7; weekday++ {
+				<option value={ strconv.Itoa(int(weekday)) }>{ resources.AutomationWeekdayLabel(weekday) }</option>
+			}
+		</select>
+	</label>
+	<div id="automation-occurrence-date">
+		<label class="block">
+			{ resources.AutomationOccurrenceDateLabel }
+			<input type="date" name="occurrence_date" class="rounded border px-2 py-1"/>
+		</label>
+	</div>
+	<script>
+		(() => {
+			const occurrence = document.getElementById("automation-occurrence");
+			const row = document.getElementById("automation-occurrence-date");
+			const date = row.querySelector("input");
+			function updateDateField() {
+				const exact = occurrence.value === "date";
+				row.hidden = !exact;
+				date.disabled = !exact;
+				date.required = exact;
+			}
+			occurrence.addEventListener("change", updateDateField);
+			updateDateField();
+		})();
+	</script>
 }

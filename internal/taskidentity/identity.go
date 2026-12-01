@@ -8,13 +8,19 @@ import (
 
 const TaskMarkerPrefix = "<!-- notes-bot:task:"
 
-var taskMarker = regexp.MustCompile(`\s+<!-- notes-bot:task:([0-9a-f-]{36}):([0-9]+):([0-9a-f-]{36}|-)(?::reminder:([1-9][0-9]{0,18}))? -->$`)
+var taskMarker = regexp.MustCompile(`\s+<!-- notes-bot:task:([0-9a-f-]{36}):([0-9]+):([0-9a-f-]{36}|-)(?::(reminder|automation):([1-9][0-9]{0,18})(?::([0-9]{2}-[A-Z][a-z]{2}-[0-9]{4}))?)? -->$`)
+
+type Origin struct {
+	ReminderID        int64
+	AutomationRuleID  int64
+	GeneratedTaskDate string
+}
 
 type Identity struct {
-	ID         string
-	Revision   uint64
-	EventID    string
-	ReminderID int64
+	ID       string
+	Revision uint64
+	EventID  string
+	Origin
 }
 
 // TaskIdentity is internal metadata; it never becomes the displayed task title.
@@ -28,11 +34,18 @@ func TaskIdentity(line string) Identity {
 	if eventID == "-" {
 		eventID = ""
 	}
-	reminderID, err := strconv.ParseInt(m[4], 10, 64)
-	if err != nil {
-		reminderID = 0
+	identity := Identity{ID: m[1], Revision: revision, EventID: eventID}
+	if sourceID, err := strconv.ParseInt(m[5], 10, 64); err == nil {
+		switch m[4] {
+		case "reminder":
+			identity.Origin = Origin{ReminderID: sourceID, GeneratedTaskDate: m[6]}
+		case "automation":
+			if m[6] != "" {
+				identity.Origin = Origin{AutomationRuleID: sourceID, GeneratedTaskDate: m[6]}
+			}
+		}
 	}
-	return Identity{ID: m[1], Revision: revision, EventID: eventID, ReminderID: reminderID}
+	return identity
 }
 func StripTaskIdentity(line string) string { return taskMarker.ReplaceAllString(line, "") }
 func WithTaskIdentity(line string, identity Identity) string {
@@ -41,8 +54,14 @@ func WithTaskIdentity(line string, identity Identity) string {
 		eventID = "-"
 	}
 	marker := TaskMarkerPrefix + identity.ID + ":" + strconv.FormatUint(identity.Revision, 10) + ":" + eventID
-	if identity.ReminderID > 0 {
+	switch {
+	case identity.ReminderID > 0:
 		marker += ":reminder:" + strconv.FormatInt(identity.ReminderID, 10)
+	case identity.AutomationRuleID > 0:
+		marker += ":automation:" + strconv.FormatInt(identity.AutomationRuleID, 10)
+	}
+	if identity.GeneratedTaskDate != "" {
+		marker += ":" + identity.GeneratedTaskDate
 	}
 	return strings.TrimRight(StripTaskIdentity(line), " \t") + " " + marker + " -->"
 }

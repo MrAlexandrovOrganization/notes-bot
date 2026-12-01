@@ -248,6 +248,7 @@ func TestDelayedActionsPersistSeparatelyAndCanBeCancelled(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, task)
 	require.Equal(t, "Follow up", task.Text)
+	require.Equal(t, rule.Id, task.AutomationRuleID)
 	require.Equal(t, s.Day.Date(now.Add(30*time.Minute)), task.Date)
 	require.ErrorIs(t, restarted.Complete(ctx, 101, task.ID, task.LeaseToken, true), pgx.ErrNoRows)
 	req.ExecutionId = task.ID
@@ -258,4 +259,29 @@ func TestDelayedActionsPersistSeparatelyAndCanBeCancelled(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "sent", runs[0].Status)
 	require.Equal(t, "cancelled", runs[1].Status)
+}
+
+func TestPreUpgradeTaskActionKeepsOriginalCoreOperation(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	id := uuid.NewString()
+	rule := taskRule(id, 0, false)
+	request := uuid.NewString()
+	require.NoError(t, s.Create(ctx, 101, request, rule))
+	now := time.Now().UTC()
+	event := taskEvent(id, 1, pb.TaskStatus_TASK_STATUS_COMPLETED, now)
+	require.NoError(t, s.Ingest(ctx, event, now))
+	// Use the old INSERT shape to exercise the migration's default for
+	// jobs that were queued before the source metadata existed.
+	_, err := s.Pool.Exec(ctx, `
+		INSERT INTO automation_task_executions
+			(rule_id,source,event_id,user_id,text,due_at,expires_at,next_attempt_at,task_date)
+		VALUES ($1,$2,$3,101,'Legacy task',$4,$5,$4,'02-Dec-2026')
+	`, rule.Id, event.Source, event.Id, now, now.Add(time.Hour))
+	require.NoError(t, err)
+	job, err := s.TaskQueue().ClaimTask(ctx, 101)
+	require.NoError(t, err)
+	require.NotNil(t, job)
+	require.Zero(t, job.AutomationRuleID)
+	require.Equal(t, request+":"+event.Id, job.OperationKey)
 }

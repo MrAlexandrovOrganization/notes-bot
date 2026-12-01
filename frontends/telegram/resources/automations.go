@@ -2,8 +2,10 @@ package resources
 
 import (
 	"fmt"
+	"time"
 
 	"notes-bot/internal/taskactions"
+	pb "notes-bot/proto/automation/v1"
 )
 
 const (
@@ -39,11 +41,18 @@ const (
 )
 
 const (
-	AutomationSetupReminder     = "Настроить автоматизацию"
-	AutomationReminderMissing   = "Напоминание с созданием задачи недоступно."
-	AutomationOncePerTask       = "Один раз для каждой созданной задачи"
-	ReminderTaskCompletionError = "Не удалось завершить задачу из напоминания."
-	ReminderNoticePrefix        = "🔔 Напоминание: "
+	AutomationSetupReminder       = "Настроить автоматизацию"
+	AutomationReminderMissing     = "Напоминание с созданием задачи недоступно."
+	AutomationOncePerTask         = "Один раз для каждой созданной задачи"
+	ReminderTaskCompletionError   = "Не удалось завершить задачу из напоминания."
+	ReminderNoticePrefix          = "🔔 Напоминание: "
+	AutomationNextStep            = "Настроить следующий шаг"
+	AutomationParentMissing       = "Автоматизация с созданием задачи недоступна."
+	AutomationOccurrencePrompt    = "День создания задачи"
+	AutomationOccurrenceAny       = "Любой день"
+	AutomationOccurrenceExact     = "Конкретная дата"
+	AutomationOccurrenceDateLabel = "Дата создания задачи"
+	AutomationDatePrompt          = "Введи дату создания задачи в формате ГГГГ-ММ-ДД."
 )
 
 func AutomationStatus(state int32) string {
@@ -60,15 +69,38 @@ func AutomationReminderSource(title string) string {
 	return fmt.Sprintf("Задача из напоминания «%s»", title)
 }
 
-func AutomationConfirm(title, date string, state, minutes int32, notification, task string, repeat, fromReminder bool) string {
-	source := fmt.Sprintf("задача «%s» (%s)", title, date)
-	frequency := AutomationOnce
-	if repeat {
-		frequency = AutomationRepeat
+func AutomationRuleSource(title string) string {
+	return fmt.Sprintf("Задача «%s» из автоматизации", title)
+}
+
+func AutomationTaskSource(title, date string) string {
+	return fmt.Sprintf("Задача «%s» (%s)", title, date)
+}
+
+func AutomationWeekdayLabel(weekday int32) string {
+	labels := [...]string{"", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"}
+	if weekday < 1 || int(weekday) >= len(labels) {
+		return ""
 	}
-	if fromReminder {
-		source = fmt.Sprintf("задача из напоминания «%s»", title)
-		frequency = AutomationOncePerTask
+	return labels[weekday]
+}
+
+func AutomationOccurrenceLabel(occurrence *pb.TaskOccurrence) string {
+	switch day := occurrence.GetDay().(type) {
+	case *pb.TaskOccurrence_Date:
+		if date, err := time.Parse(time.DateOnly, day.Date); err == nil {
+			return date.Format("02.01.2006")
+		}
+	case *pb.TaskOccurrence_Weekday:
+		return AutomationWeekdayLabel(int32(day.Weekday))
+	}
+	return AutomationOccurrenceAny
+}
+
+func AutomationConfirm(source string, state, minutes int32, notification, task, frequency, occurrence string) string {
+	trigger := fmt.Sprintf("⚡ %s — %s", source, AutomationStatus(state))
+	if occurrence != "" {
+		trigger += "\n" + AutomationOccurrencePrompt + " — " + occurrence
 	}
 	actions := ""
 	if notification != "" {
@@ -77,7 +109,7 @@ func AutomationConfirm(title, date string, state, minutes int32, notification, t
 	if task != "" {
 		actions += "\n" + AutomationCreateTask + " — " + task
 	}
-	return fmt.Sprintf("⚡ Когда %s будет %s\n\nОжидание — %d мин.%s\nПовторение — %s", source, AutomationStatus(state), minutes, actions, frequency)
+	return fmt.Sprintf("%s\n\nОжидание — %d мин.%s\nПовторение — %s", trigger, minutes, actions, frequency)
 }
 func AutomationExecution(title string, state, kind string, attempts int32, due string) string {
 	label := map[string]string{"pending": "запланировано", "sending": "выполняется", "sent": "выполнено", "expired": "срок истёк", "cancelled": "отменено"}[state]

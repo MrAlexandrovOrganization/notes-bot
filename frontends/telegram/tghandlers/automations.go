@@ -42,6 +42,14 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 	set := func(state tgstates.UserState, draft tgstates.AutomationDraft) error {
 		return a.State.UpdateContext(ctx, user, func(u *tgstates.UserContext) { u.State = state; u.AutomationDraft = draft })
 	}
+	startGenerated := func(d tgstates.AutomationDraft) error {
+		d.RequestID = uuid.NewString()
+		if err := set(tgstates.StateAutomationOccurrence, d); err != nil {
+			return err
+		}
+		text := automationDraftSource(d) + "\n\n" + resources.AutomationOccurrencePrompt
+		return replyToCallback(ctx, b, q, tgfmt.Escape(text), tgkeyboards.AutomationOccurrences())
+	}
 	switch parts[1] {
 	case "list":
 		out, err := a.Automations.ListRules(ctx, &pb.ListRulesRequest{UserId: user})
@@ -81,12 +89,29 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 		if !reminder.CanAutomate() {
 			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationReminderMissing), tgkeyboards.AutomationCancel())
 		}
-		d := tgstates.AutomationDraft{ReminderID: id, TaskTitle: reminder.Title, RequestID: uuid.NewString()}
-		if err = set(tgstates.StateAutomationStatus, d); err != nil {
+		return startGenerated(tgstates.AutomationDraft{ReminderID: id, TaskTitle: reminder.Title})
+	case "occurrence":
+		if uc.State != tgstates.StateAutomationOccurrence {
+			return nil
+		}
+		d := uc.AutomationDraft
+		if arg == "date" {
+			if err := set(tgstates.StateAutomationOccurrenceDate, d); err != nil {
+				return err
+			}
+			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationDatePrompt), tgkeyboards.AutomationCancel())
+		}
+		if arg != "any" {
+			weekday, err := strconv.Atoi(arg)
+			if err != nil || weekday < 1 || weekday > 7 {
+				return nil
+			}
+			d.OccurrenceWeekday = int32(weekday)
+		}
+		if err := set(tgstates.StateAutomationStatus, d); err != nil {
 			return err
 		}
-		text := resources.AutomationReminderSource(reminder.Title) + "\n\n" + resources.AutomationStatusPrompt
-		return replyToCallback(ctx, b, q, tgfmt.Escape(text), tgkeyboards.AutomationStatuses())
+		return replyToCallback(ctx, b, q, tgfmt.Escape(automationGeneratedStatusPrompt(d)), tgkeyboards.AutomationStatuses())
 	case "tasks":
 		if uc.State != tgstates.StateAutomationTask {
 			return nil
@@ -176,9 +201,16 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 		}
 		d := uc.AutomationDraft
 		rule := &pb.Rule{DelaySeconds: d.DelaySeconds}
-		if d.ReminderID != 0 {
-			rule.Trigger = &pb.Rule_ReminderTaskStatus{ReminderTaskStatus: &pb.ReminderTaskTrigger{ReminderId: d.ReminderID, TargetStatus: pb.TaskStatus(d.TargetStatus)}}
-		} else {
+		switch {
+		case d.ReminderID != 0:
+			rule.Trigger = &pb.Rule_ReminderTaskStatus{ReminderTaskStatus: &pb.ReminderTaskTrigger{
+				ReminderId: d.ReminderID, TargetStatus: pb.TaskStatus(d.TargetStatus), Occurrence: automationDraftOccurrence(d),
+			}}
+		case d.ParentRuleID != 0:
+			rule.Trigger = &pb.Rule_AutomationTaskStatus{AutomationTaskStatus: &pb.AutomationTaskTrigger{
+				RuleId: d.ParentRuleID, TargetStatus: pb.TaskStatus(d.TargetStatus), Occurrence: automationDraftOccurrence(d),
+			}}
+		default:
 			rule.Trigger = &pb.Rule_TaskStatus{TaskStatus: &pb.TaskTrigger{Date: d.Date, TaskId: d.TaskID, TargetStatus: pb.TaskStatus(d.TargetStatus)}}
 			rule.Repeat = d.Repeat
 		}
@@ -192,6 +224,9 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 		if d.ReminderID != 0 && status.Code(err) == codes.NotFound {
 			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationReminderMissing), tgkeyboards.AutomationCancel())
 		}
+		if d.ParentRuleID != 0 && status.Code(err) == codes.NotFound {
+			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationParentMissing), tgkeyboards.AutomationCancel())
+		}
 		if err != nil {
 			return err
 		}
@@ -199,7 +234,7 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 			return err
 		}
 		return a.handleAutomationAction(ctx, b, q, user, []string{"automation", "list", "0"})
-	case "view":
+	case "view", "parent":
 		rules, err := a.Automations.ListRules(ctx, &pb.ListRulesRequest{UserId: user})
 		if err != nil {
 			return err
@@ -208,17 +243,21 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 			if strconv.FormatInt(r.Id, 10) != arg {
 				continue
 			}
-			d := tgstates.AutomationDraft{
-				TaskTitle: r.TaskTitle, DelaySeconds: r.DelaySeconds, Repeat: r.Repeat,
-				Text: r.GetNotify().GetText(), TaskText: r.GetCreateTask().GetText(),
+			if parts[1] == "parent" {
+				if r.GetCreateTask() == nil {
+					break
+				}
+				return startGenerated(tgstates.AutomationDraft{ParentRuleID: r.Id, TaskTitle: r.GetCreateTask().GetText()})
 			}
-			if reminder := r.GetReminderTaskStatus(); reminder != nil {
-				d.ReminderID, d.TargetStatus = reminder.GetReminderId(), int32(reminder.GetTargetStatus())
-			} else {
-				task := r.GetTaskStatus()
-				d.Date, d.TargetStatus = task.GetDate(), int32(task.GetTargetStatus())
+			var buttons [][]telego.InlineKeyboardButton
+			if r.GetCreateTask() != nil {
+				buttons = append(buttons, tgkeyboards.GeoButton(resources.AutomationNextStep, "automation:parent:"+arg))
 			}
-			return replyToCallback(ctx, b, q, tgfmt.Escape(automationConfirmation(d)), tgkeyboards.GeoKeyboard(tgkeyboards.GeoButton(resources.GeoDelete, "automation:confirmdelete:"+arg), tgkeyboards.GeoButton(resources.GeoBack, "automation:list:0")))
+			buttons = append(buttons, tgkeyboards.GeoButton(resources.GeoDelete, "automation:confirmdelete:"+arg), tgkeyboards.GeoButton(resources.GeoBack, "automation:list:0"))
+			return replyToCallback(ctx, b, q, tgfmt.Escape(automationConfirmation(automationDraftFromRule(r))), tgkeyboards.GeoKeyboard(buttons...))
+		}
+		if parts[1] == "parent" {
+			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationParentMissing), tgkeyboards.AutomationCancel())
 		}
 		return nil
 	case "confirmdelete":
@@ -271,12 +310,24 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 	}
 	return nil
 }
+
 func automationStateText(a *App, ctx context.Context, b *telego.Bot, _ *telego.Update, chat, user int64, text string, uc *tgstates.UserContext) {
 	d := uc.AutomationDraft
 	next := uc.State
 	prompt := ""
 	kb := tgkeyboards.AutomationCancel()
 	switch uc.State {
+	case tgstates.StateAutomationOccurrence:
+		a.replyToStateMessage(ctx, b, chat, user, tgfmt.Escape(resources.AutomationOccurrencePrompt), tgkeyboards.AutomationOccurrences())
+		return
+	case tgstates.StateAutomationOccurrenceDate:
+		date, err := time.Parse(time.DateOnly, strings.TrimSpace(text))
+		if err != nil || date.Year() <= 0 {
+			a.replyToStateMessage(ctx, b, chat, user, tgfmt.Escape(resources.AutomationDatePrompt), kb)
+			return
+		}
+		d.OccurrenceDate = date.Format(time.DateOnly)
+		next, prompt, kb = tgstates.StateAutomationStatus, automationGeneratedStatusPrompt(d), tgkeyboards.AutomationStatuses()
 	case tgstates.StateAutomationText:
 		if n := utf8.RuneCountInString(text); n > 0 && n <= 500 {
 			d.Text = text
@@ -297,7 +348,7 @@ func automationStateText(a *App, ctx context.Context, b *telego.Bot, _ *telego.U
 			next = tgstates.StateAutomationRepeat
 			prompt = resources.AutomationRepeatPrompt
 			kb = tgkeyboards.AutomationFrequency()
-			if d.ReminderID != 0 {
+			if d.ReminderID != 0 || d.ParentRuleID != 0 {
 				next, prompt, kb = tgstates.StateAutomationConfirm, automationConfirmation(d), tgkeyboards.AutomationSave()
 			}
 		}
@@ -310,8 +361,58 @@ func automationStateText(a *App, ctx context.Context, b *telego.Bot, _ *telego.U
 	a.replyToStateMessage(ctx, b, chat, user, tgfmt.Escape(prompt), kb)
 }
 
+func automationDraftOccurrence(d tgstates.AutomationDraft) *pb.TaskOccurrence {
+	if d.OccurrenceDate != "" {
+		return &pb.TaskOccurrence{Day: &pb.TaskOccurrence_Date{Date: d.OccurrenceDate}}
+	}
+	if d.OccurrenceWeekday != 0 {
+		return &pb.TaskOccurrence{Day: &pb.TaskOccurrence_Weekday{Weekday: pb.TaskWeekday(d.OccurrenceWeekday)}}
+	}
+	return nil
+}
+
+func automationDraftFromRule(r *pb.Rule) tgstates.AutomationDraft {
+	d := tgstates.AutomationDraft{
+		TaskTitle: r.TaskTitle, DelaySeconds: r.DelaySeconds, Repeat: r.Repeat,
+		Text: r.GetNotify().GetText(), TaskText: r.GetCreateTask().GetText(),
+	}
+	var occurrence *pb.TaskOccurrence
+	if reminder := r.GetReminderTaskStatus(); reminder != nil {
+		d.ReminderID, d.TargetStatus, occurrence = reminder.GetReminderId(), int32(reminder.GetTargetStatus()), reminder.GetOccurrence()
+	} else if parent := r.GetAutomationTaskStatus(); parent != nil {
+		d.ParentRuleID, d.TargetStatus, occurrence = parent.GetRuleId(), int32(parent.GetTargetStatus()), parent.GetOccurrence()
+	} else {
+		task := r.GetTaskStatus()
+		d.Date, d.TargetStatus = task.GetDate(), int32(task.GetTargetStatus())
+	}
+	d.OccurrenceDate = occurrence.GetDate()
+	d.OccurrenceWeekday = int32(occurrence.GetWeekday())
+	return d
+}
+
+func automationDraftSource(d tgstates.AutomationDraft) string {
+	if d.ReminderID != 0 {
+		return resources.AutomationReminderSource(d.TaskTitle)
+	}
+	if d.ParentRuleID != 0 {
+		return resources.AutomationRuleSource(d.TaskTitle)
+	}
+	return resources.AutomationTaskSource(d.TaskTitle, d.Date)
+}
+
+func automationGeneratedStatusPrompt(d tgstates.AutomationDraft) string {
+	return automationDraftSource(d) + "\n" + resources.AutomationOccurrenceLabel(automationDraftOccurrence(d)) + "\n\n" + resources.AutomationStatusPrompt
+}
+
 func automationConfirmation(d tgstates.AutomationDraft) string {
-	return resources.AutomationConfirm(d.TaskTitle, d.Date, d.TargetStatus, d.DelaySeconds/60, d.Text, d.TaskText, d.Repeat, d.ReminderID != 0)
+	frequency, occurrence := resources.AutomationOnce, ""
+	if d.ReminderID != 0 || d.ParentRuleID != 0 {
+		frequency = resources.AutomationOncePerTask
+		occurrence = resources.AutomationOccurrenceLabel(automationDraftOccurrence(d))
+	} else if d.Repeat {
+		frequency = resources.AutomationRepeat
+	}
+	return resources.AutomationConfirm(automationDraftSource(d), d.TargetStatus, d.DelaySeconds/60, d.Text, d.TaskText, frequency, occurrence)
 }
 func (a *App) RunAutomationDeliveries(ctx context.Context, b *telego.Bot) {
 	if a.Automations == nil {

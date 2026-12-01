@@ -19,7 +19,7 @@ func (q PostgresQueue) ClaimTask(ctx context.Context, user int64) (*Job, error) 
 		return nil, err
 	}
 	var job Job
-	err := q.Pool.QueryRow(ctx, q.ClaimSQL, user, uuid.NewString()).Scan(&job.ID, &job.LeaseToken, &job.Text, &job.ExpiresAt, &job.Date, &job.OperationKey)
+	err := q.Pool.QueryRow(ctx, q.ClaimSQL, user, uuid.NewString()).Scan(&job.ID, &job.LeaseToken, &job.Text, &job.ExpiresAt, &job.Date, &job.OperationKey, &job.AutomationRuleID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

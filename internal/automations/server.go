@@ -63,8 +63,18 @@ func validateRule(r *pb.Rule) error {
 		if !automationevents.ValidStatus(t.TargetStatus) {
 			return status.Error(codes.InvalidArgument, "invalid target status")
 		}
-	} else if t := r.GetReminderTaskStatus(); t == nil || t.ReminderId <= 0 || !automationevents.ValidStatus(t.TargetStatus) || r.Repeat {
-		return status.Error(codes.InvalidArgument, "invalid reminder task trigger")
+	} else {
+		var id int64
+		var target pb.TaskStatus
+		occurrence, generated := generatedOccurrence(r)
+		if t := r.GetReminderTaskStatus(); t != nil {
+			id, target = t.ReminderId, t.TargetStatus
+		} else if t := r.GetAutomationTaskStatus(); t != nil {
+			id, target = t.RuleId, t.TargetStatus
+		}
+		if !generated || id <= 0 || !automationevents.ValidStatus(target) || r.Repeat || !validOccurrence(occurrence) {
+			return status.Error(codes.InvalidArgument, "invalid generated task trigger")
+		}
 	}
 	if notify := r.GetNotify(); notify != nil {
 		notify.Text = strings.TrimSpace(notify.Text)
@@ -99,13 +109,22 @@ func (s *Server) CreateRule(ctx context.Context, r *pb.CreateRuleRequest) (*pb.C
 		return nil, err
 	}
 	err := s.Store.Create(ctx, r.UserId, r.RequestId, r.Rule)
-	if errors.Is(err, pgx.ErrNoRows) {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
 		return nil, status.Error(codes.FailedPrecondition, "request conflict or rule limit reached")
+	case errors.Is(err, errTaskProducerNotFound):
+		return nil, status.Error(codes.NotFound, errTaskProducerNotFound.Error())
+	case errors.Is(err, errTaskProducerNoAction):
+		return nil, status.Error(codes.FailedPrecondition, errTaskProducerNoAction.Error())
 	}
 	return &pb.CreateRuleResponse{Rule: r.Rule}, safeError(err)
 }
 
 func (s *Server) resolveRuleSource(ctx context.Context, user int64, r *pb.Rule) error {
+	if r.GetAutomationTaskStatus() != nil {
+		// Store resolves the immutable parent within the rule creation transaction.
+		return nil
+	}
 	if trigger := r.GetReminderTaskStatus(); trigger != nil {
 		if s.Reminders == nil {
 			return status.Error(codes.Unavailable, "reminders temporarily unavailable")

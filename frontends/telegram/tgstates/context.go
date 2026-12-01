@@ -20,6 +20,9 @@ const (
 	StateAutomationRepeat   UserState = "automation_repeat"
 	StateAutomationConfirm  UserState = "automation_confirm"
 
+	StateAutomationOccurrence     UserState = "automation_occurrence"
+	StateAutomationOccurrenceDate UserState = "automation_occurrence_date"
+
 	StateGeoName                    UserState = "geo_name"
 	StateGeoPoint                   UserState = "geo_point"
 	StateGeoRadius                  UserState = "geo_radius"
@@ -128,6 +131,9 @@ type AutomationDraft struct {
 	Choices             []AutomationChoice `json:"choices"`
 	TaskID              string             `json:"task_id"`
 	ReminderID          int64              `json:"reminder_id,omitempty"`
+	ParentRuleID        int64              `json:"parent_rule_id,omitempty"`
+	OccurrenceDate      string             `json:"occurrence_date,omitempty"`
+	OccurrenceWeekday   int32              `json:"occurrence_weekday,omitempty"`
 	TaskTitle           string             `json:"task_title"`
 	TargetStatus        int32              `json:"target_status"`
 	Text                string             `json:"text"`

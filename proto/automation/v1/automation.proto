@@ -34,6 +34,10 @@ message TaskStatusChanged {
   uint64 revision = 6;
   // Zero for tasks created outside scheduled reminders.
   int64 reminder_id = 7;
+  // Zero for tasks created outside automation actions.
+  int64 automation_rule_id = 8;
+  // Original logical Notes date for a generated task (DD-MMM-YYYY).
+  string generated_task_date = 9;
 }
 
 // The source owns the meaning of each versioned event type and stable subject.
@@ -67,6 +71,29 @@ message TaskTrigger {
 message ReminderTaskTrigger {
   int64 reminder_id = 1;
   TaskStatus target_status = 2;
+  TaskOccurrence occurrence = 3;
+}
+message AutomationTaskTrigger {
+  int64 rule_id = 1;
+  TaskStatus target_status = 2;
+  TaskOccurrence occurrence = 3;
+}
+enum TaskWeekday {
+  TASK_WEEKDAY_UNSPECIFIED = 0;
+  TASK_WEEKDAY_MONDAY = 1;
+  TASK_WEEKDAY_TUESDAY = 2;
+  TASK_WEEKDAY_WEDNESDAY = 3;
+  TASK_WEEKDAY_THURSDAY = 4;
+  TASK_WEEKDAY_FRIDAY = 5;
+  TASK_WEEKDAY_SATURDAY = 6;
+  TASK_WEEKDAY_SUNDAY = 7;
+}
+message TaskOccurrence {
+  // An absent filter matches every generated task.
+  oneof day {
+    string date = 1; // YYYY-MM-DD
+    TaskWeekday weekday = 2;
+  }
 }
 message NotifyAction {
   string text = 1;
@@ -79,6 +106,7 @@ message Rule {
   oneof trigger {
     TaskTrigger task_status = 2;
     ReminderTaskTrigger reminder_task_status = 9;
+    AutomationTaskTrigger automation_task_status = 10;
   }
   oneof action {
     NotifyAction notify = 3;

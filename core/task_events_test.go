@@ -85,11 +85,109 @@ func TestReminderTaskIdentitySurvivesRetriesAndStatusChanges(t *testing.T) {
 		change := event.GetTaskStatusChanged()
 		require.Equal(t, id, change.TaskId)
 		require.Equal(t, req.ReminderId, change.ReminderId)
+		require.Equal(t, req.Date, change.GeneratedTaskDate)
 		require.EqualValues(t, i+1, change.Revision)
 	}
 	statusRequest.TaskId = uuid.NewString()
 	_, err = srv.SetTaskStatus(ctx, statusRequest)
 	require.Equal(t, codes.NotFound, status.Code(err))
+}
+
+func TestLegacyReminderTaskRetryKeepsOriginalIdentity(t *testing.T) {
+	daily := setupNotesEnv(t)
+	ctx := t.Context()
+	notes := &realNoteStore{}
+	tasks := &realTaskStore{emitEvents: true}
+	srv := NewNotesServer(nil, notes, nil, tasks)
+	req := &notespb.AddTaskOnceRequest{
+		Date: "12-Nov-2026", TaskText: "Existing reminder task", OperationId: "reminder:42:legacy", ReminderId: 42,
+	}
+	id := automationevents.ReminderTaskID(req.OperationId)
+	legacyText := req.TaskText + " <!-- notes-bot:task:" + id + ":0:-:reminder:42 -->"
+	err := notes.applyDailyOperation(ctx, req.Date, req.TaskText, req.OperationId, "reminder-task\x0042\x00", func(_, content string) (string, error) {
+		return features.AddTaskContent(ctx, content, legacyText)
+	})
+	require.NoError(t, err)
+	path := filepath.Join(daily, req.Date+".md")
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+	_, err = srv.AddReminderTaskOnce(ctx, req)
+	require.NoError(t, err)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.NoError(t, tasks.SetTaskStatusByID(ctx, req.Date, id, features.TaskStateCompleted))
+	batch, err := (&TaskEventsServer{Enabled: true}).ReadEvents(ctx, &pb.ReadEventsRequest{})
+	require.NoError(t, err)
+	require.Len(t, batch.Events, 1)
+	change := batch.Events[0].GetTaskStatusChanged()
+	require.Equal(t, id, change.TaskId)
+	require.Equal(t, req.ReminderId, change.ReminderId)
+	require.Empty(t, change.GeneratedTaskDate)
+}
+
+func TestAutomationTaskOriginSurvivesRetryAndMove(t *testing.T) {
+	daily := setupNotesEnv(t)
+	ctx := t.Context()
+	notes := &realNoteStore{}
+	tasks := &realTaskStore{emitEvents: true}
+	srv := NewNotesServer(nil, notes, nil, tasks)
+	req := &notespb.AddTaskOnceRequest{
+		Date: "12-Nov-2026", TaskText: "Follow-up", OperationId: "automation:42:1", AutomationRuleId: 42,
+	}
+	_, err := srv.AddTaskOnce(ctx, req)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	_, err = srv.AddAutomationTaskOnce(ctx, req)
+	require.NoError(t, err)
+	_, err = srv.AddAutomationTaskOnce(ctx, req)
+	require.NoError(t, err)
+	changed := proto.Clone(req).(*notespb.AddTaskOnceRequest)
+	changed.AutomationRuleId++
+	_, err = srv.AddAutomationTaskOnce(ctx, changed)
+	require.Equal(t, codes.AlreadyExists, status.Code(err))
+	changed.ReminderId = 7
+	_, err = srv.AddAutomationTaskOnce(ctx, changed)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	_, err = srv.AddReminderTaskOnce(ctx, changed)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	changed.ReminderId = 0
+	changed.AutomationRuleId = 0
+	_, err = srv.AddAutomationTaskOnce(ctx, changed)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+
+	from := filepath.Join(daily, req.Date+".md")
+	raw, err := os.ReadFile(from)
+	require.NoError(t, err)
+	parsed := features.ParseTasks(ctx, string(raw))
+	require.Len(t, parsed, 1)
+	id := automationevents.AutomationTaskID(req.OperationId)
+	require.Equal(t, id, parsed[0].ID)
+	require.Equal(t, req.Date, parsed[0].GeneratedTaskDate)
+	newDate := "13-Nov-2026"
+	require.NoError(t, notes.EnsureNote(ctx, newDate))
+	to := filepath.Join(daily, newDate+".md")
+	newNote, err := os.ReadFile(to)
+	require.NoError(t, err)
+	lines := strings.Split(string(raw), "\n")
+	i := parsed[0].LineNumber - 1
+	moved, err := features.AddTaskContent(ctx, string(newNote), strings.TrimPrefix(lines[i], "- [?] "))
+	require.NoError(t, err)
+	require.NoError(t, writeFileAtomic(from, []byte(strings.Join(append(lines[:i], lines[i+1:]...), "\n")), 0644))
+	require.NoError(t, writeFileAtomic(to, []byte(moved), 0644))
+	require.NoError(t, tasks.SetTaskStatusByID(ctx, newDate, id, features.TaskStateCompleted))
+	batch, err := (&TaskEventsServer{Enabled: true}).ReadEvents(ctx, &pb.ReadEventsRequest{})
+	require.NoError(t, err)
+	require.Len(t, batch.Events, 1)
+	change := batch.Events[0].GetTaskStatusChanged()
+	require.Equal(t, newDate, change.Date)
+	require.Equal(t, req.Date, change.GeneratedTaskDate)
+	require.Equal(t, id, change.TaskId)
+	require.Equal(t, req.AutomationRuleId, change.AutomationRuleId)
+	require.Zero(t, change.ReminderId)
+
+	visible, err := srv.GetNote(ctx, &notespb.DateRequest{Date: newDate})
+	require.NoError(t, err)
+	require.NotContains(t, visible.Content, taskidentity.TaskMarkerPrefix)
 }
 
 func TestTaskEventsIdentityAndAcknowledgement(t *testing.T) {
@@ -155,13 +253,26 @@ func TestTaskEventRecoveryBeforeAndAfterFileCommit(t *testing.T) {
 			notes := &realNoteStore{}
 			tasks := &realTaskStore{emitEvents: true}
 			require.NoError(t, notes.EnsureNote(ctx, date))
-			require.NoError(t, tasks.AddTask(ctx, date, "Recoverable task"))
+			const title = "Recoverable task"
+			if applied {
+				require.NoError(t, tasks.AddTaskOnce(ctx, date, title, "recover-automation-1", taskidentity.Origin{AutomationRuleID: 8}))
+			} else {
+				require.NoError(t, tasks.AddTask(ctx, date, title))
+			}
 			task, err := tasks.TrackTask(ctx, date, 0, "Recoverable task")
 			require.NoError(t, err)
 			path := filepath.Join(daily, date+".md")
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)
-			event := &pb.Event{Id: uuid.NewString(), Source: automationevents.CoreSource, Type: automationevents.TaskStatusChangedType, Subject: automationevents.Subject(date, task.ID), OccurredAt: timestamppb.Now(), Data: &pb.Event_TaskStatusChanged{TaskStatusChanged: &pb.TaskStatusChanged{Date: date, TaskId: task.ID, Title: task.Text, Before: pb.TaskStatus_TASK_STATUS_PENDING, After: pb.TaskStatus_TASK_STATUS_COMPLETED, Revision: 1}}}
+			event := &pb.Event{
+				Id: uuid.NewString(), Source: automationevents.CoreSource, Type: automationevents.TaskStatusChangedType,
+				Subject: automationevents.Subject(date, task.ID), OccurredAt: timestamppb.Now(),
+				Data: &pb.Event_TaskStatusChanged{TaskStatusChanged: &pb.TaskStatusChanged{
+					Date: date, TaskId: task.ID, Title: task.Text, Before: pb.TaskStatus_TASK_STATUS_PENDING,
+					After: pb.TaskStatus_TASK_STATUS_COMPLETED, Revision: 1,
+					AutomationRuleId: task.AutomationRuleID, GeneratedTaskDate: task.GeneratedTaskDate,
+				}},
+			}
 			after, err := features.SetTaskStatusContent(ctx, string(before), 0, features.TaskStateCompleted)
 			require.NoError(t, err)
 			after = markTask(after, task, task.ID, 1, event.Id)

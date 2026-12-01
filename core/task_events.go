@@ -131,8 +131,11 @@ func recoverTaskIntent(ctx context.Context, path string) error {
 					return errors.New("duplicate task id")
 				}
 				found = true
-				if task.ReminderID != change.ReminderId {
-					return errors.New("task recovery reminder conflict")
+				origin := taskidentity.Origin{
+					ReminderID: change.ReminderId, AutomationRuleID: change.AutomationRuleId, GeneratedTaskDate: change.GeneratedTaskDate,
+				}
+				if task.Origin != origin {
+					return errors.New("task recovery origin conflict")
 				}
 				if task.Revision == change.Revision && task.LastEventID == e.Id {
 					applied = true
@@ -184,7 +187,7 @@ func validateTaskIDs(tasks []features.Task) error {
 func markTask(content string, t features.Task, id string, revision uint64, event string) string {
 	lines := strings.Split(content, "\n")
 	lines[t.LineNumber-1] = taskidentity.WithTaskIdentity(lines[t.LineNumber-1], taskidentity.Identity{
-		ID: id, Revision: revision, EventID: event, ReminderID: t.ReminderID,
+		ID: id, Revision: revision, EventID: event, Origin: t.Origin,
 	})
 	return strings.Join(lines, "\n")
 }
@@ -269,7 +272,8 @@ func (r *realTaskStore) changeTrackedTask(ctx context.Context, date string, inde
 		Data: &apb.Event_TaskStatusChanged{TaskStatusChanged: &apb.TaskStatusChanged{
 			Date: date, TaskId: id, Title: automationevents.TaskLabel(task.Text),
 			Before: featureTaskStatus(task.State), After: featureTaskStatus(next),
-			Revision: revision, ReminderId: task.ReminderID,
+			Revision: revision, ReminderId: task.ReminderID, AutomationRuleId: task.AutomationRuleID,
+			GeneratedTaskDate: task.GeneratedTaskDate,
 		}},
 	}
 	eventJSON, err := protojson.Marshal(e)

@@ -23,7 +23,43 @@ func ruleBytes(r *pb.Rule) ([]byte, error) {
 	r.Armed = false
 	return proto.MarshalOptions{Deterministic: true}.Marshal(r)
 }
+
+var (
+	errTaskProducerNotFound = errors.New("task-producing automation not found")
+	errTaskProducerNoAction = errors.New("source automation does not create tasks")
+)
+
 func (s *Store) Create(ctx context.Context, user int64, request string, r *pb.Rule) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, query("migration_lock")); err != nil {
+		return err
+	}
+	var subject string
+	var target pb.TaskStatus
+	repeat := r.Repeat
+	switch {
+	case r.GetAutomationTaskStatus() != nil:
+		trigger := r.GetAutomationTaskStatus()
+		if err = resolveTaskProducer(ctx, tx, user, trigger.RuleId, r); err != nil {
+			return err
+		}
+		subject = automationevents.AutomationSubject(trigger.RuleId)
+		target = trigger.TargetStatus
+		repeat = true
+	case r.GetReminderTaskStatus() != nil:
+		trigger := r.GetReminderTaskStatus()
+		subject = automationevents.ReminderSubject(trigger.ReminderId)
+		target = trigger.TargetStatus
+		repeat = true
+	default:
+		trigger := r.GetTaskStatus()
+		subject = automationevents.Subject(trigger.Date, trigger.TaskId)
+		target = trigger.TargetStatus
+	}
 	data, err := ruleBytes(r)
 	if err != nil {
 		return err
@@ -35,26 +71,6 @@ func (s *Store) Create(ctx context.Context, user int64, request string, r *pb.Ru
 		return err
 	}
 	hash := sha256.Sum256(canonical)
-	var subject string
-	var target pb.TaskStatus
-	repeat := r.Repeat
-	if trigger := r.GetReminderTaskStatus(); trigger != nil {
-		subject = automationevents.ReminderSubject(trigger.ReminderId)
-		target = trigger.TargetStatus
-		repeat = true // The rule stays armed for future tasks.
-	} else {
-		trigger := r.GetTaskStatus()
-		subject = automationevents.Subject(trigger.Date, trigger.TaskId)
-		target = trigger.TargetStatus
-	}
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, query("migration_lock")); err != nil {
-		return err
-	}
 	var saved []byte
 	var id int64
 	var armed bool
@@ -71,6 +87,30 @@ func (s *Store) Create(ctx context.Context, user int64, request string, r *pb.Ru
 	r.Armed = armed
 	return tx.Commit(ctx)
 }
+
+func resolveTaskProducer(ctx context.Context, tx pgx.Tx, user, parentID int64, r *pb.Rule) error {
+	// A rule can only follow an existing immutable producer. New edges therefore
+	// cannot join an ancestor back to a descendant.
+	var payload []byte
+	err := tx.QueryRow(ctx, query("lock_task_producer"), parentID, user).Scan(&payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errTaskProducerNotFound
+	}
+	if err != nil {
+		return err
+	}
+	parent := new(pb.Rule)
+	if err = proto.Unmarshal(payload, parent); err != nil {
+		return err
+	}
+	action := parent.GetCreateTask()
+	if action == nil {
+		return errTaskProducerNoAction
+	}
+	r.TaskTitle = automationevents.TaskLabel(action.Text)
+	return nil
+}
+
 func (s *Store) Rules(ctx context.Context, user int64) ([]*pb.Rule, error) {
 	rows, err := s.Pool.Query(ctx, query("rules"), user)
 	if err != nil {
@@ -134,7 +174,8 @@ func (s *Store) Ingest(ctx context.Context, e *pb.Event, now time.Time) error {
 	if _, err = tx.Exec(ctx, query("inbox_add"), e.Source, e.Id, e.Subject, change.Revision, hash[:], raw, at); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, query("matching"), e.Type, e.Subject, change.After, at, automationevents.ReminderSubject(change.ReminderId))
+	rows, err := tx.Query(ctx, query("matching"), e.Type, e.Subject, change.After, at,
+		automationevents.ReminderSubject(change.ReminderId), automationevents.AutomationSubject(change.AutomationRuleId))
 	if err != nil {
 		return err
 	}
@@ -166,8 +207,11 @@ func (s *Store) Ingest(ctx context.Context, e *pb.Event, now time.Time) error {
 		if !expiry.After(now) {
 			continue
 		}
-		if r.GetReminderTaskStatus() != nil {
-			tag, err := tx.Exec(ctx, query("record_reminder_task"), m.id, change.TaskId)
+		if occurrence, generated := generatedOccurrence(r); generated {
+			if !matchesOccurrence(occurrence, change) {
+				continue
+			}
+			tag, err := tx.Exec(ctx, query("record_generated_task"), m.id, change.TaskId)
 			if err != nil {
 				return err
 			}

@@ -45,9 +45,17 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	data := views.AutomationsData{RequestID: uuid.NewString()}
-	if raw := r.URL.Query().Get("reminder"); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 || r.URL.Query().Get("task") != "" {
+	query := r.URL.Query()
+	rawReminder, rawRule, taskID := query.Get("reminder"), query.Get("source_rule"), query.Get("task")
+	if (rawReminder != "" && rawRule != "") || (taskID != "" && (rawReminder != "" || rawRule != "")) {
+		http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
+		return
+	}
+	var sourceRuleID int64
+	switch {
+	case rawReminder != "":
+		id, err := strconv.ParseInt(rawReminder, 10, 64)
+		if err != nil || id <= 0 {
 			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
 			return
 		}
@@ -65,7 +73,14 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data.Reminder = reminder
-	} else {
+	case rawRule != "":
+		id, err := strconv.ParseInt(rawRule, 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
+			return
+		}
+		sourceRuleID = id
+	default:
 		date, err := a.resolveDate(ctx, r)
 		if err != nil {
 			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
@@ -84,6 +99,18 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.Rules = out.Rules
+	if sourceRuleID != 0 {
+		for _, rule := range data.Rules {
+			if rule.GetId() == sourceRuleID && rule.GetCreateTask() != nil {
+				data.SourceRule = rule
+				break
+			}
+		}
+		if data.SourceRule == nil {
+			http.Error(w, resources.AutomationParentMissing, http.StatusNotFound)
+			return
+		}
+	}
 	runs, err := a.Automations.ListExecutions(ctx, &pb.ListExecutionsRequest{UserId: a.Cfg.RootID})
 	if err != nil {
 		http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
@@ -96,9 +123,9 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 			CanCancel: e.Status == "pending" && e.Attempts == 0,
 		})
 	}
-	if id := r.URL.Query().Get("task"); id != "" {
+	if taskID != "" {
 		for _, task := range data.Tasks {
-			if task.ID == id {
+			if task.ID == taskID {
 				data.Selected = task
 			}
 		}
@@ -133,6 +160,26 @@ func (a *App) handleTrackAutomation(w http.ResponseWriter, r *http.Request) {
 	query := url.Values{"date": {r.FormValue("date")}, "task": {task.ID}}
 	http.Redirect(w, r, "/automations?"+query.Encode(), http.StatusSeeOther)
 }
+
+func parseAutomationOccurrence(mode, date string) (*pb.TaskOccurrence, bool) {
+	switch mode {
+	case "", "any":
+		return nil, date == ""
+	case "date":
+		day, err := time.Parse(time.DateOnly, date)
+		if err != nil || day.Year() <= 0 || day.Format(time.DateOnly) != date {
+			return nil, false
+		}
+		return &pb.TaskOccurrence{Day: &pb.TaskOccurrence_Date{Date: date}}, true
+	default:
+		weekday, err := strconv.Atoi(mode)
+		if err != nil || weekday < 1 || weekday > 7 || date != "" {
+			return nil, false
+		}
+		return &pb.TaskOccurrence{Day: &pb.TaskOccurrence_Weekday{Weekday: pb.TaskWeekday(weekday)}}, true
+	}
+}
+
 func (a *App) handleCreateAutomation(w http.ResponseWriter, r *http.Request) {
 	if !a.automationForm(w, r) {
 		return
@@ -146,15 +193,39 @@ func (a *App) handleCreateAutomation(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	rule := &pb.Rule{DelaySeconds: int32(minutes * 60)}
-	if raw := r.FormValue("reminder_id"); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 || r.FormValue("task_id") != "" || r.FormValue("date") != "" {
+	reminderID, sourceRuleID := r.PostFormValue("reminder_id"), r.PostFormValue("source_rule_id")
+	taskID, taskDate := r.PostFormValue("task_id"), r.PostFormValue("date")
+	occurrenceMode, occurrenceDate := r.PostFormValue("occurrence"), r.PostFormValue("occurrence_date")
+	occurrence, valid := parseAutomationOccurrence(occurrenceMode, occurrenceDate)
+	if !valid || (reminderID != "" && sourceRuleID != "") {
+		http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
+		return
+	}
+	if reminderID != "" || sourceRuleID != "" {
+		rawID := reminderID
+		if sourceRuleID != "" {
+			rawID = sourceRuleID
+		}
+		id, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil || id <= 0 || taskID != "" || taskDate != "" {
 			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
 			return
 		}
-		rule.Trigger = &pb.Rule_ReminderTaskStatus{ReminderTaskStatus: &pb.ReminderTaskTrigger{ReminderId: id, TargetStatus: pb.TaskStatus(state)}}
+		if sourceRuleID != "" {
+			rule.Trigger = &pb.Rule_AutomationTaskStatus{AutomationTaskStatus: &pb.AutomationTaskTrigger{
+				RuleId: id, TargetStatus: pb.TaskStatus(state), Occurrence: occurrence,
+			}}
+		} else {
+			rule.Trigger = &pb.Rule_ReminderTaskStatus{ReminderTaskStatus: &pb.ReminderTaskTrigger{
+				ReminderId: id, TargetStatus: pb.TaskStatus(state), Occurrence: occurrence,
+			}}
+		}
 	} else {
-		rule.Trigger = &pb.Rule_TaskStatus{TaskStatus: &pb.TaskTrigger{Date: r.FormValue("date"), TaskId: r.FormValue("task_id"), TargetStatus: pb.TaskStatus(state)}}
+		if occurrence != nil {
+			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
+			return
+		}
+		rule.Trigger = &pb.Rule_TaskStatus{TaskStatus: &pb.TaskTrigger{Date: taskDate, TaskId: taskID, TargetStatus: pb.TaskStatus(state)}}
 		rule.Repeat = r.FormValue("repeat") == "yes"
 	}
 	if text := strings.TrimSpace(r.FormValue("text")); text != "" {
@@ -171,6 +242,10 @@ func (a *App) handleCreateAutomation(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if rule.GetReminderTaskStatus() != nil && status.Code(err) == codes.NotFound {
 			http.Error(w, resources.AutomationReminderMissing, http.StatusNotFound)
+			return
+		}
+		if rule.GetAutomationTaskStatus() != nil && status.Code(err) == codes.NotFound {
+			http.Error(w, resources.AutomationParentMissing, http.StatusNotFound)
 			return
 		}
 		http.Error(w, resources.GeoInvalid, http.StatusBadRequest)

@@ -50,6 +50,9 @@ var stateTextHandlers = map[tgstates.UserState]stateTextHandler{
 	tgstates.StateAutomationRepeat:   automationStateText,
 	tgstates.StateAutomationConfirm:  automationStateText,
 
+	tgstates.StateAutomationOccurrence:     automationStateText,
+	tgstates.StateAutomationOccurrenceDate: automationStateText,
+
 	tgstates.StateGeoName:         geoStateText,
 	tgstates.StateGeoPoint:        geoStateText,
 	tgstates.StateGeoRadius:       geoStateText,

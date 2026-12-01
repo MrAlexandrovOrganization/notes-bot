@@ -88,7 +88,7 @@ templ reminderRow(item ReminderItem) {
 				<summary class="notes-tool" aria-label={ "Действия с напоминанием: " + item.Title }>@Icon("menu")</summary>
 				<div class="notes-reminder-actions">
 					if item.CanAutomate {
-						<a href={ templ.URL("/automations?reminder=" + strconv.FormatInt(item.ID, 10)) } class="notes-secondary">{ resources.AutomationSetupReminder }</a>
+						<a href={ templ.URL("/automations?reminder=" + strconv.FormatInt(item.ID, 10) + "#automation-setup") } class="notes-secondary">{ resources.AutomationSetupReminder }</a>
 					}
 					<form method="post" action={ templ.URL("/reminders/" + strconv.FormatInt(item.ID, 10) + "/postpone") } class="notes-form">
 						<label>
