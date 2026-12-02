@@ -22,7 +22,6 @@ func (a *App) NewRouter() http.Handler {
 
 	a.registerDayRoutes(protected)
 	a.registerEnglishRoutes(protected)
-	a.registerAutomationRoutes(protected)
 	a.registerCalendarRoutes(protected)
 	a.registerReminderRoutes(protected)
 	a.registerSearchRoutes(protected)
@@ -33,6 +32,9 @@ func (a *App) NewRouter() http.Handler {
 	protected.HandleFunc("GET /note/edit", a.handleNoteEdit)
 	protected.HandleFunc("POST /note/edit", a.handleSaveNoteEdit)
 	a.registerWebVoiceRoutes(protected)
+	automationRoutes := http.NewServeMux()
+	a.registerAutomationRoutes(automationRoutes)
+	automations := a.requireAutomationAuth(automationRoutes)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /mini", a.handleMiniApp)
@@ -41,6 +43,8 @@ func (a *App) NewRouter() http.Handler {
 	mux.HandleFunc("POST /login", a.handleLoginSubmit)
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
+	mux.Handle("/automations", automations)
+	mux.Handle("/automations/", automations)
 	mux.Handle("/", a.requireAuth(protected))
 
 	return a.logRequests(mux)

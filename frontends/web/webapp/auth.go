@@ -55,9 +55,10 @@ type sessionToken struct {
 // verifySession checks signature, expiry and revocation.
 func (a *App) verifySession(value string) bool {
 	tok, ok := a.parseSession(value)
-	if !ok {
-		return false
-	}
+	return ok && a.activeSession(tok)
+}
+
+func (a *App) activeSession(tok sessionToken) bool {
 	a.sessionsMu.Lock()
 	_, revoked := a.revokedSessions[tok.ID]
 	a.sessionsMu.Unlock()
@@ -65,6 +66,16 @@ func (a *App) verifySession(value string) bool {
 		return false
 	}
 	return time.Now().Before(tok.Expiry)
+}
+
+func (a *App) webSession(r *http.Request) (sessionToken, bool) {
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return sessionToken{}, false
+	}
+	tok, ok := a.parseSession(cookie.Value)
+	return tok, ok && !strings.HasPrefix(tok.ID, mobileSessionPrefix) &&
+		!strings.HasPrefix(tok.ID, automationSessionPrefix) && a.activeSession(tok)
 }
 
 func (a *App) parseSession(value string) (sessionToken, bool) {
@@ -165,21 +176,28 @@ func sameOrigin(r *http.Request) error {
 	return nil
 }
 
+func verifyWebMutation(w http.ResponseWriter, r *http.Request) bool {
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		if sameOrigin(r) != nil {
+			http.Error(w, "cross-origin request rejected", http.StatusForbidden)
+			return false
+		}
+	}
+	return true
+}
+
 // requireAuth redirects to /login when the session cookie is missing or
 // invalid, refreshes the cookie (sliding TTL), enforces same-origin on
 // mutating requests, and revokes logged-out sessions.
 func (a *App) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		switch r.Method {
-		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-			if err := sameOrigin(r); err != nil {
-				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
-				return
-			}
+		if !verifyWebMutation(w, r) {
+			return
 		}
-		cookie, err := r.Cookie(sessionCookieName)
-		if err != nil || !a.verifySession(cookie.Value) {
+		tok, ok := a.webSession(r)
+		if !ok {
 			destination := "/login"
 			if r.Method == http.MethodGet && r.URL.Path == "/automations" {
 				destination = "/login?next=/automations"
@@ -187,7 +205,6 @@ func (a *App) requireAuth(next http.Handler) http.Handler {
 			http.Redirect(w, r, destination, http.StatusSeeOther)
 			return
 		}
-		tok, _ := a.parseSession(cookie.Value)
 		a.setSessionCookieForID(w, r, tok.ID)
 		next.ServeHTTP(w, r)
 	})

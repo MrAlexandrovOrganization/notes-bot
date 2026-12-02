@@ -3,8 +3,7 @@ MOBILE_COMPOSE = $(DOCKER_COMPOSE_BASE) $(COMPOSE_FLAGS) -f compose/compose.mobi
 mobile-config-check:
 	$(MOBILE_COMPOSE) config --quiet
 mobile-up: assert-active mobile-config-check
-	$(MOBILE_COMPOSE) pull mobile
-	$(MOBILE_COMPOSE) up -d --no-deps --no-build mobile
+	$(MOBILE_COMPOSE) up -d --no-deps --no-build --pull missing --wait --wait-timeout 180 mobile
 mobile-status:
 	$(MOBILE_COMPOSE) ps mobile
 mobile-stop: assert-active

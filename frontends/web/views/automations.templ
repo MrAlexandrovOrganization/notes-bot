@@ -225,19 +225,5 @@ templ automationOccurrenceFields(date string) {
 			<input type="date" name="occurrence_date" value={ date } class="rounded border px-2 py-1"/>
 		</label>
 	</div>
-	<script>
-		(() => {
-			const occurrence = document.getElementById("automation-occurrence");
-			const row = document.getElementById("automation-occurrence-date");
-			const date = row.querySelector("input");
-			function updateDateField() {
-				const exact = occurrence.value === "date";
-				row.hidden = !exact;
-				date.disabled = !exact;
-				date.required = exact;
-			}
-			occurrence.addEventListener("change", updateDateField);
-			updateDateField();
-		})();
-	</script>
+	<script src="/static/automation-occurrence.js" defer></script>
 }

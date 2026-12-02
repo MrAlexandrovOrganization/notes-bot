@@ -21,6 +21,8 @@ import (
 	notespb "notes-bot/proto/notes"
 )
 
+const mobileSessionPrefix = "android-"
+
 // NewMobileRouter is served by a separate VPN-bound instance of /web. The public
 // website does not register these routes. HTTP is appropriate at this native
 // edge: Android uses the platform TLS client, while internal calls remain gRPC.
@@ -28,6 +30,7 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected := http.NewServeMux()
 	a.registerAppUpdates(protected)
 	a.registerMobileVoice(protected)
+	protected.HandleFunc("POST /mobile/v1/automations/session", a.createAutomationSession)
 	protected.HandleFunc("GET /mobile/v1/english/dictionary", a.mobileEnglishDictionary)
 	protected.HandleFunc("GET /mobile/v1/english/round", a.mobileEnglishRound)
 	protected.HandleFunc("POST /mobile/v1/english/words", a.mobileEnglishWord)
@@ -124,7 +127,7 @@ func (a *App) mobileLogin(w http.ResponseWriter, r *http.Request) {
 		mobileError(w, http.StatusUnauthorized)
 		return
 	}
-	token := a.signSession("android-"+newSessionID(), time.Now().Add(sessionTTL))
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(sessionTTL))
 	mobileJSON(w, http.StatusOK, map[string]string{"token": token})
 }
 
@@ -144,7 +147,7 @@ func (a *App) mobileAuth(next http.Handler) http.Handler {
 		}
 		token := mobileToken(r)
 		tok, ok := a.parseSession(token)
-		if !ok || !strings.HasPrefix(tok.ID, "android-") || !a.verifySession(token) {
+		if !ok || !strings.HasPrefix(tok.ID, mobileSessionPrefix) || !a.activeSession(tok) {
 			mobileError(w, http.StatusUnauthorized)
 			return
 		}

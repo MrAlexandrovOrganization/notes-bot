@@ -10,54 +10,69 @@ templ AppHead(title string) {
 	<link rel="manifest" href="/static/notes.webmanifest"/>
 	<link rel="apple-touch-icon" href="/static/notes-icon.png"/>
 	<link rel="stylesheet" href="/static/tailwind.css"/>
-	<link rel="stylesheet" href="/static/notes.css"/>
+	<link rel="stylesheet" href="/static/notes.css?v=4-tabs"/>
 	<link rel="stylesheet" href="/static/note-markdown.css"/>
 	<link rel="stylesheet" href="/static/english-tools.css"/>
 	<link rel="stylesheet" href="/static/web-voice.css"/>
 }
 
 templ Page(title string, active string) {
+	{{ embedded := embeddedAutomations(ctx) }}
 	<!DOCTYPE html>
 	<html lang="ru">
 		<head>
 			@AppHead(title)
-			<script src="/static/htmx.min.js" defer></script>
-			<script src="/static/notes.js" defer></script>
-			<script src="/static/note-drafts.js" defer></script>
-			<script src="/static/web-voice.js" defer></script>
+			if !embedded {
+				<script src="/static/htmx.min.js" defer></script>
+				<script src="/static/notes.js" defer></script>
+				<script src="/static/note-drafts.js" defer></script>
+				<script src="/static/web-voice.js" defer></script>
+			}
 		</head>
-		<body class="notes-app">
+		<body class={ "notes-app", templ.KV("notes-embedded", embedded) }>
 			<div class="notes-shell">
-				<header class="notes-toolbar">
-					<a class="notes-tool" href="/search" aria-label="Поиск">@Icon("search")</a>
-					<details class="notes-tools">
-						<summary class="notes-tool" aria-label="Меню">@Icon("menu")</summary>
-						<nav class="notes-popover" aria-label="Меню">
-							<a href="/browse">Все заметки</a>
-							<a href="/calendar">Дневник по датам</a>
-							<a href="/ask">Спросить по заметкам</a>
-							<a href="/smart">Быстрый ввод</a>
-							<a href="/logout">Выйти</a>
-						</nav>
-					</details>
-				</header>
+				if !embedded {
+					<header class="notes-toolbar">
+						<a class="notes-tool" href="/search" aria-label="Поиск">@Icon("search")
+</a>
+						<details class="notes-tools">
+							<summary class="notes-tool" aria-label="Меню">@Icon("menu")
+</summary>
+							<nav class="notes-popover" aria-label="Меню">
+								<a href="/browse">Все заметки</a>
+								<a href="/calendar">Дневник по датам</a>
+								<a href="/ask">Спросить по заметкам</a>
+								<a href="/smart">Быстрый ввод</a>
+								<a href="/logout">Выйти</a>
+							</nav>
+						</details>
+					</header>
+				}
 				<main class="notes-content">
 					{ children... }
 				</main>
 				<div id="form-error" class="notes-error" aria-live="polite"></div>
 			</div>
-			<nav class="notes-tabs" aria-label="Разделы Notes">
-				@tab("/day", "Заметки", "notes", active != "english" && active != "reminders" && active != "automations")
-				@tab("/english", "Английский", "english", active == "english")
-				@tab("/reminders", "Уведомления", "bell", active == "reminders")
-				@tab("/automations", "Автоматизации", "bolt", active == "automations")
-			</nav>
+			if !embedded {
+				<nav class="notes-tabs" aria-label="Разделы Notes">
+					@tab("/day", "Заметки", "notes", active != "english" && active != "reminders" && active != "automations")
+					@tab("/english", "Английский", "english", active == "english")
+					@tab("/reminders", "Уведомления", "bell", active == "reminders")
+					@tab("/automations", "Автоматизации", "bolt", active == "automations")
+				</nav>
+			}
 		</body>
 	</html>
 }
 
 templ tab(href, label, icon string, active bool) {
-	<a href={ templ.URL(href) } class="notes-tab" if active { aria-current="page" }>
+	<a
+		href={ templ.URL(href) }
+		class="notes-tab"
+		if active {
+			aria-current="page"
+		}
+	>
 		@Icon(icon)
 		<span>{ label }</span>
 	</a>
@@ -67,27 +82,27 @@ templ Icon(name string) {
 	<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 		switch name {
 			case "notes":
-				<path d="M6 5a2 2 0 0 1 2-2h10v15H8a2 2 0 1 0 0 4h10M6 5v15M10 7h4m-4 4h4m-4 4h3"/>
+				<path d="M6 5a2 2 0 0 1 2-2h10v15H8a2 2 0 1 0 0 4h10M6 5v15M10 7h4m-4 4h4m-4 4h3"></path>
 			case "english":
-				<path d="M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 1 0 0 4h12M5 5v15m4-6 3-7 3 7m-5-2h4"/>
+				<path d="M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 1 0 0 4h12M5 5v15m4-6 3-7 3 7m-5-2h4"></path>
 			case "bell":
-				<path d="M18 8a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8m-8 12c0 2 4 2 4 0"/>
+				<path d="M18 8a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8m-8 12c0 2 4 2 4 0"></path>
 			case "bolt":
-				<path d="m13 2-9 12h7l-1 8 10-12h-7z"/>
+				<path d="m13 2-9 12h7l-1 8 10-12h-7z"></path>
 			case "search":
-				<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>
+				<circle cx="10.5" cy="10.5" r="5.5"></circle><path d="m15 15 5 5"></path>
 			case "menu":
-				<circle cx="12" cy="12" r="9"/><path d="M7.5 12h.01m4.5 0h.01m4.5 0h.01" stroke-width="2.6"/>
+				<circle cx="12" cy="12" r="9"></circle><path d="M7.5 12h.01m4.5 0h.01m4.5 0h.01" stroke-width="2.6"></path>
 			case "folder":
-				<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+				<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
 			case "calendar":
-				<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-8 7h.1m3.9 0h.1m3.9 0h.1m-8.1 3h.1m3.9 0h.1"/>
+				<rect x="3" y="5" width="18" height="16" rx="3"></rect><path d="M3 10h18M8 3v4m8-4v4m-8 7h.1m3.9 0h.1m3.9 0h.1m-8.1 3h.1m3.9 0h.1"></path>
 			case "plus":
-				<path d="M12 5v14M5 12h14"/>
+				<path d="M12 5v14M5 12h14"></path>
 			case "edit":
-				<path d="M20 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h7m-2 10 1-4 7-7a2 2 0 0 1 3 3l-7 7z"/>
+				<path d="M20 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h7m-2 10 1-4 7-7a2 2 0 0 1 3 3l-7 7z"></path>
 			case "star":
-				<path d="m12 3 2.7 5.7 6.3.9-4.5 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.3-.9z"/>
+				<path d="m12 3 2.7 5.7 6.3.9-4.5 4.4 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.3-.9z"></path>
 		}
 	</svg>
 }
