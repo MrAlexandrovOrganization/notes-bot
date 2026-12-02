@@ -198,10 +198,11 @@ func paramIntSlice(params map[string]any, key string, def []int) []int {
 }
 
 type Scheduler struct {
-	pool     *pgxpool.Pool
-	producer *kafka.Writer
-	cfg      *Config
-	metrics  *notifMetrics
+	pool      *pgxpool.Pool
+	producer  *kafka.Writer
+	transport *kafka.Transport
+	cfg       *Config
+	metrics   *notifMetrics
 
 	mu       sync.Mutex
 	coreConn *grpc.ClientConn
@@ -212,17 +213,23 @@ func NewScheduler(ctx context.Context, pool *pgxpool.Pool, cfg *Config) *Schedul
 	_, span := telemetry.StartSpan(ctx)
 	defer span.End()
 
+	const topic = "reminders_due"
+	// Discovery needs only the reminder topic. Fetching the entire catalog
+	// creates a larger response and can block delivery over the broker link.
+	transport := &kafka.Transport{MetadataTopics: []string{topic}}
 	w := &kafka.Writer{
 		Addr:                   kafka.TCP(cfg.KafkaBootstrapServers),
-		Topic:                  "reminders_due",
+		Topic:                  topic,
 		RequiredAcks:           kafka.RequireOne,
 		AllowAutoTopicCreation: true,
+		Transport:              transport,
 	}
 	return &Scheduler{
-		pool:     pool,
-		producer: w,
-		cfg:      cfg,
-		metrics:  newNotifMetrics(),
+		pool:      pool,
+		producer:  w,
+		transport: transport,
+		cfg:       cfg,
+		metrics:   newNotifMetrics(),
 	}
 }
 
@@ -465,6 +472,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	interval := time.Duration(s.cfg.SchedulerIntervalSecs) * time.Second
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	defer s.transport.CloseIdleConnections()
 	log.Info("scheduler started", zap.Duration("interval", interval))
 
 	for {

@@ -34,7 +34,7 @@ func LoadConfig() *Config {
 		CoreGRPCPort:          env.Str("CORE_GRPC_PORT", "50051"),
 		TimezoneOffsetHours:   env.Int("TIMEZONE_OFFSET_HOURS", 3),
 		DayStartHour:          env.Int("DAY_START_HOUR", 7),
-		SchedulerIntervalSecs: env.Int("SCHEDULER_INTERVAL_SECONDS", 60),
+		SchedulerIntervalSecs: env.Int("SCHEDULER_INTERVAL_SECONDS", 5),
 	}
 }
 
