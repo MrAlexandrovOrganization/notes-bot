@@ -18,6 +18,7 @@ import (
 	"notes-bot/internal/applog"
 	"notes-bot/internal/grpcutil"
 	"notes-bot/internal/telemetry"
+	automationpb "notes-bot/proto/automation/v1"
 	englishpb "notes-bot/proto/english/v1"
 )
 
@@ -87,7 +88,13 @@ func main() {
 	}
 
 	if os.Getenv("AUTOMATIONS_ENABLED") == "true" {
-		app.Automations = notifClient.Automations()
+		conn, err := grpcutil.Dial(cfg.NotificationsGRPCHost, cfg.NotificationsGRPCPort)
+		if err != nil {
+			logger.Fatal("failed to create automations client", zap.Error(err))
+		}
+		defer conn.Close()
+		app.Automations = automationpb.NewAutomationsServiceClient(conn)
+		app.Workflows = automationpb.NewWorkflowsServiceClient(conn)
 	}
 	englishConn, err := grpcutil.Dial(cfg.EnglishGRPCHost, cfg.EnglishGRPCPort)
 	if err != nil {

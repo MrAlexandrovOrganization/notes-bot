@@ -499,6 +499,9 @@ func TestServer_GetTasks_EmptyWhenReadError(t *testing.T) {
 	resp, err := srv.GetTasks(t.Context(), &pb.DateRequest{Date: "01-Jan-1999"})
 	require.NoError(t, err)
 	assert.Empty(t, resp.Tasks)
+
+	_, err = srv.GetTasks(t.Context(), &pb.DateRequest{Date: "01-Jan-1999", FailOnReadError: true})
+	require.Equal(t, codes.Unavailable, status.Code(err))
 }
 
 // --- GetRating error path ---

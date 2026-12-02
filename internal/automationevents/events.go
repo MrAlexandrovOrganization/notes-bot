@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"notes-bot/internal/taskidentity"
 	pb "notes-bot/proto/automation/v1"
 )
 
@@ -23,15 +24,15 @@ func ReminderSubject(id int64) string { return fmt.Sprintf("reminder/%d", id) }
 func AutomationSubject(id int64) string { return fmt.Sprintf("automation/%d", id) }
 
 func ReminderTaskOperationID(reminderID int64, fireAt time.Time) string {
-	return fmt.Sprintf("reminder:%d:%d", reminderID, fireAt.UnixMicro())
+	return taskidentity.ReminderTaskOperationID(reminderID, fireAt)
 }
 
 func ReminderTaskID(operationID string) string {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("notes-bot:reminder-task:"+operationID)).String()
+	return taskidentity.ReminderTaskID(operationID)
 }
 
 func AutomationTaskID(operationID string) string {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("notes-bot:automation-task:"+operationID)).String()
+	return taskidentity.AutomationTaskID(operationID)
 }
 
 func ValidStatus(s pb.TaskStatus) bool {

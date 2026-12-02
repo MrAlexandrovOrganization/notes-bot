@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -139,6 +140,10 @@ func (s *Store) Rules(ctx context.Context, user int64) ([]*pb.Rule, error) {
 // Ingest records the inbox, rule executions and once state in one transaction.
 // Acking the source outbox is a separate, repeatable operation after commit.
 func (s *Store) Ingest(ctx context.Context, e *pb.Event, now time.Time) error {
+	return s.ingest(ctx, e, now, 0)
+}
+
+func (s *Store) ingest(ctx context.Context, e *pb.Event, now time.Time, workflowOwner int64) error {
 	if err := automationevents.Validate(e); err != nil {
 		return err
 	}
@@ -230,6 +235,12 @@ func (s *Store) Ingest(ctx context.Context, e *pb.Event, now time.Time) error {
 			}
 		}
 		if _, err = tx.Exec(ctx, query("fired"), m.id, at); err != nil {
+			return err
+		}
+	}
+	if workflowOwner > 0 && at.Add(workflowStepTTL).After(now) {
+		trigger := workflowMatch{workflowTask, e.GetSubject(), strconv.Itoa(int(change.GetAfter()))}
+		if err = enqueueWorkflowEvent(ctx, tx, workflowOwner, trigger, e.GetSource()+":"+e.GetId(), at, at); err != nil {
 			return err
 		}
 	}

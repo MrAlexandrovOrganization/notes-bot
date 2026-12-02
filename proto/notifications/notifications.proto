@@ -8,6 +8,7 @@ option go_package = "notes-bot/proto/notifications";
 
 service NotificationsService {
   rpc CreateReminder(CreateReminderRequest) returns (ReminderResponse);
+  rpc ScheduleReminderOnce(ScheduleReminderOnceRequest) returns (ReminderResponse);
   rpc ListReminders(ListRemindersRequest) returns (ListRemindersResponse);
   rpc ListPlannedReminderTasks(ListPlannedReminderTasksRequest) returns (ListPlannedReminderTasksResponse);
   rpc GetReminder(GetReminderRequest) returns (ReminderResponse);
@@ -54,6 +55,18 @@ message CreateReminderRequest {
   string schedule_type = 3;
   ScheduleParams schedule_params = 4;
   bool create_task = 5;
+}
+
+message ScheduleReminderOnceRequest {
+  int64 user_id = 1;
+  string title = 2;
+  // The exact desired firing time. A new request may be up to 24 hours overdue
+  // (it is then immediately due), or up to 366 days in the future.
+  google.protobuf.Timestamp fire_at = 3;
+  bool create_task = 4;
+  // Canonical UUID scoped to user_id. An exact retry returns the existing
+  // reminder, including after a postponed, fired, or deleted occurrence.
+  string request_id = 5;
 }
 
 message ListRemindersRequest {

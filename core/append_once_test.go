@@ -14,6 +14,7 @@ import (
 
 	"notes-bot/core/features"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -21,6 +22,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
 
 	pb "notes-bot/proto/notes"
 )
@@ -220,4 +222,40 @@ func TestAddTaskOnceRetryPreservesTaskAndLogicalDate(t *testing.T) {
 	require.Equal(t, codes.AlreadyExists, status.Code(err))
 	_, err = os.Stat(filepath.Join(daily, "13-Oct-2026.md"))
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestAddTaskOnceWithPermanentID(t *testing.T) {
+	setupNotesEnv(t)
+	ctx := t.Context()
+	server := NewDefaultNotesServer()
+	request := &pb.AddTaskOnceRequest{
+		Date: "12-Oct-2026", TaskText: "Synthetic task", OperationId: "client-op:once", TaskId: uuid.NewString(),
+	}
+	_, err := server.AddTaskOnce(ctx, request)
+	require.NoError(t, err)
+
+	_, err = server.SetTaskStatus(ctx, &pb.SetTaskStatusRequest{
+		Date: request.Date, TaskId: request.TaskId, TaskIndex: -1, Status: pb.TaskStatus_TASK_STATUS_COMPLETED,
+	})
+	require.NoError(t, err)
+	_, err = server.AddTaskOnce(ctx, request)
+	require.NoError(t, err)
+
+	changed := proto.CloneOf(request)
+	changed.TaskId = uuid.NewString()
+	_, err = server.AddTaskOnce(ctx, changed)
+	require.Equal(t, codes.AlreadyExists, status.Code(err))
+	changed.TaskId = request.TaskId
+	changed.OperationId = "client-op:different"
+	_, err = server.AddTaskOnce(ctx, changed)
+	require.Equal(t, codes.AlreadyExists, status.Code(err))
+	changed.TaskId = uuid.Nil.String()
+	_, err = server.AddTaskOnce(ctx, changed)
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+
+	tasks, err := server.GetTasks(ctx, &pb.DateRequest{Date: request.Date, FailOnReadError: true})
+	require.NoError(t, err)
+	require.Len(t, tasks.Tasks, 1)
+	require.Equal(t, request.TaskId, tasks.Tasks[0].Id)
+	require.Equal(t, pb.TaskState_TASK_STATE_COMPLETED, tasks.Tasks[0].State)
 }

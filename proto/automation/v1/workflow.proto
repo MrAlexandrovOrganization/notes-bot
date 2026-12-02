@@ -1,0 +1,122 @@
+syntax = "proto3";
+package automation.v1;
+
+import "automation/v1/automation.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "notes-bot/proto/automation/v1;automationv1";
+
+service WorkflowsService {
+  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
+  rpc SaveWorkflow(SaveWorkflowRequest) returns (Workflow);
+  rpc DeleteWorkflow(DeleteWorkflowRequest) returns (google.protobuf.Empty);
+  rpc ListWorkflowRuns(ListWorkflowRunsRequest) returns (ListWorkflowRunsResponse);
+  rpc ListWorkflowPlaces(ListWorkflowPlacesRequest) returns (ListWorkflowPlacesResponse);
+}
+
+message Workflow {
+  int64 id = 1;
+  int64 revision = 2;
+  string name = 3;
+  bool enabled = 4;
+  WorkflowTrigger trigger = 5;
+  repeated WorkflowStep steps = 6;
+}
+
+message WorkflowTrigger {
+  oneof kind {
+    PlaceTrigger place = 1;
+    TaskTrigger task_status = 2;
+  }
+}
+
+message PlaceTrigger {
+  string place_id = 1;
+  string transition = 2;
+}
+
+message WorkflowStep {
+  // Stable UUID used by later steps that read a created task.
+  string id = 1;
+  oneof kind {
+    string create_task = 2;
+    WorkflowReminder create_reminder = 3;
+    int32 wait_seconds = 4;
+    WorkflowBranch branch = 5;
+  }
+}
+
+message WorkflowReminder {
+  string title = 1;
+  int32 delay_minutes = 2;
+  bool create_task = 3;
+}
+
+message WorkflowBranch {
+  WorkflowCondition condition = 1;
+  repeated WorkflowStep then_steps = 2;
+  repeated WorkflowStep else_steps = 3;
+}
+
+message WorkflowCondition {
+  oneof kind {
+    WorkflowConditionGroup group = 1;
+    WorkflowTaskCondition task = 2;
+  }
+}
+
+message WorkflowConditionGroup {
+  bool any = 1;
+  repeated WorkflowCondition conditions = 2;
+}
+
+message WorkflowTaskCondition {
+  // Empty selects the logical day at execution time.
+  string date = 1;
+  string text = 2;
+  // References an earlier create-task step instead of a date and title.
+  string created_by_step = 3;
+  TaskStatus status = 4;
+}
+
+message ListWorkflowsRequest {
+  int64 user_id = 1;
+}
+message ListWorkflowsResponse {
+  repeated Workflow workflows = 1;
+}
+message SaveWorkflowRequest {
+  int64 user_id = 1;
+  string request_id = 2;
+  Workflow workflow = 3;
+}
+message DeleteWorkflowRequest {
+  int64 user_id = 1;
+  int64 id = 2;
+  int64 revision = 3;
+}
+message ListWorkflowRunsRequest {
+  int64 user_id = 1;
+}
+message ListWorkflowRunsResponse {
+  repeated WorkflowRun runs = 1;
+}
+message WorkflowRun {
+  int64 id = 1;
+  int64 workflow_id = 2;
+  string workflow_name = 3;
+  string status = 4;
+  google.protobuf.Timestamp started_at = 5;
+  google.protobuf.Timestamp due_at = 6;
+}
+message ListWorkflowPlacesRequest {
+  int64 user_id = 1;
+}
+message ListWorkflowPlacesResponse {
+  repeated WorkflowPlace places = 1;
+}
+message WorkflowPlace {
+  string id = 1;
+  string name = 2;
+}

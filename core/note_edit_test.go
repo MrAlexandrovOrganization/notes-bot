@@ -16,9 +16,8 @@ import (
 
 func TestDiaryEditorPreservesTaskOriginRatingAndAppendReceipt(t *testing.T) {
 	vault := filepath.Dir(setupNotesEnv(t))
-	t.Setenv("AUTOMATIONS_ENABLED", "true")
 	ctx := t.Context()
-	s := NewDefaultNotesServer()
+	s := NewDefaultNotesServerWithTaskEvents()
 	const date = "02-Dec-2026"
 	diary := &pb.NoteEditTarget{Target: &pb.NoteEditTarget_Date{Date: date}}
 	pathTarget := &pb.NoteEditTarget{Target: &pb.NoteEditTarget_Relpath{Relpath: "Daily/" + date + ".md"}}

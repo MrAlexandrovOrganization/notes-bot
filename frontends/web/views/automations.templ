@@ -10,6 +10,7 @@ import (
 )
 
 type AutomationsData struct {
+	HasWorkflowEditor   bool
 	Date                string
 	CalendarDate        string
 	Tasks               []*clients.Task
@@ -40,6 +41,10 @@ templ Automations(d AutomationsData) {
 	{{ generatedSource := d.Reminder != nil || d.SourceRule != nil }}
 	@Page("Автоматизации", "automations") {
 		<div class="space-y-6">
+			if d.HasWorkflowEditor {
+				<a class="notes-secondary" href="/automations">К сценариям</a>
+				<h1 class="notes-title">Прежние правила</h1>
+			}
 			@ErrorBanner(d.Error)
 			<section id="automation-setup" class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
 				<h2 class="font-medium">{ resources.AutomationNew }</h2>

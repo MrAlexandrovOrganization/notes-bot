@@ -134,7 +134,7 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 		if err != nil && status.Code(err) != codes.NotFound {
 			return err
 		}
-		if !reminder.CanAutomate() {
+		if reminder == nil || !reminder.CreateTask || !taskactions.ValidTitle(reminder.Title) {
 			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationReminderMissing), tgkeyboards.AutomationCancel())
 		}
 		return startGenerated(tgstates.AutomationDraft{ReminderID: id, TaskTitle: reminder.Title})

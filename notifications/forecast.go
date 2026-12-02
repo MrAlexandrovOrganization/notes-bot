@@ -9,8 +9,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"notes-bot/internal/automationevents"
-	"notes-bot/internal/taskactions"
+	"notes-bot/internal/taskidentity"
 	"notes-bot/internal/timeutil"
 	pb "notes-bot/proto/notifications"
 )
@@ -27,7 +26,7 @@ func forecastDay(date string, timezoneOffset, startHour int) (time.Time, time.Ti
 
 func forecastReminderFires(ctx context.Context, r *Reminder, start, end time.Time, tzOffset int) []time.Time {
 	first := r.NextFireAt
-	if !r.IsActive || !r.CreateTask || !taskactions.ValidTitle(r.Title) || first.IsZero() || !first.Before(end) {
+	if !r.IsActive || !r.CreateTask || !taskidentity.ValidTitle(r.Title) || first.IsZero() || !first.Before(end) {
 		return nil
 	}
 	var result []time.Time
@@ -90,9 +89,9 @@ func (s *NotificationsServer) ListPlannedReminderTasks(ctx context.Context, req 
 			if timestamp.CheckValid() != nil {
 				continue
 			}
-			operation := automationevents.ReminderTaskOperationID(row.ID, fire)
+			operation := taskidentity.ReminderTaskOperationID(row.ID, fire)
 			result.Tasks = append(result.Tasks, &pb.PlannedReminderTask{
-				ReminderId: row.ID, Title: row.Title, FireAt: timestamp, TaskId: automationevents.ReminderTaskID(operation),
+				ReminderId: row.ID, Title: row.Title, FireAt: timestamp, TaskId: taskidentity.ReminderTaskID(operation),
 			})
 		}
 	}

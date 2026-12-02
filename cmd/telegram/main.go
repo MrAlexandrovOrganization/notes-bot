@@ -42,6 +42,7 @@ import (
 	"notes-bot/internal/mobilevoice"
 	"notes-bot/internal/telemetry"
 	"notes-bot/internal/voicejobs"
+	automationpb "notes-bot/proto/automation/v1"
 	englishpb "notes-bot/proto/english/v1"
 )
 
@@ -225,7 +226,12 @@ func main() {
 	}
 
 	if os.Getenv("AUTOMATIONS_ENABLED") == "true" {
-		app.Automations = notifClient.Automations()
+		conn, err := grpcutil.Dial(cfg.NotificationsGRPCHost, cfg.NotificationsGRPCPort)
+		if err != nil {
+			logger.Fatal("failed to create automations client", zap.Error(err))
+		}
+		defer conn.Close()
+		app.Automations = automationpb.NewAutomationsServiceClient(conn)
 	}
 
 	// Telegram bot

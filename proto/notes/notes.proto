@@ -36,6 +36,9 @@ service NotesService {
 
 message DateRequest {
   string date = 1;
+  // GetTasks only: report a failed read instead of returning an empty list.
+  // A daily note that does not exist still returns an empty list.
+  bool fail_on_read_error = 2;
 }
 
 message DateResponse {
@@ -109,6 +112,8 @@ message AddTaskOnceRequest {
   string operation_id = 3;
   int64 reminder_id = 4;
   int64 automation_rule_id = 5;
+  // Optional permanent task UUID for AddTaskOnce without source metadata.
+  string task_id = 6;
 }
 
 message AppendRequest {

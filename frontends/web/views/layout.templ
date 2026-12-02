@@ -37,7 +37,7 @@ templ Page(title string, active string) {
 							<a href="/calendar">Дневник по датам</a>
 							<a href="/ask">Спросить по заметкам</a>
 							<a href="/smart">Быстрый ввод</a>
-							<a href="/automations">Автоматизации</a>
+							<a href="/automations" if active == "automations" { aria-current="page" }>Автоматизации</a>
 							<a href="/logout">Выйти</a>
 						</nav>
 					</details>
@@ -48,7 +48,7 @@ templ Page(title string, active string) {
 				<div id="form-error" class="notes-error" aria-live="polite"></div>
 			</div>
 			<nav class="notes-tabs" aria-label="Разделы Notes">
-				@tab("/day", "Заметки", "notes", active != "english" && active != "reminders")
+				@tab("/day", "Заметки", "notes", active != "english" && active != "reminders" && active != "automations")
 				@tab("/english", "Английский", "english", active == "english")
 				@tab("/reminders", "Уведомления", "bell", active == "reminders")
 			</nav>

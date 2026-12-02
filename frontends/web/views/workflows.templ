@@ -1,0 +1,220 @@
+package views
+
+import (
+	"strconv"
+	"time"
+
+	pb "notes-bot/proto/automation/v1"
+)
+
+const (
+	WorkflowTitle = "Автоматизации"
+	WorkflowUnavailable = "Автоматизации временно недоступны. Попробуйте ещё раз."
+	WorkflowInvalid = "Проверьте название, триггер, условия и поля шагов."
+	WorkflowMissing = "Сценарий больше недоступен."
+	WorkflowConflict = "Сценарий изменился. Откройте свежую версию перед сохранением."
+	WorkflowDependencyError = "Условие проверяет задачу, которая может ещё не существовать. Переставьте его после создания задачи или измените источник."
+	WorkflowPlacesUnavailable = "Геолокация временно недоступна. Попробуйте ещё раз."
+	WorkflowPlaceMissing = "Место больше недоступно. Выберите другое место."
+	WorkflowEmptyError = "Добавьте шаг в сценарий и хотя бы в одну ветку каждого блока. В группах должно быть хотя бы одно условие."
+	WorkflowTaskChanged = "Не удалось выбрать задачу. Проверьте дату и выберите её заново."
+)
+
+type WorkflowsPageData struct {
+	Workflows     []*pb.Workflow
+	Runs          []*pb.WorkflowRun
+	ShowLegacy    bool
+	WorkflowError bool
+	RunsError     bool
+	Timezone      *time.Location
+}
+
+type WorkflowEditorData struct {
+	Workflow *pb.Workflow
+	JSON string
+	RequestID string
+	TaskIndex string
+	TaskText string
+	Today string
+	Places []*pb.WorkflowPlace
+	PlacesError bool
+	Error string
+}
+
+func workflowTriggerLabel(w *pb.Workflow) string {
+	trigger := w.GetTrigger()
+	if place := trigger.GetPlace(); place != nil {
+		if place.GetTransition() == "exit" {
+			return "Выход из места"
+		}
+		return "Вход в место"
+	}
+	return "Изменение статуса задачи"
+}
+
+func workflowRunLabel(status string) string {
+	switch status {
+	case "pending":
+		return "Ожидает"
+	case "running":
+		return "Выполняется"
+	case "completed":
+		return "Выполнено"
+	case "failed":
+		return "Ошибка"
+	case "cancelled":
+		return "Отменено"
+	default:
+		return "Статус неизвестен"
+	}
+}
+
+func workflowEnabledLabel(w *pb.Workflow) string {
+	if w.GetEnabled() {
+		return "Включён"
+	}
+	return "Выключен"
+}
+
+func workflowURL(id int64) string {
+	return "/automations/workflows/" + strconv.FormatInt(id, 10)
+}
+
+templ WorkflowsPage(d WorkflowsPageData) {
+	@Page(WorkflowTitle, "automations") {
+		<link rel="stylesheet" href="/static/workflows.css"/>
+		<h1 class="notes-title">{ WorkflowTitle }</h1>
+		<div class="workflow-toolbar">
+			<a class="notes-primary" href="/automations/workflows/new">@Icon("plus") Новый сценарий</a>
+			if d.ShowLegacy {
+				<a class="notes-secondary" href="/automations?legacy=1">Прежние правила</a>
+			}
+		</div>
+		<section class="notes-group" aria-labelledby="workflow-list-title">
+			<h2 class="notes-label" id="workflow-list-title">Сценарии</h2>
+			<ul class="notes-card">
+				if d.WorkflowError {
+					<li class="notes-row" role="alert">{ WorkflowUnavailable }</li>
+				} else if len(d.Workflows) == 0 {
+					<li class="notes-row notes-subtle">Пока нет сценариев.</li>
+				}
+				for _, workflow := range d.Workflows {
+					@workflowRow(workflow)
+				}
+			</ul>
+		</section>
+		<section class="notes-group" aria-labelledby="workflow-runs-title">
+			<h2 class="notes-label" id="workflow-runs-title">История запусков</h2>
+			<ul class="notes-card">
+				if d.RunsError {
+					<li class="notes-row" role="alert">Не удалось загрузить историю.</li>
+				} else if len(d.Runs) == 0 {
+					<li class="notes-row notes-subtle">Запусков пока не было.</li>
+				}
+				for _, run := range d.Runs {
+					<li class="notes-row workflow-list-row">
+						<div>
+							<strong>{ run.GetWorkflowName() }</strong>
+							if run.GetStartedAt().IsValid() {
+								<div class="notes-subtle">
+									<time datetime={ run.GetStartedAt().AsTime().Format(time.RFC3339) }>{ run.GetStartedAt().AsTime().In(d.Timezone).Format("02.01.2006 15:04") }</time>
+								</div>
+							}
+						</div>
+						<div>
+							{ workflowRunLabel(run.GetStatus()) }
+							if run.GetStatus() == "pending" && run.GetDueAt().IsValid() {
+								<div class="notes-subtle">до <time datetime={ run.GetDueAt().AsTime().Format(time.RFC3339) }>{ run.GetDueAt().AsTime().In(d.Timezone).Format("02.01 15:04") }</time></div>
+							}
+						</div>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}
+
+templ workflowRow(w *pb.Workflow) {
+	<li class="notes-row workflow-list-row">
+		<div>
+			<a class="workflow-name" href={ templ.URL(workflowURL(w.GetId())) }>{ w.GetName() }</a>
+			<p class="notes-subtle">{ workflowTriggerLabel(w) } · { workflowEnabledLabel(w) }</p>
+		</div>
+		<form method="post" action={ templ.URL(workflowURL(w.GetId()) + "/toggle") }>
+			<input type="hidden" name="revision" value={ strconv.FormatInt(w.GetRevision(), 10) }/>
+			<input type="hidden" name="enabled" value={ strconv.FormatBool(!w.GetEnabled()) }/>
+			<button class="notes-secondary" type="submit">
+				if w.GetEnabled() {
+					Выключить
+				} else {
+					Включить
+				}
+			</button>
+		</form>
+	</li>
+}
+
+templ WorkflowEditor(d WorkflowEditorData) {
+	@Page(WorkflowTitle, "automations") {
+		<link rel="stylesheet" href="/static/workflows.css"/>
+		<script src="/static/workflows.js" defer></script>
+		<a class="workflow-back notes-accent" href="/automations">← Автоматизации</a>
+		if d.Workflow.GetId() == 0 {
+			<h1 class="notes-title">Новый сценарий</h1>
+		} else {
+			<h1 class="notes-title">Сценарий</h1>
+		}
+		@ErrorBanner(d.Error)
+		<noscript><p role="alert">Чтобы открыть конструктор, включите JavaScript в браузере.</p></noscript>
+		<form method="post" action="/automations/workflows" data-workflow-editor data-today={ d.Today } hidden>
+			<textarea name="workflow" data-draft hidden>{ d.JSON }</textarea>
+			<input type="hidden" name="request_id" value={ d.RequestID }/>
+			<input type="hidden" name="task_index" value={ d.TaskIndex }/>
+			<input type="hidden" name="task_text" value={ d.TaskText }/>
+			<section class="notes-card notes-form workflow-section">
+				<label>Название<input type="text" data-workflow-name maxlength="120" required/></label>
+				<label class="workflow-check"><input type="checkbox" data-workflow-enabled/> Сценарий включён</label>
+			</section>
+			<section class="notes-card notes-form workflow-section" aria-labelledby="workflow-trigger-title">
+				<h2 id="workflow-trigger-title">Триггер</h2>
+				<label>Когда запускать
+					<select data-trigger-kind required>
+						<option value="">Выберите событие</option>
+						<option value="place" disabled?={ len(d.Places) == 0 && d.Workflow.GetTrigger().GetPlace() == nil }>Вход или выход из места</option>
+						<option value="taskStatus">Изменение статуса задачи</option>
+					</select>
+				</label>
+				<div class="workflow-fields" data-trigger-fields></div>
+				<template data-place-options>
+					<option value="">Выберите место</option>
+					for _, place := range d.Places {
+						<option value={ place.GetId() }>{ place.GetName() }</option>
+					}
+				</template>
+				if d.PlacesError {
+					<p class="notes-subtle">Не удалось загрузить места.</p>
+				} else if len(d.Places) == 0 {
+					<p class="notes-subtle">Для запуска по месту добавьте место в «Места и события» в Telegram.</p>
+				}
+			</section>
+			<section class="notes-card notes-form workflow-section" aria-labelledby="workflow-steps-title">
+				<h2 id="workflow-steps-title">Шаги</h2>
+				<div data-workflow-steps></div>
+			</section>
+			<div class="workflow-toolbar">
+				<button class="notes-primary" type="submit">Сохранить</button>
+				<a class="notes-secondary" href="/automations">Отмена</a>
+			</div>
+			<p data-editor-status class="notes-subtle" aria-live="polite"></p>
+		</form>
+		if d.Workflow.GetId() > 0 {
+			<details class="notes-card workflow-delete">
+				<summary class="notes-row notes-action">Удалить сценарий</summary>
+				<form class="notes-form" method="post" action={ templ.URL(workflowURL(d.Workflow.GetId()) + "/delete") }>
+					<input type="hidden" name="revision" value={ strconv.FormatInt(d.Workflow.GetRevision(), 10) }/>
+					<button class="notes-secondary" type="submit">Подтвердить удаление</button>
+				</form>
+			</details>
+		}
+	}
+}

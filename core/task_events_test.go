@@ -255,7 +255,7 @@ func TestTaskEventRecoveryBeforeAndAfterFileCommit(t *testing.T) {
 			require.NoError(t, notes.EnsureNote(ctx, date))
 			const title = "Recoverable task"
 			if applied {
-				require.NoError(t, tasks.AddTaskOnce(ctx, date, title, "recover-automation-1", taskidentity.Origin{AutomationRuleID: 8}))
+				require.NoError(t, tasks.AddTaskOnce(ctx, date, title, "recover-automation-1", taskidentity.Identity{Origin: taskidentity.Origin{AutomationRuleID: 8}}))
 			} else {
 				require.NoError(t, tasks.AddTask(ctx, date, title))
 			}

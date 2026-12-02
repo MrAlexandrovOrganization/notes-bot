@@ -17,7 +17,6 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"notes-bot/core/features"
-	"notes-bot/internal/automationevents"
 	"notes-bot/internal/taskidentity"
 	"notes-bot/internal/telemetry"
 	pb "notes-bot/proto/notes"
@@ -63,8 +62,15 @@ func NewNotesServer(cal CalendarStore, notes NoteStore, ratings RatingStore, tas
 }
 
 func NewDefaultNotesServer() *NotesServer {
-	enabled, _ := automationevents.Enabled()
-	return NewNotesServer(&realCalendarStore{}, &realNoteStore{}, &realRatingStore{}, &realTaskStore{emitEvents: enabled})
+	return newDefaultNotesServer(false)
+}
+
+func NewDefaultNotesServerWithTaskEvents() *NotesServer {
+	return newDefaultNotesServer(true)
+}
+
+func newDefaultNotesServer(emitTaskEvents bool) *NotesServer {
+	return NewNotesServer(&realCalendarStore{}, &realNoteStore{}, &realRatingStore{}, &realTaskStore{emitEvents: emitTaskEvents})
 }
 
 func (s *NotesServer) recordRPC(ctx context.Context, method string, err *error) {
@@ -242,6 +248,9 @@ func (s *NotesServer) GetTasks(ctx context.Context, req *pb.DateRequest) (resp *
 	defer span.End()
 
 	content, err := s.notes.ReadNote(ctx, req.Date)
+	if err != nil && req.GetFailOnReadError() {
+		return nil, status.Error(codes.Unavailable, "failed to read tasks")
+	}
 	if err != nil || content == "" {
 		return &pb.TasksResponse{Tasks: []*pb.Task{}}, nil
 	}

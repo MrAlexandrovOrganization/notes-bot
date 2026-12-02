@@ -3,10 +3,9 @@ package taskactions
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
-	"unicode/utf8"
 
+	"notes-bot/internal/taskidentity"
 	"notes-bot/internal/timeutil"
 	pb "notes-bot/proto/notes"
 )
@@ -26,9 +25,7 @@ func (d Day) Date(at time.Time) string {
 }
 
 func ValidTitle(text string) bool {
-	return utf8.ValidString(text) && utf8.RuneCountInString(text) <= 500 && strings.TrimSpace(text) != "" &&
-		!strings.ContainsAny(text, "\r\n\x00") && !strings.Contains(text, "---") &&
-		!strings.Contains(text, "<!-- notes-bot:") && !strings.Contains(text, "[completion::")
+	return taskidentity.ValidTitle(text)
 }
 
 type Job struct {

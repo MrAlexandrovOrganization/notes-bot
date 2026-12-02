@@ -167,7 +167,7 @@ clean:
 assert-active:
 	@test ! -e .retired || { echo 'This checkout is retired; use the active host.' >&2; exit 1; }
 
-up: assert-active monitoring-register migrate-voice migrate-geo migrate-automations migrate-english
+up: assert-active monitoring-register migrate-voice migrate-geo migrate-automations migrate-english migrate-reminder-schedules
 	$(DOCKER_COMPOSE) up --build -d
 
 # Explicit Telegram and mobile voice migration; normal startup checks the schema.
@@ -175,6 +175,12 @@ migrate-voice: assert-active
 	$(DOCKER_COMPOSE) up -d postgres
 	$(DOCKER_COMPOSE) build telegram
 	$(DOCKER_COMPOSE) run --rm --no-deps telegram /telegram migrate-voice
+
+.PHONY: migrate-reminder-schedules
+migrate-reminder-schedules: assert-active
+	$(DOCKER_COMPOSE) up -d --wait postgres
+	$(DOCKER_COMPOSE) build notifications
+	$(DOCKER_COMPOSE) run --rm --no-deps notifications /notifications migrate-reminder-schedules
 
 .PHONY: migrate-english
 migrate-english: assert-active
@@ -211,7 +217,7 @@ test-voice-db-up:
 test-voice-db-down:
 	@if [ "$$(docker inspect -f '{{index .Config.Labels "app"}}' notes-bot-voice-ci-db 2>/dev/null)" = notes-bot-voice-ci-db ]; then docker stop notes-bot-voice-ci-db; fi
 
-deploy: assert-active proto monitoring-register
+deploy: assert-active proto monitoring-register migrate-reminder-schedules
 	$(DOCKER_COMPOSE) build --no-cache
 	$(DOCKER_COMPOSE) up -d
 
@@ -221,7 +227,7 @@ down:
 logs:
 	$(DOCKER_COMPOSE) logs -f
 
-restart: assert-active
+restart: assert-active migrate-reminder-schedules
 	$(DOCKER_COMPOSE) up --build --force-recreate -d
 	$(DOCKER_COMPOSE) logs -f
 
@@ -302,6 +308,7 @@ else
 	$(IMAGE_COMPOSE) -f compose/compose.english-migration.yml run --rm --no-deps --pull never english /english migrate
 	$(IMAGE_COMPOSE) run --rm --no-deps --pull never notifications /notifications migrate-geo
 	$(IMAGE_COMPOSE) run --rm --no-deps --pull never notifications /notifications migrate-automations
+	$(IMAGE_COMPOSE) run --rm --no-deps --pull never notifications /notifications migrate-reminder-schedules
 	$(IMAGE_COMPOSE) run --rm --no-deps --pull never telegram /telegram migrate-voice
 	$(IMAGE_COMPOSE) up -d --no-build --pull never --wait --wait-timeout 180
 endif

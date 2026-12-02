@@ -4,9 +4,16 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const TaskMarkerPrefix = "<!-- notes-bot:task:"
+
+func ValidTitle(text string) bool {
+	return utf8.ValidString(text) && utf8.RuneCountInString(text) <= 500 && strings.TrimSpace(text) != "" &&
+		!strings.ContainsAny(text, "\r\n\x00") && !strings.Contains(text, "---") &&
+		!strings.Contains(text, "<!-- notes-bot:") && !strings.Contains(text, "[completion::")
+}
 
 var taskMarker = regexp.MustCompile(`\s+<!-- notes-bot:task:([0-9a-f-]{36}):([0-9]+):([0-9a-f-]{36}|-)(?::(reminder|automation):([1-9][0-9]{0,18})(?::([0-9]{2}-[A-Z][a-z]{2}-[0-9]{4}))?)? -->$`)
 

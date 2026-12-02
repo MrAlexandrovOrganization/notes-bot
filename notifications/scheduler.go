@@ -24,9 +24,8 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"notes-bot/internal/applog"
-	"notes-bot/internal/automationevents"
 	"notes-bot/internal/kafkacarrier"
-	"notes-bot/internal/taskactions"
+	"notes-bot/internal/taskidentity"
 	"notes-bot/internal/telemetry"
 	"notes-bot/internal/timeutil"
 	pb "notes-bot/proto/notes"
@@ -199,18 +198,17 @@ func paramIntSlice(params map[string]any, key string, def []int) []int {
 }
 
 type Scheduler struct {
-	pool               *pgxpool.Pool
-	producer           *kafka.Writer
-	cfg                *Config
-	metrics            *notifMetrics
-	automationsEnabled bool
+	pool     *pgxpool.Pool
+	producer *kafka.Writer
+	cfg      *Config
+	metrics  *notifMetrics
 
 	mu       sync.Mutex
 	coreConn *grpc.ClientConn
 	coreStub pb.NotesServiceClient
 }
 
-func NewScheduler(ctx context.Context, pool *pgxpool.Pool, cfg *Config, automationsEnabled bool) *Scheduler {
+func NewScheduler(ctx context.Context, pool *pgxpool.Pool, cfg *Config) *Scheduler {
 	_, span := telemetry.StartSpan(ctx)
 	defer span.End()
 
@@ -221,11 +219,10 @@ func NewScheduler(ctx context.Context, pool *pgxpool.Pool, cfg *Config, automati
 		AllowAutoTopicCreation: true,
 	}
 	return &Scheduler{
-		pool:               pool,
-		producer:           w,
-		cfg:                cfg,
-		metrics:            newNotifMetrics(),
-		automationsEnabled: automationsEnabled,
+		pool:     pool,
+		producer: w,
+		cfg:      cfg,
+		metrics:  newNotifMetrics(),
 	}
 }
 
@@ -302,7 +299,7 @@ func (s *Scheduler) createReminderTask(ctx context.Context, r *Reminder) (date, 
 		return "", "", errors.New("core task service unavailable")
 	}
 	// Both the operation key and the note date stay fixed across retries.
-	operationID := automationevents.ReminderTaskOperationID(r.ID, r.NextFireAt)
+	operationID := taskidentity.ReminderTaskOperationID(r.ID, r.NextFireAt)
 	date = timeutil.TodayDateAt(r.NextFireAt, s.cfg.TimezoneOffsetHours, s.cfg.DayStartHour)
 	resp, err := stub.AddReminderTaskOnce(ctx, &pb.AddTaskOnceRequest{
 		Date: date, TaskText: r.Title, OperationId: operationID, ReminderId: r.ID,
@@ -313,7 +310,7 @@ func (s *Scheduler) createReminderTask(ctx context.Context, r *Reminder) (date, 
 	if !resp.GetSuccess() {
 		return "", "", errors.New("core did not confirm the task write")
 	}
-	return date, automationevents.ReminderTaskID(operationID), nil
+	return date, taskidentity.ReminderTaskID(operationID), nil
 }
 
 type reminderEvent struct {
@@ -411,7 +408,7 @@ func (s *Scheduler) tick(ctx context.Context) {
 			}
 
 			taskDate, taskID := todayDate, ""
-			if s.automationsEnabled && r.CreateTask && taskactions.ValidTitle(r.Title) {
+			if r.CreateTask && taskidentity.ValidTitle(r.Title) {
 				var err error
 				taskDate, taskID, err = s.createReminderTask(gCtx, r)
 				if err != nil {

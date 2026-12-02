@@ -69,6 +69,14 @@ func main() {
 		logger.Fatal("failed to connect to postgres", zap.Error(err))
 	}
 	defer pool.Close()
+	if len(os.Args) > 1 && os.Args[1] == "migrate-reminder-schedules" {
+		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := notifications.MigrateReminderSchedules(migrationCtx, pool); err != nil {
+			logger.Fatal("reminder schedules migration failed")
+		}
+		return
+	}
 	autoEnabled, err := automationevents.Enabled()
 	if err != nil {
 		logger.Fatal("invalid automations configuration")
@@ -98,8 +106,8 @@ func main() {
 		return
 	}
 
-	if err := notifications.EnsureSchema(ctx, pool); err != nil {
-		logger.Fatal("failed to ensure schema", zap.Error(err))
+	if err := notifications.CheckReminderSchedules(ctx, pool); err != nil {
+		logger.Fatal("reminder schedules schema unavailable; run make migrate-reminder-schedules")
 	}
 
 	// Active reminders gauge — queried from DB on each Prometheus scrape.
@@ -119,7 +127,7 @@ func main() {
 		logger.Warn("failed to register active reminders gauge", zap.Error(err))
 	}
 
-	scheduler := notifications.NewScheduler(ctx, pool, cfg, autoEnabled)
+	scheduler := notifications.NewScheduler(ctx, pool, cfg)
 	schedulerDone := make(chan struct{})
 	go func() {
 		defer close(schedulerDone)
@@ -136,6 +144,7 @@ func main() {
 	var actionWorkers sync.WaitGroup
 	var core notespb.NotesServiceClient
 	var events apb.CoreEventsServiceClient
+	var workflowServer *automations.WorkflowServer
 	if autoEnabled || geoConfig.Address != "" {
 		conn, err := grpcutil.Dial(cfg.CoreGRPCHost, cfg.CoreGRPCPort)
 		if err != nil {
@@ -158,6 +167,9 @@ func main() {
 			logger.Warn("automation metrics unavailable")
 		}
 		autoServer := &automations.Server{Store: autoStore, Owner: owner, Core: core, Events: events, Reminders: reminderServer}
+		workflowServer = &automations.WorkflowServer{
+			Store: autoStore, Owner: owner, Tasks: workflowTasks{core}, Reminders: workflowReminders{reminderServer},
+		}
 		actionWorkers.Go(func() {
 			taskactions.Run(ctx, core, autoStore.TaskQueue(), "automation", owner, func() { logger.Warn("automation task action failed; retry retained") })
 		})
@@ -182,6 +194,10 @@ func main() {
 			logger.Fatal("geofence client unavailable")
 		}
 		defer conn.Close()
+		if workflowServer != nil {
+			workflowServer.Location = geoServer.Location
+			workflowServer.LocationToken = geoConfig.Token
+		}
 		geopb.RegisterGeoRemindersServiceServer(grpcServer, geoServer)
 		actionWorkers.Go(func() {
 			taskactions.Run(ctx, core, geoStore.TaskQueue(), "geo", geoConfig.UserID, func() { logger.Warn("geofence task action failed; retry retained") })
@@ -205,6 +221,15 @@ func main() {
 		}()
 	} else {
 		close(geoDone)
+	}
+	if workflowServer != nil {
+		apb.RegisterWorkflowsServiceServer(grpcServer, workflowServer)
+		actionWorkers.Go(func() {
+			workflowServer.Run(ctx, func() { logger.Warn("workflow processing failed; see execution history") })
+		})
+		if workflowServer.Location != nil {
+			actionWorkers.Go(func() { pollWorkflowLocation(ctx, workflowServer) })
+		}
 	}
 	pb.RegisterNotificationsServiceServer(grpcServer, reminderServer)
 	grpcutil.RegisterHealth(grpcServer)

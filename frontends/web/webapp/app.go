@@ -17,6 +17,7 @@ import (
 // App holds shared dependencies for all HTTP handlers.
 type App struct {
 	Automations   apb.AutomationsServiceClient
+	Workflows     apb.WorkflowsServiceClient
 	English       englishpb.EnglishServiceClient
 	Cfg           *config.Config
 	Core          clients.CoreService

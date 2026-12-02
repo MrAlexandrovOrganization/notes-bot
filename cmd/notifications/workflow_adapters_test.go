@@ -1,0 +1,168 @@
+package main
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"notes-bot/core"
+	"notes-bot/internal/automations"
+	"notes-bot/notifications"
+	automationpb "notes-bot/proto/automation/v1"
+	locationpb "notes-bot/proto/location/v1"
+	notespb "notes-bot/proto/notes"
+	notifpb "notes-bot/proto/notifications"
+)
+
+func TestWorkflowCreatesOrdinaryTaskAndReminder(t *testing.T) {
+	pool := workflowTestPool(t)
+	client := workflowTestCore(t)
+	ctx := t.Context()
+	const owner = 42
+	store := &automations.Store{Pool: pool}
+	require.NoError(t, store.Migrate(ctx))
+	require.NoError(t, notifications.MigrateReminderSchedules(ctx, pool))
+	reminders := notifications.NewNotificationsServer(pool, &notifications.Config{})
+	placeID := uuid.NewString()
+	location := &workflowTestLocation{placeID: placeID}
+	server := &automations.WorkflowServer{
+		Store: store, Owner: owner, Location: location, Tasks: workflowTasks{client}, Reminders: workflowReminders{reminders},
+	}
+	day := store.Day.Date(time.Now())
+	_, err := client.AddTaskOnce(ctx, &notespb.AddTaskOnceRequest{Date: day, TaskText: "Купить продукты", OperationId: uuid.NewString()})
+	require.NoError(t, err)
+	pending := automationpb.TaskStatus_TASK_STATUS_PENDING
+	createdStepID := uuid.NewString()
+	condition := func(task *automationpb.WorkflowTaskCondition, then ...*automationpb.WorkflowStep) *automationpb.WorkflowStep {
+		return &automationpb.WorkflowStep{Id: uuid.NewString(), Kind: &automationpb.WorkflowStep_Branch{Branch: &automationpb.WorkflowBranch{
+			Condition: &automationpb.WorkflowCondition{Kind: &automationpb.WorkflowCondition_Task{Task: task}}, ThenSteps: then,
+		}}}
+	}
+	_, err = server.SaveWorkflow(ctx, &automationpb.SaveWorkflowRequest{
+		UserId: owner, RequestId: uuid.NewString(), Workflow: &automationpb.Workflow{
+			Name: "Покупки", Enabled: true,
+			Trigger: &automationpb.WorkflowTrigger{Kind: &automationpb.WorkflowTrigger_Place{Place: &automationpb.PlaceTrigger{PlaceId: placeID, Transition: "enter"}}},
+			Steps: []*automationpb.WorkflowStep{condition(&automationpb.WorkflowTaskCondition{Text: "Купить продукты", Status: pending},
+				&automationpb.WorkflowStep{Id: createdStepID, Kind: &automationpb.WorkflowStep_CreateTask{CreateTask: "Проверить список покупок"}},
+				&automationpb.WorkflowStep{Id: uuid.NewString(), Kind: &automationpb.WorkflowStep_WaitSeconds{WaitSeconds: 1}},
+				condition(&automationpb.WorkflowTaskCondition{CreatedByStep: createdStepID, Status: pending},
+					&automationpb.WorkflowStep{Id: uuid.NewString(), Kind: &automationpb.WorkflowStep_CreateReminder{CreateReminder: &automationpb.WorkflowReminder{Title: "Проверь список покупок", CreateTask: true}}},
+				),
+			)},
+		},
+	})
+	require.NoError(t, err)
+	location.eventAt = time.Now()
+	require.NoError(t, server.PollLocation(ctx))
+	require.NoError(t, server.PollLocation(ctx))
+
+	runnerCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.Run(runnerCtx, func() { t.Error("workflow processing failed") })
+	}()
+	t.Cleanup(func() { stop(); <-done })
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		runs, err := server.ListWorkflowRuns(ctx, &automationpb.ListWorkflowRunsRequest{UserId: owner})
+		require.NoError(c, err)
+		require.Len(c, runs.GetRuns(), 1)
+		require.Equal(c, "completed", runs.GetRuns()[0].GetStatus())
+	}, 15*time.Second, 100*time.Millisecond)
+	tasks, err := client.GetTasks(ctx, &notespb.DateRequest{Date: day})
+	require.NoError(t, err)
+	require.Len(t, tasks.GetTasks(), 2)
+	require.Equal(t, "Проверить список покупок", tasks.GetTasks()[1].GetText())
+	require.NotEmpty(t, tasks.GetTasks()[1].GetId())
+	list, err := reminders.ListReminders(ctx, &notifpb.ListRemindersRequest{UserId: owner})
+	require.NoError(t, err)
+	require.Len(t, list.GetReminders(), 1)
+	require.Equal(t, "Проверь список покупок", list.GetReminders()[0].GetTitle())
+	require.True(t, list.GetReminders()[0].GetCreateTask())
+}
+
+type workflowTestLocation struct {
+	placeID string
+	eventAt time.Time
+}
+
+func (l *workflowTestLocation) ListPlaces(context.Context, *locationpb.ListPlacesRequest, ...grpc.CallOption) (*locationpb.ListPlacesResponse, error) {
+	return &locationpb.ListPlacesResponse{Places: []*locationpb.Place{{Id: l.placeID, Name: "Магазин", Version: 1}}}, nil
+}
+
+func (l *workflowTestLocation) ListEvents(_ context.Context, req *locationpb.ListEventsRequest, _ ...grpc.CallOption) (*locationpb.ListEventsResponse, error) {
+	if req.GetAfterSequence() != 0 || l.eventAt.IsZero() {
+		return &locationpb.ListEventsResponse{NextSequence: req.GetAfterSequence()}, nil
+	}
+	at := timestamppb.New(l.eventAt)
+	return &locationpb.ListEventsResponse{NextSequence: 1, Events: []*locationpb.PlaceEvent{{
+		Sequence: 1, PlaceId: l.placeID, PlaceVersion: 1, Transition: "entered", OccurredAt: at, ConfirmedAt: at,
+	}}}, nil
+}
+
+func workflowTestCore(t *testing.T) notespb.NotesServiceClient {
+	t.Helper()
+	vault := t.TempDir()
+	t.Setenv("NOTES_DIR", vault)
+	t.Setenv("TEMPLATE_SUBDIR", "Templates")
+	require.NoError(t, os.Mkdir(filepath.Join(vault, "Templates"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(vault, "Templates", "Daily.md"), []byte("---\ntags:\n  - daily\n---\n---\n\n"), 0600))
+	server := grpc.NewServer()
+	notespb.RegisterNotesServiceServer(server, core.NewDefaultNotesServer())
+	listener := bufconn.Listen(1 << 20)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient("passthrough:///workflow-core-test", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	return notespb.NewNotesServiceClient(conn)
+}
+
+func workflowTestPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv("TEST_AUTOMATIONS_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set TEST_AUTOMATIONS_DATABASE_URL to a disposable loopback PostgreSQL")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	require.NoError(t, err)
+	local := func(host string) bool { return host == "localhost" || net.ParseIP(host).IsLoopback() }
+	require.True(t, local(cfg.ConnConfig.Host))
+	for _, fallback := range cfg.ConnConfig.Fallbacks {
+		require.True(t, local(fallback.Host))
+	}
+	require.Contains(t, []string{"automations_test", "voicejobs_test"}, cfg.ConnConfig.Database)
+	admin, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(admin.Close)
+	schema := pgx.Identifier{"workflow_adapters_" + strings.ReplaceAll(uuid.NewString(), "-", "")}.Sanitize()
+	_, err = admin.Exec(t.Context(), "CREATE SCHEMA "+schema)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		require.NoError(t, err)
+	})
+	cfg = cfg.Copy()
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
+}

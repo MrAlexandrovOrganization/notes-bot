@@ -15,6 +15,7 @@ import (
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/telegram/resources"
 	"notes-bot/frontends/web/views"
+	"notes-bot/internal/taskactions"
 	"notes-bot/internal/timeutil"
 	pb "notes-bot/proto/automation/v1"
 )
@@ -22,12 +23,29 @@ import (
 const automationNotesDate = "02-Jan-2006"
 
 func (a *App) registerAutomationRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /automations", a.handleAutomations)
+	mux.HandleFunc("GET /automations", a.handleAutomationHome)
 	mux.HandleFunc("POST /automations/track", a.handleTrackAutomation)
 	mux.HandleFunc("POST /automations", a.handleCreateAutomation)
 	mux.HandleFunc("POST /automations/{id}/delete", a.handleDeleteAutomation)
 	mux.HandleFunc("POST /automations/executions/{id}/cancel", a.handleCancelAutomationExecution)
+	a.registerWorkflowRoutes(mux)
 }
+
+func (a *App) handleAutomationHome(w http.ResponseWriter, r *http.Request) {
+	if a.Workflows != nil && len(r.URL.Query()) == 0 {
+		a.handleWorkflowList(w, r)
+		return
+	}
+	a.handleAutomations(w, r)
+}
+
+func (a *App) legacyAutomationsURL() string {
+	if a.Workflows != nil {
+		return "/automations?legacy=1"
+	}
+	return "/automations"
+}
+
 func (a *App) automationForm(w http.ResponseWriter, r *http.Request) bool {
 	if a.Automations == nil {
 		http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
@@ -47,7 +65,7 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	data := views.AutomationsData{RequestID: uuid.NewString()}
+	data := views.AutomationsData{RequestID: uuid.NewString(), HasWorkflowEditor: a.Workflows != nil}
 	query := r.URL.Query()
 	rawReminder, rawRule, taskID := query.Get("reminder"), query.Get("source_rule"), query.Get("task")
 	if (rawReminder != "" && rawRule != "") || (taskID != "" && (rawReminder != "" || rawRule != "")) {
@@ -81,7 +99,7 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
 			return
 		}
-		if !reminder.CanAutomate() {
+		if reminder == nil || !reminder.CreateTask || !taskactions.ValidTitle(reminder.Title) {
 			http.Error(w, resources.AutomationReminderMissing, http.StatusNotFound)
 			return
 		}
@@ -290,7 +308,7 @@ func (a *App) handleCreateAutomation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
 		return
 	}
-	http.Redirect(w, r, "/automations", http.StatusSeeOther)
+	http.Redirect(w, r, a.legacyAutomationsURL(), http.StatusSeeOther)
 }
 func (a *App) handleCancelAutomationExecution(w http.ResponseWriter, r *http.Request) {
 	if !a.automationForm(w, r) {
@@ -312,7 +330,7 @@ func (a *App) handleCancelAutomationExecution(w http.ResponseWriter, r *http.Req
 		http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
 		return
 	}
-	http.Redirect(w, r, "/automations", http.StatusSeeOther)
+	http.Redirect(w, r, a.legacyAutomationsURL(), http.StatusSeeOther)
 }
 
 func (a *App) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) {
@@ -330,5 +348,5 @@ func (a *App) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
 		return
 	}
-	http.Redirect(w, r, "/automations", http.StatusSeeOther)
+	http.Redirect(w, r, a.legacyAutomationsURL(), http.StatusSeeOther)
 }

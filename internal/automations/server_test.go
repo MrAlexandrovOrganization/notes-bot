@@ -35,7 +35,6 @@ func TestCoreAutomationIntegration(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "Templates"), 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "Templates", "Daily.md"), []byte("---\ndate: test\n---\n---\n"), 0644))
 	t.Setenv("NOTES_DIR", dir)
-	t.Setenv("AUTOMATIONS_ENABLED", "true")
 	// Core caches its configuration for the life of the process.
 	t.Run("recovers after a lost acknowledgement", func(t *testing.T) {
 		testCoreToAutomationRecoveryOverGRPC(t, dir)
@@ -49,7 +48,7 @@ func testAutomationTaskChain(t *testing.T) {
 	ctx := t.Context()
 	const owner = 101
 	const inputDate = "11-Jan-2001"
-	root := core.NewDefaultNotesServer()
+	root := core.NewDefaultNotesServerWithTaskEvents()
 	outbox := &core.TaskEventsServer{Enabled: true}
 	queue := store.TaskQueue()
 	server := &Server{Store: store, Owner: owner}
@@ -208,7 +207,7 @@ func testReminderRuleRunsOncePerOccurrence(t *testing.T) {
 	require.True(t, created.Rule.Armed)
 	require.Equal(t, title, created.Rule.TaskTitle)
 
-	coreServer := core.NewDefaultNotesServer()
+	coreServer := core.NewDefaultNotesServerWithTaskEvents()
 	outbox := &core.TaskEventsServer{Enabled: true}
 	const date = "30-Nov-2026"
 	createTask := func(reminderID int64, key string) string {
@@ -274,7 +273,7 @@ func testCoreToAutomationRecoveryOverGRPC(t *testing.T, dir string) {
 	ctx := t.Context()
 	listener := bufconn.Listen(1 << 20)
 	g := grpc.NewServer()
-	notes.RegisterNotesServiceServer(g, core.NewDefaultNotesServer())
+	notes.RegisterNotesServiceServer(g, core.NewDefaultNotesServerWithTaskEvents())
 	pb.RegisterCoreEventsServiceServer(g, &core.TaskEventsServer{Enabled: true})
 	go g.Serve(listener)
 	t.Cleanup(g.Stop)

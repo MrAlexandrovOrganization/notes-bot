@@ -238,7 +238,7 @@ func (s *Server) Poll(ctx context.Context) error {
 	}
 	for _, e := range out.Events {
 		eventCtx := otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier{"traceparent": e.Traceparent, "tracestate": e.Tracestate})
-		if err = s.Store.Ingest(eventCtx, e, time.Now().UTC()); err != nil {
+		if err = s.Store.ingest(eventCtx, e, time.Now().UTC(), s.Owner); err != nil {
 			return err
 		}
 		if _, err = s.Events.AckEvent(eventCtx, &pb.AckEventRequest{Event: e}); err != nil {

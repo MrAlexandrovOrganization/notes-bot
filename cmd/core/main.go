@@ -23,7 +23,7 @@ func main() {
 	logger := core.Logger
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	automationsEnabled, err := automationevents.Enabled()
+	taskEventsEnabled, err := automationevents.Enabled()
 	if err != nil {
 		logger.Fatal("invalid automations configuration")
 	}
@@ -35,9 +35,9 @@ func main() {
 
 	cfg := core.GetConfig(ctx)
 
-	if automationsEnabled {
+	if taskEventsEnabled {
 		if err := core.PrepareTaskEvents(context.Background()); err != nil {
-			logger.Fatal("automation outbox unavailable")
+			logger.Fatal("task-event outbox unavailable")
 		}
 	}
 
@@ -52,7 +52,7 @@ func main() {
 		logger.Fatal("failed to init metrics", zap.Error(err))
 	}
 	defer metricsShutdown()
-	if automationsEnabled {
+	if taskEventsEnabled {
 		if err := core.RegisterTaskEventMetrics(ctx); err != nil {
 			logger.Warn("task event metrics unavailable")
 		}
@@ -71,9 +71,13 @@ func main() {
 
 	grpcServer := grpcutil.NewServer(logger)
 
-	notesServer := core.NewDefaultNotesServer()
+	newNotesServer := core.NewDefaultNotesServer
+	if taskEventsEnabled {
+		newNotesServer = core.NewDefaultNotesServerWithTaskEvents
+	}
+	notesServer := newNotesServer()
 	pb.RegisterNotesServiceServer(grpcServer, notesServer)
-	apb.RegisterCoreEventsServiceServer(grpcServer, &core.TaskEventsServer{Enabled: automationsEnabled})
+	apb.RegisterCoreEventsServiceServer(grpcServer, &core.TaskEventsServer{Enabled: taskEventsEnabled})
 	grpcutil.RegisterHealth(grpcServer)
 
 	go func() {
