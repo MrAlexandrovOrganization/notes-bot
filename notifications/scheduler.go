@@ -302,7 +302,7 @@ func (s *Scheduler) createReminderTask(ctx context.Context, r *Reminder) (date, 
 		return "", "", errors.New("core task service unavailable")
 	}
 	// Both the operation key and the note date stay fixed across retries.
-	operationID := fmt.Sprintf("reminder:%d:%d", r.ID, r.NextFireAt.UnixMicro())
+	operationID := automationevents.ReminderTaskOperationID(r.ID, r.NextFireAt)
 	date = timeutil.TodayDateAt(r.NextFireAt, s.cfg.TimezoneOffsetHours, s.cfg.DayStartHour)
 	resp, err := stub.AddReminderTaskOnce(ctx, &pb.AddTaskOnceRequest{
 		Date: date, TaskText: r.Title, OperationId: operationID, ReminderId: r.ID,

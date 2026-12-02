@@ -19,8 +19,11 @@ import (
 	"notes-bot/frontends/telegram/tgkeyboards"
 	"notes-bot/frontends/telegram/tgstates"
 	"notes-bot/internal/taskactions"
+	"notes-bot/internal/timeutil"
 	pb "notes-bot/proto/automation/v1"
 )
+
+const automationDayLayout = "02-Jan-2006"
 
 func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *telego.CallbackQuery, user int64, parts []string) error {
 	if len(parts) < 2 {
@@ -48,7 +51,14 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 			return err
 		}
 		text := automationDraftSource(d) + "\n\n" + resources.AutomationOccurrencePrompt
-		return replyToCallback(ctx, b, q, tgfmt.Escape(text), tgkeyboards.AutomationOccurrences())
+		return replyToCallback(ctx, b, q, tgfmt.Escape(text), tgkeyboards.AutomationOccurrences(d.OccurrenceDate))
+	}
+	showSources := func(date string) error {
+		d := a.automationSources(ctx, user, date)
+		if err := set(tgstates.StateAutomationTask, d); err != nil {
+			return err
+		}
+		return replyToCallback(ctx, b, q, tgfmt.Escape(automationSourcesPrompt(d)), tgkeyboards.AutomationTasks(d.Date, d.Choices, 0))
 	}
 	switch parts[1] {
 	case "list":
@@ -62,21 +72,59 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 		page, _ := strconv.Atoi(arg)
 		return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationList), tgkeyboards.AutomationRules(out.Rules, page))
 	case "new":
-		tasks, err := a.Core.GetTasks(ctx, uc.ActiveDate)
-		if err != nil {
-			return err
+		date := uc.ActiveDate
+		if _, ok := parseAutomationDay(date); !ok {
+			date = a.automationToday()
 		}
-		if len(tasks) == 0 {
-			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationNoTasks), tgkeyboards.AutomationCancel())
+		return showSources(date)
+	case "calendar":
+		d := uc.AutomationDraft
+		if arg == "" {
+			if uc.State != tgstates.StateAutomationTask {
+				return nil
+			}
+			if err := set(tgstates.StateAutomationSourceCalendar, d); err != nil {
+				return err
+			}
+		} else if uc.State != tgstates.StateAutomationSourceCalendar {
+			return nil
 		}
-		d := tgstates.AutomationDraft{Date: uc.ActiveDate, RequestID: uuid.NewString()}
-		for _, t := range tasks {
-			d.Choices = append(d.Choices, tgstates.AutomationChoice{Index: t.Index, Text: t.Text})
+		month, ok := parseAutomationDay(d.Date)
+		if arg != "" {
+			var err error
+			month, err = time.Parse("2006-01", arg)
+			ok = err == nil && month.Year() > 0
 		}
-		if err = set(tgstates.StateAutomationTask, d); err != nil {
-			return err
+		if !ok {
+			return nil
 		}
-		return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationChoose), tgkeyboards.AutomationTasks(d.Choices, 0))
+		return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationCalendarPrompt), tgkeyboards.AutomationCalendar(ctx, month, d.Date, a.automationToday()))
+	case "day":
+		if _, ok := parseAutomationDay(arg); uc.State != tgstates.StateAutomationSourceCalendar || !ok {
+			return nil
+		}
+		return showSources(arg)
+	case "planned":
+		d := uc.AutomationDraft
+		if uc.State != tgstates.StateAutomationTask || len(parts) != 4 || parts[3] != d.Date {
+			return nil
+		}
+		id, err := strconv.ParseInt(arg, 10, 64)
+		if err != nil || id <= 0 {
+			return nil
+		}
+		date, ok := parseAutomationDay(d.Date)
+		if !ok {
+			return nil
+		}
+		for _, task := range d.Choices {
+			if task.ReminderID == id {
+				return startGenerated(tgstates.AutomationDraft{
+					Date: d.Date, ReminderID: id, TaskTitle: task.Text, OccurrenceDate: date.Format(time.DateOnly),
+				})
+			}
+		}
+		return nil
 	case "reminder":
 		id, err := strconv.ParseInt(arg, 10, 64)
 		if err != nil || id <= 0 || a.Notifications == nil {
@@ -95,18 +143,24 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 			return nil
 		}
 		d := uc.AutomationDraft
-		if arg == "date" {
+		switch arg {
+		case "date":
 			if err := set(tgstates.StateAutomationOccurrenceDate, d); err != nil {
 				return err
 			}
 			return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationDatePrompt), tgkeyboards.AutomationCancel())
-		}
-		if arg != "any" {
+		case "selected":
+			if d.OccurrenceDate == "" {
+				return nil
+			}
+		case "any":
+			d.OccurrenceDate, d.OccurrenceWeekday = "", 0
+		default:
 			weekday, err := strconv.Atoi(arg)
 			if err != nil || weekday < 1 || weekday > 7 {
 				return nil
 			}
-			d.OccurrenceWeekday = int32(weekday)
+			d.OccurrenceDate, d.OccurrenceWeekday = "", int32(weekday)
 		}
 		if err := set(tgstates.StateAutomationStatus, d); err != nil {
 			return err
@@ -117,7 +171,8 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 			return nil
 		}
 		page, _ := strconv.Atoi(arg)
-		return replyToCallback(ctx, b, q, tgfmt.Escape(resources.AutomationChoose), tgkeyboards.AutomationTasks(uc.AutomationDraft.Choices, page))
+		d := uc.AutomationDraft
+		return replyToCallback(ctx, b, q, tgfmt.Escape(automationSourcesPrompt(d)), tgkeyboards.AutomationTasks(d.Date, d.Choices, page))
 	case "task":
 		if uc.State != tgstates.StateAutomationTask {
 			return nil
@@ -127,10 +182,13 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 			return nil
 		}
 		d := uc.AutomationDraft
+		if len(parts) > 3 && parts[3] != d.Date {
+			return nil
+		}
 		expected := ""
 		found := false
 		for _, t := range d.Choices {
-			if t.Index == index {
+			if t.ReminderID == 0 && t.Index == index {
 				expected = t.Text
 				found = true
 			}
@@ -311,14 +369,81 @@ func (a *App) handleAutomationAction(ctx context.Context, b *telego.Bot, q *tele
 	return nil
 }
 
+func parseAutomationDay(value string) (time.Time, bool) {
+	date, err := time.Parse(automationDayLayout, value)
+	return date, err == nil && date.Year() > 0 && date.Format(automationDayLayout) == value
+}
+
+func (a *App) automationToday() string {
+	if a.Cfg == nil {
+		return time.Now().UTC().Format(automationDayLayout)
+	}
+	return timeutil.TodayDate(a.Cfg.TimezoneOffsetHours, a.Cfg.DayStartHour)
+}
+
+func (a *App) automationSources(ctx context.Context, user int64, date string) tgstates.AutomationDraft {
+	d := tgstates.AutomationDraft{Date: date, RequestID: uuid.NewString()}
+	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	tasks, err := a.Core.GetTasks(readCtx, date)
+	cancel()
+	if err != nil {
+		d.TasksUnavailable = true
+	} else {
+		for _, task := range tasks {
+			d.Choices = append(d.Choices, tgstates.AutomationChoice{Index: task.Index, Text: task.Text})
+		}
+	}
+	if forecast, ok := a.Notifications.(clients.ReminderTaskForecast); ok {
+		forecastCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		planned, err := forecast.ListPlannedReminderTasks(forecastCtx, user, date)
+		cancel()
+		if err != nil {
+			d.ForecastUnavailable = true
+			return d
+		}
+		zone := time.UTC
+		if a.Cfg != nil {
+			zone = time.FixedZone("", a.Cfg.TimezoneOffsetHours*3600)
+		}
+		for _, task := range clients.PendingReminderTasks(tasks, planned) {
+			d.Choices = append(d.Choices, tgstates.AutomationChoice{
+				ReminderID: task.ReminderID, Text: task.Title, FireTime: task.FireAt.In(zone).Format("02.01 15:04"),
+			})
+		}
+	}
+	return d
+}
+
+func automationSourcesPrompt(d tgstates.AutomationDraft) string {
+	date, _ := parseAutomationDay(d.Date)
+	lines := []string{resources.AutomationMenu, resources.AutomationDateLabel + " — " + date.Format("02.01.2006")}
+	if len(d.Choices) > 0 {
+		lines = append(lines, resources.AutomationChoose, "📋 "+resources.AutomationExistingTasks+" · 🕒 "+resources.AutomationPlannedTasks)
+	} else if !d.ForecastUnavailable && !d.TasksUnavailable {
+		lines = append(lines, resources.AutomationNoSources)
+	}
+	if d.TasksUnavailable {
+		lines = append(lines, resources.AutomationTasksUnavailable)
+	}
+	if d.ForecastUnavailable {
+		lines = append(lines, resources.AutomationForecastUnavailable)
+	}
+	return strings.Join(lines, "\n")
+}
+
 func automationStateText(a *App, ctx context.Context, b *telego.Bot, _ *telego.Update, chat, user int64, text string, uc *tgstates.UserContext) {
 	d := uc.AutomationDraft
 	next := uc.State
 	prompt := ""
 	kb := tgkeyboards.AutomationCancel()
 	switch uc.State {
+	case tgstates.StateAutomationSourceCalendar:
+		if day, ok := parseAutomationDay(d.Date); ok {
+			a.replyToStateMessage(ctx, b, chat, user, tgfmt.Escape(resources.AutomationCalendarPrompt), tgkeyboards.AutomationCalendar(ctx, day, d.Date, a.automationToday()))
+		}
+		return
 	case tgstates.StateAutomationOccurrence:
-		a.replyToStateMessage(ctx, b, chat, user, tgfmt.Escape(resources.AutomationOccurrencePrompt), tgkeyboards.AutomationOccurrences())
+		a.replyToStateMessage(ctx, b, chat, user, tgfmt.Escape(resources.AutomationOccurrencePrompt), tgkeyboards.AutomationOccurrences(d.OccurrenceDate))
 		return
 	case tgstates.StateAutomationOccurrenceDate:
 		date, err := time.Parse(time.DateOnly, strings.TrimSpace(text))

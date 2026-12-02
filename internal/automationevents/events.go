@@ -22,6 +22,10 @@ func ReminderSubject(id int64) string { return fmt.Sprintf("reminder/%d", id) }
 
 func AutomationSubject(id int64) string { return fmt.Sprintf("automation/%d", id) }
 
+func ReminderTaskOperationID(reminderID int64, fireAt time.Time) string {
+	return fmt.Sprintf("reminder:%d:%d", reminderID, fireAt.UnixMicro())
+}
+
 func ReminderTaskID(operationID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("notes-bot:reminder-task:"+operationID)).String()
 }

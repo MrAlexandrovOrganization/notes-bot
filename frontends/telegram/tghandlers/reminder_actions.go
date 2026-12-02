@@ -47,7 +47,7 @@ func (a *App) HandleMenuNotifications(ctx context.Context, tgBot *telego.Bot, qu
 	}
 
 	page := uc.ReminderListPage
-	kb := tgkeyboards.RemindersList(reminders, page, a.Automations != nil)
+	kb := tgkeyboards.RemindersList(reminders, page)
 	replyToCallback(ctx, tgBot, query, reminderListText(reminders, page, a.Cfg.TimezoneOffsetHours), &kb)
 	log.Info("user opened reminders", zap.Int64("user_id", userID))
 }
@@ -65,7 +65,7 @@ func (a *App) HandleReminderPage(ctx context.Context, tgBot *telego.Bot, query *
 		replyToCallback(ctx, tgBot, query, tgfmt.Escape("❌ Ошибка при загрузке напоминаний."), nil)
 		return
 	}
-	kb := tgkeyboards.RemindersList(reminders, page, a.Automations != nil)
+	kb := tgkeyboards.RemindersList(reminders, page)
 	replyToCallback(ctx, tgBot, query, reminderListText(reminders, page, a.Cfg.TimezoneOffsetHours), &kb)
 }
 
@@ -89,7 +89,7 @@ func (a *App) HandleReminderDelete(ctx context.Context, tgBot *telego.Bot, query
 		log.Error("list reminders", zap.Error(err))
 		reminders = nil // fallback to empty list
 	}
-	kb := tgkeyboards.RemindersList(reminders, 0, a.Automations != nil)
+	kb := tgkeyboards.RemindersList(reminders, 0)
 	var text tgfmt.HTML
 	if len(reminders) > 0 {
 		text = tgfmt.Raw("Напоминание удалено.\n\n") + reminderListText(reminders, 0, a.Cfg.TimezoneOffsetHours)
@@ -216,7 +216,7 @@ func (a *App) HandleReminderCancel(ctx context.Context, tgBot *telego.Bot, query
 		log.Error("list reminders", zap.Error(err))
 		reminders = nil // fallback to empty list
 	}
-	kb := tgkeyboards.RemindersList(reminders, 0, a.Automations != nil)
+	kb := tgkeyboards.RemindersList(reminders, 0)
 	var text tgfmt.HTML
 	if len(reminders) == 0 {
 		text = tgfmt.Raw("🔔 Уведомления:\n\nНапоминаний пока нет.")

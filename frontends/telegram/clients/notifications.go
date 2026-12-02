@@ -30,6 +30,51 @@ func (r *ReminderInfo) CanAutomate() bool {
 	return r != nil && r.CreateTask && taskactions.ValidTitle(r.Title)
 }
 
+type PlannedReminderTask struct {
+	ReminderID int64
+	Title      string
+	FireAt     time.Time
+	TaskID     string
+}
+
+type ReminderTaskForecast interface {
+	ListPlannedReminderTasks(ctx context.Context, user int64, date string) ([]PlannedReminderTask, error)
+}
+
+func (c *NotificationsClient) ListPlannedReminderTasks(ctx context.Context, user int64, date string) ([]PlannedReminderTask, error) {
+	response, err := c.stub.ListPlannedReminderTasks(ctx, &pb.ListPlannedReminderTasksRequest{UserId: user, Date: date})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PlannedReminderTask, 0, len(response.GetTasks()))
+	for _, task := range response.GetTasks() {
+		out = append(out, PlannedReminderTask{
+			ReminderID: task.GetReminderId(), Title: task.GetTitle(), FireAt: task.GetFireAt().AsTime(), TaskID: task.GetTaskId(),
+		})
+	}
+	return out, nil
+}
+
+// PendingReminderTasks keeps the earliest pending occurrence of each reminder
+// on the selected day. A date-scoped rule applies to all its tasks on that day.
+func PendingReminderTasks(tasks []*Task, planned []PlannedReminderTask) []PlannedReminderTask {
+	actual := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		if task != nil && task.ID != "" {
+			actual[task.ID] = true
+		}
+	}
+	seen := make(map[int64]bool, len(planned))
+	pending := make([]PlannedReminderTask, 0, len(planned))
+	for _, task := range planned {
+		if !actual[task.TaskID] && !seen[task.ReminderID] {
+			pending = append(pending, task)
+			seen[task.ReminderID] = true
+		}
+	}
+	return pending
+}
+
 type NotificationsClient struct {
 	conn *grpc.ClientConn
 	stub pb.NotificationsServiceClient

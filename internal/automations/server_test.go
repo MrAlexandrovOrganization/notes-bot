@@ -22,6 +22,7 @@ import (
 	"notes-bot/notifications"
 	pb "notes-bot/proto/automation/v1"
 	notes "notes-bot/proto/notes"
+	notifpb "notes-bot/proto/notifications"
 )
 
 type lostAckEvents struct {
@@ -166,7 +167,7 @@ func testReminderRuleRunsOncePerOccurrence(t *testing.T) {
 	require.NoError(t, notifications.EnsureSchema(ctx, store.Pool))
 	const owner = 101
 	const title = "Same title"
-	when := time.Now().Add(time.Hour)
+	when := time.Now().UTC().Truncate(24 * time.Hour).Add(36 * time.Hour)
 	source, err := notifications.CreateReminder(ctx, store.Pool, owner, title, "daily", nil, when, true)
 	require.NoError(t, err)
 	other, err := notifications.CreateReminder(ctx, store.Pool, owner, title, "daily", nil, when, true)
@@ -176,7 +177,17 @@ func testReminderRuleRunsOncePerOccurrence(t *testing.T) {
 	withoutAccess, err := notifications.CreateReminder(ctx, store.Pool, owner+1, title, "daily", nil, when, true)
 	require.NoError(t, err)
 
-	server := &Server{Store: store, Owner: owner, Reminders: notifications.NewNotificationsServer(store.Pool, &notifications.Config{})}
+	reminderServer := notifications.NewNotificationsServer(store.Pool, &notifications.Config{})
+	server := &Server{Store: store, Owner: owner, Reminders: reminderServer}
+	forecast, err := reminderServer.ListPlannedReminderTasks(ctx, &notifpb.ListPlannedReminderTasksRequest{
+		UserId: owner, Date: when.UTC().Format("02-Jan-2006"),
+	})
+	require.NoError(t, err)
+	var forecastIDs []int64
+	for _, task := range forecast.Tasks {
+		forecastIDs = append(forecastIDs, task.ReminderId)
+	}
+	require.ElementsMatch(t, []int64{source.ID, other.ID}, forecastIDs)
 	rule := &pb.Rule{
 		Trigger: &pb.Rule_ReminderTaskStatus{ReminderTaskStatus: &pb.ReminderTaskTrigger{
 			ReminderId: source.ID, TargetStatus: pb.TaskStatus_TASK_STATUS_COMPLETED,

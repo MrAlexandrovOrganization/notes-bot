@@ -9,6 +9,7 @@ option go_package = "notes-bot/proto/notifications";
 service NotificationsService {
   rpc CreateReminder(CreateReminderRequest) returns (ReminderResponse);
   rpc ListReminders(ListRemindersRequest) returns (ListRemindersResponse);
+  rpc ListPlannedReminderTasks(ListPlannedReminderTasksRequest) returns (ListPlannedReminderTasksResponse);
   rpc GetReminder(GetReminderRequest) returns (ReminderResponse);
   rpc DeleteReminder(DeleteReminderRequest) returns (SuccessResponse);
   rpc PostponeReminder(PostponeReminderRequest) returns (ReminderResponse);
@@ -61,6 +62,24 @@ message ListRemindersRequest {
 
 message ListRemindersResponse {
   repeated Reminder reminders = 1;
+}
+
+message ListPlannedReminderTasksRequest {
+  int64 user_id = 1;
+  // Logical Notes day, DD-MMM-YYYY.
+  string date = 2;
+}
+
+message PlannedReminderTask {
+  int64 reminder_id = 1;
+  string title = 2;
+  google.protobuf.Timestamp fire_at = 3;
+  // Used to omit a forecast after its task has already been written.
+  string task_id = 4;
+}
+
+message ListPlannedReminderTasksResponse {
+  repeated PlannedReminderTask tasks = 1;
 }
 
 message GetReminderRequest {

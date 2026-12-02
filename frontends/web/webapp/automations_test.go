@@ -2,6 +2,7 @@ package webapp
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -88,7 +89,7 @@ func TestWebAutomationFormAndOwnerScope(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, request("POST", "/automations", form, true).Code)
 }
 
-func TestWebReminderCardConfiguresAutomationBeforeTaskExists(t *testing.T) {
+func TestWebLegacyReminderLinkConfiguresAutomationBeforeTaskExists(t *testing.T) {
 	a := testApp(t)
 	a.Cfg.RootID = 101
 	a.Notifications = &fakeNotifications{reminders: []*clients.ReminderInfo{
@@ -111,9 +112,7 @@ func TestWebReminderCardConfiguresAutomationBeforeTaskExists(t *testing.T) {
 	const setupPath = "/automations?reminder=42"
 	card := request(http.MethodGet, "/reminders", nil)
 	require.Equal(t, http.StatusOK, card.Code)
-	require.Contains(t, card.Body.String(), setupPath)
-	require.Contains(t, card.Body.String(), resources.AutomationSetupReminder)
-	require.NotContains(t, card.Body.String(), "/automations?reminder=43")
+	require.NotContains(t, card.Body.String(), "/automations?reminder=")
 
 	page := request(http.MethodGet, setupPath, nil)
 	require.Equal(t, http.StatusOK, page.Code)
@@ -148,6 +147,105 @@ func TestWebReminderCardConfiguresAutomationBeforeTaskExists(t *testing.T) {
 	require.Equal(t, http.StatusOK, list.Code)
 	require.Contains(t, list.Body.String(), " — отклонена")
 	require.Contains(t, list.Body.String(), resources.AutomationOccurrenceLabel(rule.GetReminderTaskStatus().GetOccurrence()))
+}
+
+type webPlannedReminders struct {
+	*fakeNotifications
+	byDay    map[string][]clients.PlannedReminderTask
+	lastUser int64
+	lastDay  string
+	err      error
+}
+
+func (n *webPlannedReminders) ListPlannedReminderTasks(_ context.Context, user int64, date string) ([]clients.PlannedReminderTask, error) {
+	n.lastUser, n.lastDay = user, date
+	return n.byDay[date], n.err
+}
+
+func TestWebAutomationSourcesByDate(t *testing.T) {
+	a := testApp(t)
+	a.Cfg.RootID = 101
+	a.Cfg.TimezoneOffsetHours = 3
+	core := newFakeCore()
+	core.todayDate = "04-Dec-2026"
+	alreadyCreated := &clients.Task{ID: uuid.NewString(), Text: "Already created"}
+	core.tasks["06-Dec-2026"] = []*clients.Task{alreadyCreated}
+	a.Core = core
+	fireAt := time.Date(2026, 12, 6, 6, 0, 0, 0, time.UTC)
+	reminders := &webPlannedReminders{
+		fakeNotifications: &fakeNotifications{reminders: []*clients.ReminderInfo{
+			{ID: 42, Title: "<Pay> & file", CreateTask: true},
+		}},
+		byDay: map[string][]clients.PlannedReminderTask{
+			"06-Dec-2026": {
+				{ReminderID: 42, TaskID: uuid.NewString(), Title: "<Pay> & file", FireAt: fireAt},
+				{ReminderID: 43, TaskID: alreadyCreated.ID, Title: "Already materialized forecast", FireAt: fireAt},
+			},
+		},
+	}
+	a.Notifications = reminders
+	auto := &webAutomationClient{}
+	a.Automations = auto
+	router := a.NewRouter()
+	cookie := &http.Cookie{Name: sessionCookieName, Value: a.signSession(newSessionID(), time.Now().Add(time.Hour))}
+	request := func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	today := request(http.MethodGet, "/automations", nil)
+	require.Equal(t, http.StatusOK, today.Code)
+	require.Equal(t, "04-Dec-2026", reminders.lastDay)
+	require.Contains(t, today.Body.String(), `type="date" name="date" value="2026-12-04"`)
+	require.Contains(t, today.Body.String(), resources.AutomationNoSources)
+	require.Equal(t, http.StatusBadRequest, request(http.MethodGet, "/automations?date=2026-02-29", nil).Code)
+
+	for _, day := range []string{"2026-12-06", "06-Dec-2026"} {
+		response := request(http.MethodGet, "/automations?date="+day, nil)
+		require.Equal(t, http.StatusOK, response.Code)
+		body := response.Body.String()
+		require.Equal(t, "06-Dec-2026", reminders.lastDay)
+		require.EqualValues(t, 101, reminders.lastUser)
+		require.Contains(t, body, `type="date" name="date" value="2026-12-06"`)
+		require.Contains(t, body, resources.AutomationExistingTasks)
+		require.Contains(t, body, "Already created")
+		require.Contains(t, body, `name="date" value="06-Dec-2026"`)
+		require.Contains(t, body, resources.AutomationPlannedTasks)
+		require.Contains(t, body, "&lt;Pay&gt; &amp; file")
+		require.Contains(t, body, "06.12.2026 09:00")
+		require.Contains(t, body, "/automations?date=2026-12-06&amp;reminder=42#automation-setup")
+		require.NotContains(t, body, "Already materialized forecast")
+		require.Less(t, strings.Index(body, resources.AutomationExistingTasks), strings.Index(body, resources.AutomationList))
+	}
+	reminders.err = errors.New("forecast temporarily unavailable")
+	fallback := request(http.MethodGet, "/automations?date=2026-12-06", nil)
+	require.Equal(t, http.StatusOK, fallback.Code)
+	require.Contains(t, fallback.Body.String(), "Already created")
+	require.Contains(t, fallback.Body.String(), resources.AutomationForecastUnavailable)
+
+	setup := request(http.MethodGet, "/automations?date=2026-12-06&reminder=42", nil)
+	require.Equal(t, http.StatusOK, setup.Code)
+	require.Contains(t, setup.Body.String(), `name="reminder_id" value="42"`)
+	require.Contains(t, setup.Body.String(), `<option value="date" selected`)
+	require.Contains(t, setup.Body.String(), `name="occurrence_date" value="2026-12-06"`)
+	require.Contains(t, setup.Body.String(), `<option value="any">`)
+	require.Contains(t, setup.Body.String(), `<option value="7">`)
+
+	form := url.Values{
+		"reminder_id": {"42"}, "request_id": {uuid.NewString()}, "status": {"2"}, "minutes": {"0"},
+		"text": {"Notify me"}, "occurrence": {"date"}, "occurrence_date": {"2026-12-06"},
+	}
+	require.Equal(t, http.StatusSeeOther, request(http.MethodPost, "/automations", form).Code)
+	require.Equal(t, "2026-12-06", auto.created.Rule.GetReminderTaskStatus().GetOccurrence().GetDate())
+	form.Set("request_id", uuid.NewString())
+	form.Set("occurrence", "any")
+	form.Del("occurrence_date")
+	require.Equal(t, http.StatusSeeOther, request(http.MethodPost, "/automations", form).Code)
+	require.Nil(t, auto.created.Rule.GetReminderTaskStatus().GetOccurrence())
 }
 
 func TestWebAutomationCardConfiguresNextStepForGeneratedTask(t *testing.T) {

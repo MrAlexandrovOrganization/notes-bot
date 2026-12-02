@@ -52,6 +52,7 @@ var stateTextHandlers = map[tgstates.UserState]stateTextHandler{
 
 	tgstates.StateAutomationOccurrence:     automationStateText,
 	tgstates.StateAutomationOccurrenceDate: automationStateText,
+	tgstates.StateAutomationSourceCalendar: automationStateText,
 
 	tgstates.StateGeoName:         geoStateText,
 	tgstates.StateGeoPoint:        geoStateText,

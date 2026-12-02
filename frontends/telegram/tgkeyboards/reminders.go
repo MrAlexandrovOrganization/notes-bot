@@ -10,7 +10,6 @@ import (
 	tu "github.com/mymmrac/telego/telegoutil"
 
 	"notes-bot/frontends/telegram/clients"
-	"notes-bot/frontends/telegram/resources"
 )
 
 const remindersPerPage = 5
@@ -37,7 +36,7 @@ func ReminderNotification(reminderID int64, createTask bool, todayDate, taskID s
 	)
 }
 
-func RemindersList(reminders []*clients.ReminderInfo, page int, canAutomate bool) telego.InlineKeyboardMarkup {
+func RemindersList(reminders []*clients.ReminderInfo, page int) telego.InlineKeyboardMarkup {
 	total := len(reminders)
 	totalPages := (total + remindersPerPage - 1) / remindersPerPage
 	if totalPages == 0 {
@@ -61,9 +60,6 @@ func RemindersList(reminders []*clients.ReminderInfo, page int, canAutomate bool
 			tu.InlineKeyboardButton("🔔 "+label).WithCallbackData("reminder:noop"),
 			tu.InlineKeyboardButton("🗑").WithCallbackData(fmt.Sprintf("reminder:delete:%d", r.ID)),
 		))
-		if canAutomate && r.CanAutomate() {
-			rows = append(rows, GeoButton(resources.AutomationSetupReminder, fmt.Sprintf("automation:reminder:%d", r.ID)))
-		}
 	}
 
 	if totalPages > 1 {

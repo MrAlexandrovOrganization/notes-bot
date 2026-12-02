@@ -22,6 +22,7 @@ const (
 
 	StateAutomationOccurrence     UserState = "automation_occurrence"
 	StateAutomationOccurrenceDate UserState = "automation_occurrence_date"
+	StateAutomationSourceCalendar UserState = "automation_source_calendar"
 
 	StateGeoName                    UserState = "geo_name"
 	StateGeoPoint                   UserState = "geo_point"
@@ -122,13 +123,17 @@ type SearchHit struct {
 }
 
 type AutomationChoice struct {
-	Index int    `json:"index"`
-	Text  string `json:"text"`
+	Index      int    `json:"index"`
+	Text       string `json:"text"`
+	ReminderID int64  `json:"reminder_id,omitempty"`
+	FireTime   string `json:"fire_time,omitempty"`
 }
 type AutomationDraft struct {
 	Date                string             `json:"date"`
 	RequestID           string             `json:"request_id"`
 	Choices             []AutomationChoice `json:"choices"`
+	TasksUnavailable    bool               `json:"tasks_unavailable,omitempty"`
+	ForecastUnavailable bool               `json:"forecast_unavailable,omitempty"`
 	TaskID              string             `json:"task_id"`
 	ReminderID          int64              `json:"reminder_id,omitempty"`
 	ParentRuleID        int64              `json:"parent_rule_id,omitempty"`

@@ -10,15 +10,24 @@ import (
 )
 
 type AutomationsData struct {
-	Date       string
-	Tasks      []*clients.Task
-	Rules      []*pb.Rule
-	Executions []AutomationExecution
-	Selected   *clients.Task
-	Reminder   *clients.ReminderInfo
-	SourceRule *pb.Rule
-	RequestID  string
-	Error      string
+	Date                string
+	CalendarDate        string
+	Tasks               []*clients.Task
+	PlannedTasks        []AutomationPlannedTask
+	ForecastUnavailable bool
+	Rules               []*pb.Rule
+	Executions          []AutomationExecution
+	Selected            *clients.Task
+	Reminder            *clients.ReminderInfo
+	SourceRule          *pb.Rule
+	RequestID           string
+	Error               string
+}
+
+type AutomationPlannedTask struct {
+	ReminderID int64
+	Title      string
+	FireTime   string
 }
 
 type AutomationExecution struct {
@@ -32,6 +41,62 @@ templ Automations(d AutomationsData) {
 	@Page("Автоматизации", "automations") {
 		<div class="space-y-6">
 			@ErrorBanner(d.Error)
+			<section id="automation-setup" class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+				<h2 class="font-medium">{ resources.AutomationNew }</h2>
+				if d.CalendarDate != "" {
+					<form method="get" action="/automations" class="flex flex-wrap items-end gap-2">
+						<label class="block">
+							{ resources.AutomationDateLabel }
+							<input type="date" name="date" value={ d.CalendarDate } required class="rounded border px-2 py-1"/>
+						</label>
+						<button type="submit" class="rounded bg-slate-900 px-3 py-1 text-white">Выбрать</button>
+					</form>
+				}
+				if d.Selected != nil || generatedSource {
+					<a class="text-sm underline" href={ templ.URL("/automations?date=" + d.CalendarDate) }>{ resources.AutomationChangeSource }</a>
+					<form method="post" action="/automations" class="space-y-3">
+						<input type="hidden" name="request_id" value={ d.RequestID }/>
+						if d.Reminder != nil {
+							<input type="hidden" name="reminder_id" value={ strconv.FormatInt(d.Reminder.ID, 10) }/>
+							<p class="font-medium">{ resources.AutomationReminderSource(d.Reminder.Title) }</p>
+						} else if d.SourceRule != nil {
+							<input type="hidden" name="source_rule_id" value={ strconv.FormatInt(d.SourceRule.Id, 10) }/>
+							<p class="font-medium">{ resources.AutomationRuleSource(d.SourceRule.GetCreateTask().GetText()) }</p>
+						} else {
+							<input type="hidden" name="date" value={ d.Date }/>
+							<input type="hidden" name="task_id" value={ d.Selected.ID }/>
+							<p class="font-medium">{ d.Selected.Text }</p>
+						}
+						<label class="block">
+							Когда задача
+							<select name="status" class="rounded border px-2 py-1">
+								<option value="2">Выполнена</option><option value="3">Отклонена</option><option value="1">Возвращена к выполнению</option>
+							</select>
+						</label>
+						if d.Reminder != nil {
+							@automationOccurrenceFields(d.CalendarDate)
+						} else if d.SourceRule != nil {
+							@automationOccurrenceFields("")
+						}
+						<label class="block">Подождать минут (0 — сразу) <input type="number" name="minutes" min="0" max="43200" value="0" required class="rounded border px-2 py-1"/></label>
+						<fieldset class="space-y-2">
+							<legend class="font-medium">Действия</legend>
+							<p class="text-sm text-slate-500">{ resources.AutomationNoActions }</p>
+							<label class="block">{ resources.AutomationNotify } <input name="text" maxlength="500" placeholder="Текст уведомления" class="w-full rounded border px-2 py-1"/></label>
+							<label class="block">{ resources.AutomationCreateTask } <input name="task_text" maxlength="500" placeholder="Название задачи" class="w-full rounded border px-2 py-1"/></label>
+						</fieldset>
+						if generatedSource {
+							<p class="text-sm text-slate-500">{ resources.AutomationOncePerTask }</p>
+						} else {
+							<label class="block"><input type="checkbox" name="repeat" value="yes"/> При каждом таком изменении</label>
+							<p class="text-sm text-slate-500">Правило ждёт следующее изменение. Текущее состояние задачи не запускает правило.</p>
+						}
+						<button type="submit" class="rounded bg-slate-900 px-3 py-2 text-white">Сохранить правило</button>
+					</form>
+				} else {
+					@automationTaskSources(d)
+				}
+			</section>
 			<section class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
 				<h2 class="font-medium">{ resources.AutomationMenu }</h2>
 				<p>{ resources.AutomationList }</p>
@@ -73,66 +138,6 @@ templ Automations(d AutomationsData) {
 					</div>
 				}
 			</section>
-			<section id="automation-setup" class="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-				<h2 class="font-medium">{ resources.AutomationNew }</h2>
-				if !generatedSource {
-					<form method="get" action="/automations" class="flex gap-2">
-						<label>Дата Notes <input name="date" value={ d.Date } placeholder="12-Nov-2026" required class="rounded border px-2 py-1"/></label>
-						<button type="submit" class="rounded bg-slate-900 px-3 py-1 text-white">Выбрать</button>
-					</form>
-				}
-				if d.Selected != nil || generatedSource {
-					<form method="post" action="/automations" class="space-y-3">
-						<input type="hidden" name="request_id" value={ d.RequestID }/>
-						if d.Reminder != nil {
-							<input type="hidden" name="reminder_id" value={ strconv.FormatInt(d.Reminder.ID, 10) }/>
-							<p class="font-medium">{ resources.AutomationReminderSource(d.Reminder.Title) }</p>
-						} else if d.SourceRule != nil {
-							<input type="hidden" name="source_rule_id" value={ strconv.FormatInt(d.SourceRule.Id, 10) }/>
-							<p class="font-medium">{ resources.AutomationRuleSource(d.SourceRule.GetCreateTask().GetText()) }</p>
-						} else {
-							<input type="hidden" name="date" value={ d.Date }/>
-							<input type="hidden" name="task_id" value={ d.Selected.ID }/>
-							<p class="font-medium">{ d.Selected.Text }</p>
-						}
-						<label class="block">
-							Когда задача
-							<select name="status" class="rounded border px-2 py-1">
-								<option value="2">Выполнена</option><option value="3">Отклонена</option><option value="1">Возвращена к выполнению</option>
-							</select>
-						</label>
-						if generatedSource {
-							@automationOccurrenceFields()
-						}
-						<label class="block">Подождать минут (0 — сразу) <input type="number" name="minutes" min="0" max="43200" value="0" required class="rounded border px-2 py-1"/></label>
-						<fieldset class="space-y-2">
-							<legend class="font-medium">Действия</legend>
-							<p class="text-sm text-slate-500">{ resources.AutomationNoActions }</p>
-							<label class="block">{ resources.AutomationNotify } <input name="text" maxlength="500" placeholder="Текст уведомления" class="w-full rounded border px-2 py-1"/></label>
-							<label class="block">{ resources.AutomationCreateTask } <input name="task_text" maxlength="500" placeholder="Название задачи" class="w-full rounded border px-2 py-1"/></label>
-						</fieldset>
-						if generatedSource {
-							<p class="text-sm text-slate-500">{ resources.AutomationOncePerTask }</p>
-						} else {
-							<label class="block"><input type="checkbox" name="repeat" value="yes"/> При каждом таком изменении</label>
-							<p class="text-sm text-slate-500">Правило ждёт следующее изменение. Текущее состояние задачи не запускает правило.</p>
-						}
-						<button type="submit" class="rounded bg-slate-900 px-3 py-2 text-white">Сохранить правило</button>
-					</form>
-				} else {
-					for _, task := range d.Tasks {
-						<form method="post" action="/automations/track" class="flex items-center justify-between gap-3 border-t py-2">
-							<input type="hidden" name="date" value={ d.Date }/>
-							<input type="hidden" name="index" value={ strconv.Itoa(task.Index) }/>
-							<input type="hidden" name="expected" value={ task.Text }/>
-							<span>{ task.Text }</span><button type="submit" class="text-sm underline">Настроить</button>
-						</form>
-					}
-					if len(d.Tasks)==0 {
-						<p>{ resources.AutomationNoTasks }</p>
-					}
-				}
-			</section>
 			<section class="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
 				<h2 class="font-medium">{ resources.AutomationHistory }</h2>
 				for _, execution := range d.Executions {
@@ -153,6 +158,44 @@ templ Automations(d AutomationsData) {
 	}
 }
 
+templ automationTaskSources(d AutomationsData) {
+	if len(d.Tasks) > 0 {
+		<div>
+			<h3 class="font-medium">{ resources.AutomationExistingTasks }</h3>
+			for _, task := range d.Tasks {
+				<form method="post" action="/automations/track" class="flex items-center justify-between gap-3 border-t py-2">
+					<input type="hidden" name="date" value={ d.Date }/>
+					<input type="hidden" name="index" value={ strconv.Itoa(task.Index) }/>
+					<input type="hidden" name="expected" value={ task.Text }/>
+					<span>{ task.Text }</span><button type="submit" class="text-sm underline">Настроить</button>
+				</form>
+			}
+		</div>
+	}
+	if len(d.PlannedTasks) > 0 {
+		<div>
+			<h3 class="font-medium">{ resources.AutomationPlannedTasks }</h3>
+			for _, task := range d.PlannedTasks {
+				<a
+					href={ templ.URL(fmt.Sprintf("/automations?date=%s&reminder=%d#automation-setup", d.CalendarDate, task.ReminderID)) }
+					class="flex items-center justify-between gap-3 border-t py-2"
+				>
+					<span>
+						{ task.Title }
+						<span class="block text-sm text-slate-500">{ task.FireTime }</span>
+					</span>
+					<span class="text-sm underline">Настроить</span>
+				</a>
+			}
+		</div>
+	}
+	if d.ForecastUnavailable {
+		<p class="text-sm text-slate-500">{ resources.AutomationForecastUnavailable }</p>
+	} else if len(d.Tasks) == 0 && len(d.PlannedTasks) == 0 {
+		<p>{ resources.AutomationNoSources }</p>
+	}
+}
+
 func automationRuleOccurrence(rule *pb.Rule) *pb.TaskOccurrence {
 	if trigger := rule.GetAutomationTaskStatus(); trigger != nil {
 		return trigger.GetOccurrence()
@@ -160,12 +203,12 @@ func automationRuleOccurrence(rule *pb.Rule) *pb.TaskOccurrence {
 	return rule.GetReminderTaskStatus().GetOccurrence()
 }
 
-templ automationOccurrenceFields() {
+templ automationOccurrenceFields(date string) {
 	<label class="block">
 		{ resources.AutomationOccurrencePrompt }
 		<select id="automation-occurrence" name="occurrence" class="rounded border px-2 py-1">
 			<option value="any">{ resources.AutomationOccurrenceAny }</option>
-			<option value="date">{ resources.AutomationOccurrenceExact }</option>
+			<option value="date" selected?={ date != "" }>{ resources.AutomationOccurrenceExact }</option>
 			for weekday := int32(1); weekday <= 7; weekday++ {
 				<option value={ strconv.Itoa(int(weekday)) }>{ resources.AutomationWeekdayLabel(weekday) }</option>
 			}
@@ -174,7 +217,7 @@ templ automationOccurrenceFields() {
 	<div id="automation-occurrence-date">
 		<label class="block">
 			{ resources.AutomationOccurrenceDateLabel }
-			<input type="date" name="occurrence_date" class="rounded border px-2 py-1"/>
+			<input type="date" name="occurrence_date" value={ date } class="rounded border px-2 py-1"/>
 		</label>
 	</div>
 	<script>

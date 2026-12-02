@@ -3,6 +3,7 @@ package tghandlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,10 +27,16 @@ import (
 
 type automationCore struct {
 	clients.CoreService
-	task *clients.Task
+	task        *clients.Task
+	tasksByDate map[string][]*clients.Task
+	dates       []string
 }
 
-func (c *automationCore) GetTasks(context.Context, string) ([]*clients.Task, error) {
+func (c *automationCore) GetTasks(_ context.Context, date string) ([]*clients.Task, error) {
+	c.dates = append(c.dates, date)
+	if c.tasksByDate != nil {
+		return c.tasksByDate[date], nil
+	}
 	return []*clients.Task{c.task}, nil
 }
 func (c *automationCore) TrackTask(_ context.Context, _ string, index int, expected string) (*clients.Task, error) {
@@ -115,6 +122,114 @@ func TestAutomationWizardPersistsTaskIdentityAndDelay(t *testing.T) {
 type automationReminders struct {
 	clients.NotificationsService
 	reminder *clients.ReminderInfo
+}
+
+type automationForecast struct {
+	clients.NotificationsService
+	byDate map[string][]clients.PlannedReminderTask
+	dates  []string
+	err    error
+}
+
+func (n *automationForecast) ListPlannedReminderTasks(_ context.Context, _ int64, date string) ([]clients.PlannedReminderTask, error) {
+	n.dates = append(n.dates, date)
+	return n.byDate[date], n.err
+}
+
+func TestAutomationSourcesCalendarFiltersForecastAndSavesExactDay(t *testing.T) {
+	ctx := t.Context()
+	const active = "12-Nov-2026"
+	const future = "09-Dec-2026"
+	state := &noteFlowState{value: tgstates.UserContext{ActiveDate: active}}
+	client := &automationClient{}
+	createdID := uuid.NewString()
+	core := &automationCore{tasksByDate: map[string][]*clients.Task{
+		active: {{ID: uuid.NewString(), Text: "Task on active day", Index: 0}},
+		future: {{ID: createdID, Text: "Already created", Index: 0}},
+	}}
+	fire := time.Date(2026, 12, 9, 23, 30, 0, 0, time.UTC)
+	forecast := &automationForecast{byDate: map[string][]clients.PlannedReminderTask{
+		future: {
+			{ReminderID: 41, TaskID: createdID, Title: "Already created", FireAt: fire},
+			{ReminderID: 42, TaskID: uuid.NewString(), Title: "<Tomorrow> & weekday", FireAt: fire},
+		},
+	}}
+	transport := &noteFlowHTTP{}
+	b, err := telego.NewBot("123:"+strings.Repeat("a", 35), telego.WithHTTPClient(&http.Client{Transport: transport}), telego.WithDiscardLogger())
+	require.NoError(t, err)
+	app := &App{Cfg: &config.Config{RootID: 101, TimezoneOffsetHours: 3, DayStartHour: 7}, Core: core, Automations: client, Notifications: forecast, State: state, Logger: zap.NewNop()}
+	q := &telego.CallbackQuery{Message: &telego.Message{MessageID: 1, Chat: telego.Chat{ID: 101}}}
+	action := func(parts ...string) {
+		t.Helper()
+		require.NoError(t, app.handleAutomationAction(ctx, b, q, 101, append([]string{"automation"}, parts...)))
+	}
+	text := func(value string) {
+		t.Helper()
+		uc, err := state.GetContext(ctx, 101)
+		require.NoError(t, err)
+		automationStateText(app, ctx, b, nil, 101, 101, value, uc)
+	}
+	action("new")
+	require.Equal(t, active, state.value.AutomationDraft.Date)
+	markup := transport.forms[len(transport.forms)-1].Get("reply_markup")
+	require.Contains(t, markup, "Task on active day")
+	require.Contains(t, markup, "automation:list:0")
+	require.Contains(t, markup, "automation:history")
+	action("calendar")
+	require.Equal(t, tgstates.StateAutomationSourceCalendar, state.value.State)
+	require.Contains(t, transport.forms[len(transport.forms)-1].Get("reply_markup"), "automation:calendar:2026-12")
+	action("calendar", "2026-12")
+	require.Contains(t, transport.forms[len(transport.forms)-1].Get("reply_markup"), "automation:day:"+future)
+	action("day", future)
+	require.Equal(t, []string{active, future}, core.dates)
+	require.Equal(t, core.dates, forecast.dates)
+	require.Equal(t, active, state.value.ActiveDate)
+	require.Equal(t, future, state.value.AutomationDraft.Date)
+	markup = transport.forms[len(transport.forms)-1].Get("reply_markup")
+	require.Contains(t, markup, "📋 Already created")
+	require.Contains(t, markup, "🕒 10.12 02:30")
+	require.Contains(t, markup, "automation:planned:42:"+future)
+	require.NotContains(t, markup, "automation:planned:41:")
+	action("planned", "42", active)
+	require.Equal(t, tgstates.StateAutomationTask, state.value.State)
+	action("planned", "42", future)
+	require.Equal(t, tgstates.StateAutomationOccurrence, state.value.State)
+	require.Contains(t, transport.forms[len(transport.forms)-1].Get("reply_markup"), "Только 09.12.2026")
+	require.Contains(t, transport.forms[len(transport.forms)-1].Get("text"), "&lt;Tomorrow&gt; &amp; weekday")
+	action("occurrence", "selected")
+	action("status", "2")
+	action("action", "notify")
+	text("Send follow-up")
+	text("0")
+	action("save")
+	require.Equal(t, 1, client.saves)
+	trigger := client.rule.GetReminderTaskStatus()
+	require.EqualValues(t, 42, trigger.GetReminderId())
+	require.Equal(t, "2026-12-09", trigger.GetOccurrence().GetDate())
+	require.Equal(t, "Send follow-up", client.rule.GetNotify().GetText())
+	require.False(t, client.rule.Repeat)
+}
+
+func TestAutomationForecastErrorKeepsExistingTasks(t *testing.T) {
+	state := &noteFlowState{value: tgstates.UserContext{ActiveDate: "12-Nov-2026"}}
+	core := &automationCore{task: &clients.Task{ID: uuid.NewString(), Text: "Existing task", Index: 2}}
+	forecast := &automationForecast{err: errors.New("forecast temporarily unavailable")}
+	transport := &noteFlowHTTP{}
+	b, err := telego.NewBot("123:"+strings.Repeat("a", 35), telego.WithHTTPClient(&http.Client{Transport: transport}), telego.WithDiscardLogger())
+	require.NoError(t, err)
+	app := &App{Core: core, Automations: &automationClient{}, Notifications: forecast, State: state, Logger: zap.NewNop()}
+	q := &telego.CallbackQuery{Message: &telego.Message{MessageID: 1, Chat: telego.Chat{ID: 101}}}
+	action := func(parts ...string) {
+		t.Helper()
+		require.NoError(t, app.handleAutomationAction(t.Context(), b, q, 101, append([]string{"automation"}, parts...)))
+	}
+	action("new")
+	form := transport.forms[len(transport.forms)-1]
+	require.Contains(t, form.Get("text"), resources.AutomationForecastUnavailable)
+	require.Contains(t, form.Get("reply_markup"), "automation:task:2:12-Nov-2026")
+	action("task", "2", "12-Nov-2026")
+	require.Equal(t, tgstates.StateAutomationStatus, state.value.State)
+	require.Equal(t, core.task.ID, state.value.AutomationDraft.TaskID)
 }
 
 func (n *automationReminders) GetReminder(_ context.Context, id, user int64) (*clients.ReminderInfo, error) {

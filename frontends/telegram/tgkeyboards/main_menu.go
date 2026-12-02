@@ -42,7 +42,7 @@ func MainMenu(_ string) telego.InlineKeyboardMarkup {
 			tu.InlineKeyboardButton(resources.GeoMenu).WithCallbackData("geo:list:0"),
 		),
 		tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(resources.AutomationMenu).WithCallbackData("automation:list:0"),
+			tu.InlineKeyboardButton(resources.AutomationMenu).WithCallbackData("automation:new"),
 		),
 		tu.InlineKeyboardRow(
 			tu.InlineKeyboardButton("✨ Понять и сделать").WithCallbackData("menu:smart"),

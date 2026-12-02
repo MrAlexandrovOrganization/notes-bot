@@ -24,6 +24,29 @@ func MonthName(month int) string {
 // Calendar builds the main calendar keyboard for date selection.
 // existingDates is a set of dates in DD-MMM-YYYY format that have notes.
 func Calendar(ctx context.Context, year, month int, activeDate string, existingDates map[string]bool) telego.InlineKeyboardMarkup {
+	return dateCalendar(ctx, year, month, activeDate, existingDates, calendarLinks{
+		previous: "cal:prev", next: "cal:next", selectDay: "cal:select:",
+		today: "cal:today", back: "cal:back", noop: "cal:noop",
+	})
+}
+
+func AutomationCalendar(ctx context.Context, month time.Time, selected, today string) *telego.InlineKeyboardMarkup {
+	const monthLayout = "2006-01"
+	month = time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)
+	keyboard := dateCalendar(ctx, month.Year(), int(month.Month()), selected, nil, calendarLinks{
+		previous:  "automation:calendar:" + month.AddDate(0, -1, 0).Format(monthLayout),
+		next:      "automation:calendar:" + month.AddDate(0, 1, 0).Format(monthLayout),
+		selectDay: "automation:day:", today: "automation:day:" + today,
+		back: "automation:day:" + selected, noop: "automation:noop",
+	})
+	return &keyboard
+}
+
+type calendarLinks struct {
+	previous, next, selectDay, today, back, noop string
+}
+
+func dateCalendar(ctx context.Context, year, month int, activeDate string, existingDates map[string]bool, links calendarLinks) telego.InlineKeyboardMarkup {
 	_, span := telemetry.StartSpan(ctx)
 	defer span.End()
 
@@ -31,20 +54,20 @@ func Calendar(ctx context.Context, year, month int, activeDate string, existingD
 
 	// Header row: prev / month+year / next
 	rows = append(rows, tu.InlineKeyboardRow(
-		tu.InlineKeyboardButton("◀").WithCallbackData("cal:prev"),
-		tu.InlineKeyboardButton(fmt.Sprintf("◀ %s %d ▶", monthNames[month], year)).WithCallbackData("cal:noop"),
-		tu.InlineKeyboardButton("▶").WithCallbackData("cal:next"),
+		tu.InlineKeyboardButton("◀").WithCallbackData(links.previous),
+		tu.InlineKeyboardButton(fmt.Sprintf("◀ %s %d ▶", monthNames[month], year)).WithCallbackData(links.noop),
+		tu.InlineKeyboardButton("▶").WithCallbackData(links.next),
 	))
 
 	// Weekday headers
 	rows = append(rows, tu.InlineKeyboardRow(
-		tu.InlineKeyboardButton("Пн").WithCallbackData("cal:noop"),
-		tu.InlineKeyboardButton("Вт").WithCallbackData("cal:noop"),
-		tu.InlineKeyboardButton("Ср").WithCallbackData("cal:noop"),
-		tu.InlineKeyboardButton("Чт").WithCallbackData("cal:noop"),
-		tu.InlineKeyboardButton("Пт").WithCallbackData("cal:noop"),
-		tu.InlineKeyboardButton("Сб").WithCallbackData("cal:noop"),
-		tu.InlineKeyboardButton("Вс").WithCallbackData("cal:noop"),
+		tu.InlineKeyboardButton("Пн").WithCallbackData(links.noop),
+		tu.InlineKeyboardButton("Вт").WithCallbackData(links.noop),
+		tu.InlineKeyboardButton("Ср").WithCallbackData(links.noop),
+		tu.InlineKeyboardButton("Чт").WithCallbackData(links.noop),
+		tu.InlineKeyboardButton("Пт").WithCallbackData(links.noop),
+		tu.InlineKeyboardButton("Сб").WithCallbackData(links.noop),
+		tu.InlineKeyboardButton("Вс").WithCallbackData(links.noop),
 	))
 
 	// Day cells
@@ -58,7 +81,7 @@ func Calendar(ctx context.Context, year, month int, activeDate string, existingD
 		var weekRow []telego.InlineKeyboardButton
 		for col := 0; col < 7; col++ {
 			if (row == 0 && col < startOffset) || day > daysInMonth {
-				weekRow = append(weekRow, tu.InlineKeyboardButton(" ").WithCallbackData("cal:noop"))
+				weekRow = append(weekRow, tu.InlineKeyboardButton(" ").WithCallbackData(links.noop))
 			} else {
 				dateStr := fmt.Sprintf("%02d-%s-%d", day, time.Month(month).String()[:3], year)
 				label := fmt.Sprintf("%d", day)
@@ -67,7 +90,7 @@ func Calendar(ctx context.Context, year, month int, activeDate string, existingD
 				} else if existingDates[dateStr] {
 					label = fmt.Sprintf("*%d*", day)
 				}
-				weekRow = append(weekRow, tu.InlineKeyboardButton(label).WithCallbackData(fmt.Sprintf("cal:select:%s", dateStr)))
+				weekRow = append(weekRow, tu.InlineKeyboardButton(label).WithCallbackData(links.selectDay+dateStr))
 				day++
 			}
 		}
@@ -78,8 +101,8 @@ func Calendar(ctx context.Context, year, month int, activeDate string, existingD
 	}
 
 	rows = append(rows, tu.InlineKeyboardRow(
-		tu.InlineKeyboardButton("📅 Сегодня").WithCallbackData("cal:today"),
-		tu.InlineKeyboardButton("◀ Назад").WithCallbackData("cal:back"),
+		tu.InlineKeyboardButton("📅 Сегодня").WithCallbackData(links.today),
+		tu.InlineKeyboardButton("◀ Назад").WithCallbackData(links.back),
 	))
 
 	return *tu.InlineKeyboard(rows...)

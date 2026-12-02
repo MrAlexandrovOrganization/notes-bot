@@ -15,8 +15,11 @@ import (
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/telegram/resources"
 	"notes-bot/frontends/web/views"
+	"notes-bot/internal/timeutil"
 	pb "notes-bot/proto/automation/v1"
 )
+
+const automationNotesDate = "02-Jan-2006"
 
 func (a *App) registerAutomationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /automations", a.handleAutomations)
@@ -51,6 +54,16 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
 		return
 	}
+	if query.Get("date") != "" || (rawReminder == "" && rawRule == "") {
+		rawDate, err := a.resolveDate(ctx, r)
+		day, valid := parseAutomationDate(rawDate)
+		if err != nil || !valid {
+			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
+			return
+		}
+		data.Date = day.Format(automationNotesDate)
+		data.CalendarDate = day.Format(time.DateOnly)
+	}
 	var sourceRuleID int64
 	switch {
 	case rawReminder != "":
@@ -81,17 +94,12 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 		}
 		sourceRuleID = id
 	default:
-		date, err := a.resolveDate(ctx, r)
-		if err != nil {
-			http.Error(w, resources.GeoInvalid, http.StatusBadRequest)
-			return
-		}
-		data.Date = date
-		data.Tasks, err = a.Core.GetTasks(ctx, date)
+		tasks, err := a.Core.GetTasks(ctx, data.Date)
 		if err != nil {
 			http.Error(w, resources.AutomationUnavailable, http.StatusServiceUnavailable)
 			return
 		}
+		data.Tasks = tasks
 	}
 	out, err := a.Automations.ListRules(ctx, &pb.ListRulesRequest{UserId: a.Cfg.RootID})
 	if err != nil {
@@ -133,9 +141,40 @@ func (a *App) handleAutomations(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, resources.AutomationChanged, http.StatusConflict)
 			return
 		}
+	} else if rawReminder == "" && rawRule == "" {
+		a.loadPlannedAutomationTasks(ctx, &data)
 	}
 	a.render(w, r, views.Automations(data))
 }
+
+func parseAutomationDate(raw string) (time.Time, bool) {
+	for _, layout := range []string{time.DateOnly, automationNotesDate} {
+		day, err := time.Parse(layout, raw)
+		if err == nil && day.Year() > 0 && day.Format(layout) == raw {
+			return day, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func (a *App) loadPlannedAutomationTasks(ctx context.Context, data *views.AutomationsData) {
+	forecast, ok := a.Notifications.(clients.ReminderTaskForecast)
+	if !ok {
+		return
+	}
+	planned, err := forecast.ListPlannedReminderTasks(ctx, a.Cfg.RootID, data.Date)
+	if err != nil {
+		data.ForecastUnavailable = true
+		return
+	}
+	for _, task := range clients.PendingReminderTasks(data.Tasks, planned) {
+		data.PlannedTasks = append(data.PlannedTasks, views.AutomationPlannedTask{
+			ReminderID: task.ReminderID, Title: task.Title,
+			FireTime: timeutil.FormatLocalTime(task.FireAt, a.Cfg.TimezoneOffsetHours),
+		})
+	}
+}
+
 func (a *App) handleTrackAutomation(w http.ResponseWriter, r *http.Request) {
 	if !a.automationForm(w, r) {
 		return
