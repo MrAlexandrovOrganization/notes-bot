@@ -137,6 +137,34 @@ func TestHandleLoginSubmit_CorrectPassword(t *testing.T) {
 	assert.Equal(t, sessionCookieName, rec.Result().Cookies()[0].Name)
 }
 
+func TestAutomationTabReturnsAfterLogin(t *testing.T) {
+	a := testApp(t)
+	router := a.NewRouter()
+	protected := httptest.NewRecorder()
+	router.ServeHTTP(protected, httptest.NewRequest(http.MethodGet, "/automations", nil))
+	require.Equal(t, http.StatusSeeOther, protected.Code)
+	loginPath := protected.Header().Get("Location")
+	require.Equal(t, "/login?next=/automations", loginPath)
+
+	login := httptest.NewRecorder()
+	router.ServeHTTP(login, httptest.NewRequest(http.MethodGet, loginPath, nil))
+	require.Equal(t, http.StatusOK, login.Code)
+	require.Contains(t, login.Body.String(), `name="next" value="/automations"`)
+
+	for _, next := range []string{"/automations", "//elsewhere.test/automations", "https://elsewhere.test"} {
+		req := httptest.NewRequest(http.MethodPost, "/login", nil)
+		req.PostForm = map[string][]string{"password": {a.Cfg.WebPassword}, "next": {next}}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusSeeOther, rec.Code)
+		want := "/"
+		if next == "/automations" {
+			want = next
+		}
+		require.Equal(t, want, rec.Header().Get("Location"))
+	}
+}
+
 func TestVerifySession_RevokedAfterLogout(t *testing.T) {
 	a := testApp(t)
 	value := a.signSession(newSessionID(), time.Now().Add(time.Hour))

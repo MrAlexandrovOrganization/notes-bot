@@ -90,8 +90,8 @@ body.notes-app {
   bottom: max(8px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: min(calc(100% - 32px), 390px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: min(calc(100% - 20px), 430px);
   padding: 5px;
   background: var(--tab-glass);
   -webkit-backdrop-filter: blur(20px);
@@ -108,11 +108,12 @@ body.notes-app {
   min-height: 50px;
   padding: 4px 2px;
   border-radius: 29px;
-  font-size: .75rem;
+  font-size: clamp(.65rem, 3vw, .75rem);
   font-weight: 650;
   line-height: 1.16;
   text-align: center;
 }
+.notes-tab span { max-width: 100%; overflow-wrap: anywhere; }
 .notes-tab[aria-current] { color: var(--accent); background: var(--accent-wash); }
 .notes-card { background: var(--surface); border-radius: 22px; overflow: clip; }
 .notes-group { margin-top: 25px; }

@@ -180,7 +180,11 @@ func (a *App) requireAuth(next http.Handler) http.Handler {
 		}
 		cookie, err := r.Cookie(sessionCookieName)
 		if err != nil || !a.verifySession(cookie.Value) {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			destination := "/login"
+			if r.Method == http.MethodGet && r.URL.Path == "/automations" {
+				destination = "/login?next=/automations"
+			}
+			http.Redirect(w, r, destination, http.StatusSeeOther)
 			return
 		}
 		tok, _ := a.parseSession(cookie.Value)
@@ -234,7 +238,14 @@ func clientIP(r *http.Request) string {
 
 func (a *App) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	a.render(w, r, views.Login(""))
+	a.render(w, r, views.Login("", loginNextPath(r.URL.Query().Get("next"))))
+}
+
+func loginNextPath(next string) string {
+	if next == "/automations" {
+		return next
+	}
+	return ""
 }
 
 func (a *App) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +256,7 @@ func (a *App) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	if err := r.ParseForm(); err != nil {
-		a.render(w, r, views.Login("Некорректная форма"))
+		a.render(w, r, views.Login("Некорректная форма", ""))
 		return
 	}
 	ip := clientIP(r)
@@ -254,13 +265,17 @@ func (a *App) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	password := r.PostFormValue("password")
+	next := loginNextPath(r.PostFormValue("next"))
 	if subtle.ConstantTimeCompare([]byte(password), []byte(a.Cfg.WebPassword)) != 1 {
 		a.recordLoginFailure(ip)
-		a.render(w, r, views.Login("Неверный пароль"))
+		a.render(w, r, views.Login("Неверный пароль", next))
 		return
 	}
 	a.setSessionCookie(w, r)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	if next == "" {
+		next = "/"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {

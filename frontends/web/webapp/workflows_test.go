@@ -82,6 +82,14 @@ func TestWebWorkflowEditorKeepsDraftAndRestrictsTaskLookup(t *testing.T) {
 	require.Contains(t, page.Body.String(), "&lt;Список покупок&gt;")
 	require.Contains(t, page.Body.String(), "Выполнено")
 	require.Contains(t, page.Body.String(), "/automations?legacy=1")
+	_, tabs, found := strings.Cut(page.Body.String(), `<nav class="notes-tabs"`)
+	require.True(t, found)
+	tabs, _, found = strings.Cut(tabs, "</nav>")
+	require.True(t, found)
+	for _, tab := range []string{`href="/day"`, `href="/english"`, `href="/reminders"`, `href="/automations" class="notes-tab" aria-current="page"`} {
+		_, tabs, found = strings.Cut(tabs, tab)
+		require.True(t, found, "missing or out-of-order tab %s", tab)
+	}
 	lookupURL := "/automations/workflows/tasks?date=2026-12-02"
 	require.Equal(t, http.StatusSeeOther, request(http.MethodGet, lookupURL, nil, "", false).Code)
 	tasks := request(http.MethodGet, lookupURL, nil, "", true)

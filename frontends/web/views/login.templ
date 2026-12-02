@@ -2,11 +2,11 @@ package views
 
 import "strconv"
 
-templ Login(errMessage string) {
-	@LoginPage(errMessage, false, false)
+templ Login(errMessage, next string) {
+	@LoginPage(errMessage, false, false, next)
 }
 
-templ LoginPage(errMessage string, miniApp, signedIn bool) {
+templ LoginPage(errMessage string, miniApp, signedIn bool, next string) {
 	<!DOCTYPE html>
 	<html lang="ru">
 		<head>
@@ -25,6 +25,9 @@ templ LoginPage(errMessage string, miniApp, signedIn bool) {
 					<p id="mini-login" class="notes-subtle" data-signed-in={ strconv.FormatBool(signedIn) } aria-live="polite"></p>
 				}
 				<form method="post" action="/login" class="notes-form">
+					if next != "" {
+						<input type="hidden" name="next" value={ next }/>
+					}
 					<label for="password">Пароль Notes</label>
 					<input id="password" name="password" type="password" autocomplete="current-password" required/>
 					<button class="notes-primary" type="submit">Войти</button>

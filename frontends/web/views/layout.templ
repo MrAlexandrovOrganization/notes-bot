@@ -37,7 +37,6 @@ templ Page(title string, active string) {
 							<a href="/calendar">Дневник по датам</a>
 							<a href="/ask">Спросить по заметкам</a>
 							<a href="/smart">Быстрый ввод</a>
-							<a href="/automations" if active == "automations" { aria-current="page" }>Автоматизации</a>
 							<a href="/logout">Выйти</a>
 						</nav>
 					</details>
@@ -51,6 +50,7 @@ templ Page(title string, active string) {
 				@tab("/day", "Заметки", "notes", active != "english" && active != "reminders" && active != "automations")
 				@tab("/english", "Английский", "english", active == "english")
 				@tab("/reminders", "Уведомления", "bell", active == "reminders")
+				@tab("/automations", "Автоматизации", "bolt", active == "automations")
 			</nav>
 		</body>
 	</html>
@@ -72,6 +72,8 @@ templ Icon(name string) {
 				<path d="M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 1 0 0 4h12M5 5v15m4-6 3-7 3 7m-5-2h4"/>
 			case "bell":
 				<path d="M18 8a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8m-8 12c0 2 4 2 4 0"/>
+			case "bolt":
+				<path d="m13 2-9 12h7l-1 8 10-12h-7z"/>
 			case "search":
 				<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>
 			case "menu":

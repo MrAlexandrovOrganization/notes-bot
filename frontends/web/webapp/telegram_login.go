@@ -20,7 +20,7 @@ const telegramLoginTTL = 5 * time.Minute
 func (a *App) handleMiniApp(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	session, err := r.Cookie(sessionCookieName)
-	a.render(w, r, views.LoginPage("", true, err == nil && a.verifySession(session.Value)))
+	a.render(w, r, views.LoginPage("", true, err == nil && a.verifySession(session.Value), ""))
 }
 
 func (a *App) handleTelegramLogin(w http.ResponseWriter, r *http.Request) {
