@@ -20,6 +20,7 @@ import (
 	"notes-bot/internal/telemetry"
 	automationpb "notes-bot/proto/automation/v1"
 	englishpb "notes-bot/proto/english/v1"
+	geopb "notes-bot/proto/georeminders/v1"
 )
 
 func main() {
@@ -95,6 +96,7 @@ func main() {
 		defer conn.Close()
 		app.Automations = automationpb.NewAutomationsServiceClient(conn)
 		app.Workflows = automationpb.NewWorkflowsServiceClient(conn)
+		app.GeoReminders = geopb.NewGeoRemindersServiceClient(conn)
 	}
 	englishConn, err := grpcutil.Dial(cfg.EnglishGRPCHost, cfg.EnglishGRPCPort)
 	if err != nil {
@@ -121,8 +123,10 @@ func main() {
 		router = app.NewRouter()
 	}
 	srv := &http.Server{
-		Addr:              cfg.WebListenAddr,
-		Handler:           otelhttp.NewHandler(router, "web"),
+		Addr: cfg.WebListenAddr,
+		Handler: otelhttp.NewHandler(router, "web", otelhttp.WithFilter(func(r *http.Request) bool {
+			return r.URL.Path != webapp.PlaceTilePath
+		})),
 		ReadHeaderTimeout: 15 * time.Second,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      5 * time.Minute,

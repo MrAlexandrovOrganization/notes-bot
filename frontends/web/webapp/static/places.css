@@ -1,0 +1,33 @@
+.place-coordinates, [data-place-map-panel]:not([hidden]) {
+  display: grid;
+  gap: 8px;
+}
+.place-coordinates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.place-map {
+  isolation: isolate;
+  height: clamp(240px, 42vh, 390px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--canvas);
+}
+.place-map-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px 12px;
+}
+.place-map-attribution {
+  padding-block: 8px;
+  font-size: .82rem;
+}
+.place-map-attribution summary { cursor: pointer; }
+.place-map-status:empty { display: none; }
+.place-saved {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+@media (pointer: coarse) {
+  .place-map .leaflet-bar a { width: 40px; height: 40px; line-height: 40px; }
+}

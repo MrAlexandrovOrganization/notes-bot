@@ -29,6 +29,10 @@ func (a *App) registerAutomationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /automations/{id}/delete", a.handleDeleteAutomation)
 	mux.HandleFunc("POST /automations/executions/{id}/cancel", a.handleCancelAutomationExecution)
 	a.registerWorkflowRoutes(mux)
+	mux.HandleFunc("GET /automations/places", a.handlePlaces)
+	mux.HandleFunc("GET /automations/places/{id}", a.handlePlaces)
+	mux.HandleFunc("POST /automations/places", a.handleSavePlace)
+	a.registerPlaceMapRoutes(mux)
 }
 
 func (a *App) handleAutomationHome(w http.ResponseWriter, r *http.Request) {

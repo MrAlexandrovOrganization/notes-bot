@@ -86,6 +86,7 @@ templ WorkflowsPage(d WorkflowsPageData) {
 		<h1 class="notes-title">{ WorkflowTitle }</h1>
 		<div class="workflow-toolbar">
 			<a class="notes-primary" href="/automations/workflows/new">@Icon("plus") Новый сценарий</a>
+			<a class="notes-secondary" href="/automations/places">Места</a>
 			if d.ShowLegacy {
 				<a class="notes-secondary" href="/automations?legacy=1">Прежние правила</a>
 			}
@@ -194,7 +195,7 @@ templ WorkflowEditor(d WorkflowEditorData) {
 				if d.PlacesError {
 					<p class="notes-subtle">Не удалось загрузить места.</p>
 				} else if len(d.Places) == 0 {
-					<p class="notes-subtle">Для запуска по месту добавьте место в «Места и события» в Telegram.</p>
+					<p class="notes-subtle">Для запуска по месту добавьте точку в разделе «Места».</p>
 				}
 			</section>
 			<section class="notes-card notes-form workflow-section" aria-labelledby="workflow-steps-title">
