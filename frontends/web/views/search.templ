@@ -76,6 +76,7 @@ templ SearchNote(d SearchNoteData) {
 			<div data-draft-refresh="note" data-voice-note-content>
 				@noteMarkdown(d.Content, d.Relpath)
 			</div>
+			@noteEditLink("path", d.Relpath)
 			<form method="post" action={ templ.URL("/search/note/" + strconv.FormatInt(d.ID, 10) + "/append") } class="flex flex-wrap gap-2" data-note-draft="file">
 				<input type="hidden" name="relpath" value={ d.Relpath }/>
 				<input

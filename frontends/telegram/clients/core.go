@@ -221,6 +221,19 @@ func (c *CoreClient) GetNoteByPath(ctx context.Context, relpath string) (string,
 	return resp.Content, nil
 }
 
+type NoteEditService interface {
+	ReadNoteEdit(context.Context, *pb.NoteEditTarget) (*pb.ReadMarkdownResponse, error)
+	SaveNoteEdit(context.Context, *pb.SaveNoteEditRequest) (*pb.ReadMarkdownResponse, error)
+}
+
+func (c *CoreClient) ReadNoteEdit(ctx context.Context, target *pb.NoteEditTarget) (*pb.ReadMarkdownResponse, error) {
+	return c.stub.ReadNoteEdit(ctx, target)
+}
+
+func (c *CoreClient) SaveNoteEdit(ctx context.Context, req *pb.SaveNoteEditRequest) (*pb.ReadMarkdownResponse, error) {
+	return c.stub.SaveNoteEdit(ctx, req)
+}
+
 func (c *CoreClient) TrackTask(ctx context.Context, date string, index int, expected string) (*Task, error) {
 	out, err := c.stub.TrackTask(ctx, &pb.TrackTaskRequest{Date: date, TaskIndex: int32(index), ExpectedText: expected})
 	if err != nil {

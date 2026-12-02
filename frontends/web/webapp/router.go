@@ -30,6 +30,8 @@ func (a *App) NewRouter() http.Handler {
 	a.registerBrowseRoutes(protected)
 	a.registerSmartRoutes(protected)
 	a.registerWebMarkdownRoutes(protected)
+	protected.HandleFunc("GET /note/edit", a.handleNoteEdit)
+	protected.HandleFunc("POST /note/edit", a.handleSaveNoteEdit)
 	a.registerWebVoiceRoutes(protected)
 
 	mux := http.NewServeMux()

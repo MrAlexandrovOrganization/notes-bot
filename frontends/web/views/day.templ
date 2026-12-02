@@ -70,6 +70,7 @@ templ Day(d DayData) {
 						@noteMarkdown(d.Content, "Daily/" + d.Date + ".md")
 					}
 				</div>
+				<div class="px-3 py-2">@noteEditLink("date", d.Date)</div>
 				@dayEditor(d.Date, "/day/append", "Добавить запись", "edit", true)
 			</div>
 		</section>

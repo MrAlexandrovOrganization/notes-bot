@@ -316,17 +316,11 @@ func (r *realNoteStore) createFromTemplate(ctx context.Context, filePath, dateSt
 	defer span.End()
 
 	logger.Debug("createFromTemplate")
-	templatePath := GetConfig(ctx).DailyTemplatePath
-	if _, err := os.Stat(templatePath); os.IsNotExist(err) {
-		zap.L().Warn("template not found, creating basic note")
-		return r.createBasicNote(ctx, filePath, dateStr)
-	}
-	content, err := os.ReadFile(templatePath)
+	content, err := dailyTemplateContent(ctx, dateStr)
 	if err != nil {
-		return fmt.Errorf("error reading template: %w", err)
+		return err
 	}
-	result := strings.ReplaceAll(string(content), "{{date:DD-MMM-YYYY}}", dateStr)
-	if err := writeFileAtomic(filePath, []byte(result), 0644); err != nil {
+	if err := writeFileAtomic(filePath, []byte(content), 0644); err != nil {
 		zap.L().Error("error writing note", zap.Error(err))
 		return fmt.Errorf("error writing note: %w", err)
 	}
@@ -334,13 +328,16 @@ func (r *realNoteStore) createFromTemplate(ctx context.Context, filePath, dateSt
 	return nil
 }
 
-func (r *realNoteStore) createBasicNote(ctx context.Context, filePath, dateStr string) error {
-	_, span := telemetry.StartSpan(ctx)
-	defer span.End()
-
-	logger.Debug("createBasicNote")
-	content := fmt.Sprintf("---\ndate: \"[[%s]]\"\ntitle: \"[[%s]]\"\nОценка:\ntags:\n  - daily\n---\n---\n", dateStr, dateStr)
-	return writeFileAtomic(filePath, []byte(content), 0644)
+func dailyTemplateContent(ctx context.Context, date string) (string, error) {
+	content, err := os.ReadFile(GetConfig(ctx).DailyTemplatePath)
+	if os.IsNotExist(err) {
+		zap.L().Warn("template not found, using basic note")
+		return fmt.Sprintf("---\ndate: \"[[%s]]\"\ntitle: \"[[%s]]\"\nОценка:\ntags:\n  - daily\n---\n---\n", date, date), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("error reading template: %w", err)
+	}
+	return strings.ReplaceAll(string(content), "{{date:DD-MMM-YYYY}}", date), nil
 }
 
 // --- realRatingStore ---

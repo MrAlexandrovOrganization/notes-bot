@@ -39,6 +39,8 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected.HandleFunc("GET /mobile/v1/directory", a.mobileDirectory)
 	protected.HandleFunc("GET /mobile/v1/image", a.mobileImage)
 	protected.HandleFunc("GET /mobile/v1/note", a.mobileNote)
+	protected.HandleFunc("GET /mobile/v1/note/edit", a.mobileNoteEdit)
+	protected.HandleFunc("PUT /mobile/v1/note/edit", a.mobileNoteEdit)
 	protected.HandleFunc("POST /mobile/v1/append", a.mobileAppend)
 	protected.HandleFunc("POST /mobile/v1/rating", a.mobileRating)
 	protected.HandleFunc("POST /mobile/v1/task", a.mobileTask)
@@ -69,17 +71,27 @@ func mobileError(w http.ResponseWriter, code int) {
 
 func mobileDecode(w http.ResponseWriter, r *http.Request, value any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(value); err != nil {
-		mobileError(w, http.StatusBadRequest)
-		return false
-	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+	if err := decodeMobileJSON(r.Body, value); err != nil {
 		mobileError(w, http.StatusBadRequest)
 		return false
 	}
 	return true
+}
+
+func decodeMobileJSON(body io.Reader, value any) error {
+	decoder := json.NewDecoder(body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil {
+		return err
+	}
+	err := decoder.Decode(new(any))
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	if err == nil {
+		return errors.New("expected a single JSON value")
+	}
+	return err
 }
 
 func mobileFailure(w http.ResponseWriter, err error) {

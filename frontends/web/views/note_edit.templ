@@ -1,0 +1,54 @@
+package views
+
+import (
+	"net/url"
+
+	"notes-bot/frontends/telegram/resources"
+)
+
+type NoteEditData struct {
+	Title, Tab, EditURL, BackURL string
+	Content, Revision, Error string
+	Diary bool
+	Current *string
+}
+
+func NoteEditURL(kind, target string) string {
+	return "/note/edit?" + url.Values{kind: {target}}.Encode()
+}
+
+templ NoteEdit(d NoteEditData) {
+	@Page(d.Title, d.Tab) {
+		<div class="space-y-4">
+			<h1 class="notes-title">{ resources.NoteEditTitle }</h1>
+			<p class="text-sm break-words">{ d.Title }</p>
+			if d.Diary {
+				<p class="notes-subtle">{ resources.NoteEditDiaryHint }</p>
+			}
+			@ErrorBanner(d.Error)
+			if d.Current != nil {
+				<details open class="notes-card p-4">
+					<summary class="font-medium">{ resources.NoteEditCurrentVersion }</summary>
+					<pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm">{ *d.Current }</pre>
+				</details>
+			}
+			<form method="post" action={ templ.URL(d.EditURL) } class="space-y-3">
+				<input type="hidden" name="revision" value={ d.Revision }/>
+				<label class="block" for="note-edit-content">{ resources.NoteEditMarkdown }</label>
+				<textarea id="note-edit-content" name="content" rows="16" spellcheck="false" class="block w-full resize-y rounded-xl border border-slate-300 bg-white p-3 font-mono text-base">{ "\n" + d.Content }</textarea>
+				<div class="flex flex-wrap items-center gap-3">
+					if d.Current != nil {
+						<button class="notes-primary" type="submit">{ resources.NoteEditSaveAfterReview }</button>
+					} else {
+						<button class="notes-primary" type="submit">{ resources.NoteEditSave }</button>
+					}
+					<a class="notes-secondary" href={ templ.URL(d.BackURL) }>{ resources.NoteEditBack }</a>
+				</div>
+			</form>
+		</div>
+	}
+}
+
+templ noteEditLink(kind, target string) {
+	<a class="notes-secondary" href={ templ.URL(NoteEditURL(kind, target)) }>@Icon("edit") { resources.NoteEditTitle }</a>
+}

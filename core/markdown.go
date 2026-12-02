@@ -13,11 +13,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"notes-bot/internal/noteedit"
 	pb "notes-bot/proto/notes"
 )
 
 // Keep the content and its revision within the default gRPC message limit.
-const markdownLimit = 3 << 20
+const markdownLimit = noteedit.MaxContentBytes
 
 const missingMarkdownRevision = "missing"
 

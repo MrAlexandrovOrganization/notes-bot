@@ -29,6 +29,9 @@ service NotesService {
   rpc ReadNoteImage(ReadNoteImageRequest) returns (ReadNoteImageResponse);
   rpc ReadMarkdown(ReadMarkdownRequest) returns (ReadMarkdownResponse);
   rpc ReplaceMarkdown(ReplaceMarkdownRequest) returns (ReplaceMarkdownResponse);
+  // User-facing editing keeps diary structure and operation receipts on the server.
+  rpc ReadNoteEdit(NoteEditTarget) returns (ReadMarkdownResponse);
+  rpc SaveNoteEdit(SaveNoteEditRequest) returns (ReadMarkdownResponse);
 }
 
 message DateRequest {
@@ -170,6 +173,19 @@ message ReplaceMarkdownRequest {
   string expected_revision = 3;
 }
 message ReplaceMarkdownResponse {}
+
+message NoteEditTarget {
+  oneof target {
+    string date = 1;
+    string relpath = 2;
+  }
+}
+
+message SaveNoteEditRequest {
+  NoteEditTarget note = 1;
+  string content = 2;
+  string expected_revision = 3;
+}
 
 message ReadNoteImageRequest {
   string note = 1;
