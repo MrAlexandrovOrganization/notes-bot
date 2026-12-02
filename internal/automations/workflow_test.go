@@ -68,6 +68,39 @@ func TestWorkflowDependencyScope(t *testing.T) {
 	require.EqualError(t, err, "task condition references a step that is not always executed earlier")
 }
 
+func TestWorkflowTaskConditionSources(t *testing.T) {
+	const date = "02-Dec-2026"
+	taskID := uuid.NewString()
+	for _, tc := range []struct {
+		name      string
+		condition *pb.WorkflowTaskCondition
+		wantError string
+	}{
+		{name: "existing task", condition: &pb.WorkflowTaskCondition{Date: date, TaskId: taskID, TaskLabel: "Stored title"}},
+		{name: "planned task", condition: &pb.WorkflowTaskCondition{Date: date, ReminderId: 23, TaskLabel: "Planned title"}},
+		{name: "legacy title", condition: &pb.WorkflowTaskCondition{Text: "Existing title"}},
+		{name: "legacy title with day", condition: &pb.WorkflowTaskCondition{Date: date, Text: "Existing title"}},
+		{name: "task has no selected date", condition: &pb.WorkflowTaskCondition{TaskId: taskID}, wantError: "invalid task condition id or date"},
+		{name: "task has invalid id", condition: &pb.WorkflowTaskCondition{Date: date, TaskId: "invalid"}, wantError: "invalid task condition id or date"},
+		{name: "reminder has no selected date", condition: &pb.WorkflowTaskCondition{ReminderId: 23}, wantError: "invalid task condition occurrence date"},
+		{name: "reminder has invalid occurrence date", condition: &pb.WorkflowTaskCondition{Date: "31-Feb-2026", ReminderId: 23}, wantError: "invalid task condition occurrence date"},
+		{name: "negative reminder id", condition: &pb.WorkflowTaskCondition{Date: date, ReminderId: -23}, wantError: "invalid task condition reminder id"},
+		{name: "multiple sources", condition: &pb.WorkflowTaskCondition{Date: date, TaskId: taskID, ReminderId: 23}, wantError: "task condition must select one source"},
+		{name: "title and id conflict", condition: &pb.WorkflowTaskCondition{Date: date, Text: "Task", TaskId: taskID}, wantError: "task condition must select one source"},
+		{name: "label alone", condition: &pb.WorkflowTaskCondition{Date: date, TaskLabel: "Display only"}, wantError: "task condition must select one source"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.condition.Status = pending
+			err := validateWorkflowTaskCondition(tc.condition, nil)
+			if tc.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.wantError)
+			}
+		})
+	}
+}
+
 type workflowLocationFake struct {
 	places []*loc.Place
 	events []*loc.PlaceEvent
@@ -94,6 +127,11 @@ type workflowActionFake struct {
 	createdRequests    []string
 	checkedCreatedDate string
 	checkedCreatedID   string
+	checkedTaskText    string
+	checkedReminder    int64
+	checkedOccurrence  string
+	reminderTaskStatus pb.TaskStatus
+	reminderTaskErr    error
 	reminders          []workflowTestReminder
 }
 
@@ -106,6 +144,7 @@ type workflowTestReminder struct {
 }
 
 func (f *workflowActionFake) TaskStatus(_ context.Context, date, id, text string) (pb.TaskStatus, error) {
+	f.checkedTaskText = text
 	if id != "" {
 		f.checkedCreatedDate, f.checkedCreatedID = date, id
 		if f.created[id] == date {
@@ -121,6 +160,11 @@ func (f *workflowActionFake) TaskStatus(_ context.Context, date, id, text string
 	default:
 		return pb.TaskStatus_TASK_STATUS_UNSPECIFIED, nil
 	}
+}
+
+func (f *workflowActionFake) ReminderTaskStatus(_ context.Context, date string, reminderID int64) (pb.TaskStatus, error) {
+	f.checkedOccurrence, f.checkedReminder = date, reminderID
+	return f.reminderTaskStatus, f.reminderTaskErr
 }
 
 func (f *workflowActionFake) CreateTask(_ context.Context, date, _, taskID, requestID string) error {
@@ -139,6 +183,41 @@ func (f *workflowActionFake) CreateTask(_ context.Context, date, _, taskID, requ
 func (f *workflowActionFake) CreateReminder(_ context.Context, user int64, title string, fireAt time.Time, createTask bool, requestID string) error {
 	f.reminders = append(f.reminders, workflowTestReminder{user, title, fireAt, createTask, requestID})
 	return nil
+}
+
+func TestWorkflowEvaluatesSelectedTaskAndPlannedOccurrence(t *testing.T) {
+	const selectedDate = "02-Dec-2026"
+	const reminderID = 42
+	taskID := uuid.NewString()
+	actions := &workflowActionFake{created: map[string]string{taskID: selectedDate}}
+	srv := &WorkflowServer{Tasks: actions}
+	dueAt := time.Date(2026, time.December, 9, 15, 0, 0, 0, time.UTC)
+	testCondition := func(task *pb.WorkflowTaskCondition) (bool, error) {
+		condition := &pb.WorkflowCondition{Kind: &pb.WorkflowCondition_Task{Task: task}}
+		return srv.matchesWorkflowCondition(t.Context(), condition, 1, dueAt, nil)
+	}
+	matched, err := testCondition(&pb.WorkflowTaskCondition{Date: selectedDate, TaskId: taskID, TaskLabel: "Outdated title", Status: pending})
+	require.NoError(t, err)
+	require.True(t, matched)
+	require.Equal(t, selectedDate, actions.checkedCreatedDate)
+	require.Equal(t, taskID, actions.checkedCreatedID)
+	require.Empty(t, actions.checkedTaskText)
+
+	planned := &pb.WorkflowTaskCondition{Date: selectedDate, ReminderId: reminderID, TaskLabel: "Reminded task", Status: completed}
+	matched, err = testCondition(planned)
+	require.NoError(t, err)
+	require.False(t, matched, "a task that has not appeared cannot satisfy a status condition")
+	require.Equal(t, selectedDate, actions.checkedOccurrence)
+	require.EqualValues(t, reminderID, actions.checkedReminder)
+	actions.reminderTaskStatus = completed
+	matched, err = testCondition(planned)
+	require.NoError(t, err)
+	require.True(t, matched)
+
+	actions.reminderTaskErr = status.Error(codes.FailedPrecondition, "ambiguous test occurrence")
+	matched, err = testCondition(planned)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.False(t, matched)
 }
 
 func TestWorkflowPlaceRunWaitsRetriesAndUsesCreatedTask(t *testing.T) {

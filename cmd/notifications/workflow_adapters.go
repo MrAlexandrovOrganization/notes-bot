@@ -17,13 +17,29 @@ import (
 type workflowTasks struct{ core notespb.NotesServiceClient }
 
 func (a workflowTasks) TaskStatus(ctx context.Context, date, id, text string) (automationpb.TaskStatus, error) {
+	return a.matchingStatus(ctx, date, func(task *notespb.Task) bool {
+		if id != "" {
+			return task.GetId() == id
+		}
+		return task.GetText() == text
+	})
+}
+
+func (a workflowTasks) ReminderTaskStatus(ctx context.Context, date string, reminderID int64) (automationpb.TaskStatus, error) {
+	return a.matchingStatus(ctx, date, func(task *notespb.Task) bool {
+		originalDay := task.GetGeneratedTaskDate()
+		return task.GetReminderId() == reminderID && (originalDay == "" || originalDay == date)
+	})
+}
+
+func (a workflowTasks) matchingStatus(ctx context.Context, date string, matches func(*notespb.Task) bool) (automationpb.TaskStatus, error) {
 	tasks, err := a.core.GetTasks(ctx, &notespb.DateRequest{Date: date, FailOnReadError: true})
 	if err != nil {
 		return automationpb.TaskStatus_TASK_STATUS_UNSPECIFIED, err
 	}
 	var match *notespb.Task
 	for _, task := range tasks.GetTasks() {
-		if task == nil || !matchesWorkflowTask(task, id, text) {
+		if task == nil || !matches(task) {
 			continue
 		}
 		if match != nil {
@@ -44,13 +60,6 @@ func (a workflowTasks) TaskStatus(ctx context.Context, date, id, text string) (a
 	default:
 		return automationpb.TaskStatus_TASK_STATUS_UNSPECIFIED, nil
 	}
-}
-
-func matchesWorkflowTask(task *notespb.Task, id, text string) bool {
-	if id != "" {
-		return task.GetId() == id
-	}
-	return task.GetText() == text
 }
 
 func (a workflowTasks) CreateTask(ctx context.Context, date, title, taskID, requestID string) error {

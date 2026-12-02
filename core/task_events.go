@@ -356,13 +356,7 @@ func (s *NotesServer) TrackTask(ctx context.Context, r *pb.TrackTaskRequest) (*p
 		}
 		return nil, status.Error(codes.Unavailable, "task tracking failed")
 	}
-	state := pb.TaskState_TASK_STATE_PENDING
-	if task.Completed() {
-		state = pb.TaskState_TASK_STATE_COMPLETED
-	} else if task.Rejected() {
-		state = pb.TaskState_TASK_STATE_INCOMPLETE
-	}
-	return &pb.TaskResponse{Task: &pb.Task{Id: task.ID, Text: task.Text, State: state, Index: int32(task.Index), LineNumber: int32(task.LineNumber)}}, nil
+	return &pb.TaskResponse{Task: taskProto(task)}, nil
 }
 
 type TaskEventsServer struct {

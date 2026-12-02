@@ -72,12 +72,19 @@ message WorkflowConditionGroup {
 }
 
 message WorkflowTaskCondition {
-  // Empty selects the logical day at execution time.
+  // Logical Notes date (DD-Mmm-YYYY). Empty selects the execution day for a legacy title lookup.
   string date = 1;
+  // Exact title of a legacy task reference.
   string text = 2;
-  // References an earlier create-task step instead of a date and title.
+  // References an earlier create-task step.
   string created_by_step = 3;
   TaskStatus status = 4;
+  // UUID of an existing task on the selected day.
+  string task_id = 5;
+  // Identifies the scheduled task from this reminder on the selected day.
+  int64 reminder_id = 6;
+  // Snapshot of the displayed task title. Matching ignores this field.
+  string task_label = 7;
 }
 
 message ListWorkflowsRequest {

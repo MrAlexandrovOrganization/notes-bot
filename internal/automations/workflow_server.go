@@ -17,6 +17,7 @@ import (
 
 type WorkflowTasks interface {
 	TaskStatus(ctx context.Context, date, id, text string) (pb.TaskStatus, error)
+	ReminderTaskStatus(ctx context.Context, date string, reminderID int64) (pb.TaskStatus, error)
 	CreateTask(ctx context.Context, date, title, taskID, requestID string) error
 }
 

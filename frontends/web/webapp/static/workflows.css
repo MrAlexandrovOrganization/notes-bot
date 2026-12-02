@@ -73,6 +73,7 @@
 .workflow-move { margin-top: 10px; }
 .workflow-drop-target, .workflow-step:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .workflow-warning { color: var(--accent); font-weight: 600; }
+.workflow-task-status:empty { display: none; }
 .workflow-delete { margin-top: 16px; }
 [data-editor-status]:empty { display: none; }
 @media (max-width: 34rem) {

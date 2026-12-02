@@ -196,7 +196,11 @@ func (s *WorkflowServer) matchesWorkflowCondition(ctx context.Context, condition
 			return false, status.Error(codes.Unavailable, "task service is unavailable")
 		}
 		task := value.Task
-		date, id := task.GetDate(), ""
+		date, id := task.GetDate(), task.GetTaskId()
+		if reminderID := task.GetReminderId(); reminderID > 0 {
+			current, err := s.Tasks.ReminderTaskStatus(ctx, date, reminderID)
+			return err == nil && current == task.GetStatus(), err
+		}
 		if stepID := task.GetCreatedByStep(); stepID != "" {
 			date, id = dates[stepID], workflowStepOperation(runID, stepID)
 			if date == "" {
@@ -206,7 +210,7 @@ func (s *WorkflowServer) matchesWorkflowCondition(ctx context.Context, condition
 			date = s.Store.Day.Date(dueAt)
 		}
 		current, err := s.Tasks.TaskStatus(ctx, date, id, task.GetText())
-		return current == task.GetStatus(), err
+		return err == nil && current == task.GetStatus(), err
 	default:
 		return false, status.Error(codes.DataLoss, "workflow condition kind is missing")
 	}

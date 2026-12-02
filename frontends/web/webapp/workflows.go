@@ -15,6 +15,7 @@ import (
 
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/web/views"
+	"notes-bot/internal/timeutil"
 	pb "notes-bot/proto/automation/v1"
 )
 
@@ -24,6 +25,7 @@ func (a *App) registerWorkflowRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /automations/workflows/new", a.handleWorkflowEditor)
 	mux.HandleFunc("GET /automations/workflows/{id}", a.handleWorkflowEditor)
 	mux.HandleFunc("GET /automations/workflows/tasks", a.handleWorkflowTasks)
+	mux.HandleFunc("POST /automations/workflows/tasks/track", a.handleTrackWorkflowTask)
 	mux.HandleFunc("POST /automations/workflows", a.handleSaveWorkflow)
 	mux.HandleFunc("POST /automations/workflows/{id}/toggle", a.handleToggleWorkflow)
 	mux.HandleFunc("POST /automations/workflows/{id}/delete", a.handleDeleteWorkflow)
@@ -207,22 +209,33 @@ func (a *App) handleSaveWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) resolveWorkflowTask(ctx context.Context, trigger *pb.TaskTrigger, taskIndex, taskText string) error {
-	tracker, ok := a.Core.(clients.TrackedTaskService)
-	if !ok {
-		return status.Error(codes.Unavailable, "no task tracker")
-	}
-	day, valid := parseAutomationDate(trigger.GetDate())
-	index, err := strconv.Atoi(taskIndex)
-	if !valid || err != nil || index < 0 || taskText == "" {
-		return status.Error(codes.InvalidArgument, "invalid task choice")
-	}
-	date := day.Format(automationNotesDate)
-	task, err := tracker.TrackTask(ctx, date, index, taskText)
-	if err != nil || task == nil || task.ID == "" {
-		return status.Error(codes.Aborted, "task changed")
+	date, task, err := a.trackWorkflowTask(ctx, trigger.GetDate(), taskIndex, taskText)
+	if err != nil {
+		return err
 	}
 	trigger.Date, trigger.TaskId = date, task.ID
 	return nil
+}
+
+func (a *App) trackWorkflowTask(ctx context.Context, rawDate, taskIndex, taskText string) (string, *clients.Task, error) {
+	tracker, ok := a.Core.(clients.TrackedTaskService)
+	if !ok {
+		return "", nil, status.Error(codes.Unavailable, "no task tracker")
+	}
+	day, valid := parseAutomationDate(rawDate)
+	index, err := strconv.ParseInt(taskIndex, 10, 32)
+	if !valid || err != nil || index < 0 || taskText == "" {
+		return "", nil, status.Error(codes.InvalidArgument, "invalid task choice")
+	}
+	date := day.Format(automationNotesDate)
+	task, err := tracker.TrackTask(ctx, date, int(index), taskText)
+	if code := status.Code(err); code == codes.Unavailable || code == codes.DeadlineExceeded || code == codes.Canceled {
+		return "", nil, err
+	}
+	if err != nil || task == nil || task.ID == "" {
+		return "", nil, status.Error(codes.Aborted, "task changed")
+	}
+	return date, task, nil
 }
 
 func workflowFormIdentity(r *http.Request) (id, revision int64, valid bool) {
@@ -279,6 +292,25 @@ func (a *App) handleDeleteWorkflow(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/automations", http.StatusSeeOther)
 }
 
+type workflowTaskOption struct {
+	ID    string `json:"id,omitempty"`
+	Index int    `json:"index"`
+	Text  string `json:"text"`
+}
+
+type workflowPlannedTaskOption struct {
+	ReminderID string `json:"reminder_id"`
+	Title      string `json:"title"`
+	FireTime   string `json:"fire_time"`
+}
+
+type workflowTaskOptions struct {
+	Date               string                      `json:"date"`
+	Tasks              []workflowTaskOption        `json:"tasks"`
+	Planned            []workflowPlannedTaskOption `json:"planned,omitempty"`
+	PlannedUnavailable bool                        `json:"planned_unavailable,omitempty"`
+}
+
 func (a *App) handleWorkflowTasks(w http.ResponseWriter, r *http.Request) {
 	if !a.workflowAvailable(w) {
 		return
@@ -295,26 +327,77 @@ func (a *App) handleWorkflowTasks(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), workflowTimeout)
 	defer cancel()
 	date := day.Format(automationNotesDate)
+	var forecast []clients.PlannedReminderTask
+	var forecastUnavailable bool
+	var requests sync.WaitGroup
+	if r.URL.Query().Get("include") == "planned" {
+		if service, ok := a.Notifications.(clients.ReminderTaskForecast); ok {
+			requests.Go(func() {
+				forecastCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+				defer stop()
+				planned, err := service.ListPlannedReminderTasks(forecastCtx, a.Cfg.RootID, date)
+				forecast, forecastUnavailable = planned, err != nil
+			})
+		} else {
+			forecastUnavailable = true
+		}
+	}
 	tasks, err := a.Core.GetTasks(ctx, date)
+	if err != nil {
+		cancel()
+	}
+	requests.Wait()
 	if err != nil {
 		http.Error(w, views.WorkflowUnavailable, http.StatusServiceUnavailable)
 		return
 	}
-	type taskOption struct {
-		ID    string `json:"id,omitempty"`
-		Index int    `json:"index"`
-		Text  string `json:"text"`
-	}
-	options := make([]taskOption, 0, len(tasks))
+	options := workflowTaskOptions{Date: date, Tasks: make([]workflowTaskOption, 0, len(tasks)), PlannedUnavailable: forecastUnavailable}
+	materialized := make(map[int64]bool)
 	for _, task := range tasks {
 		if task != nil {
-			options = append(options, taskOption{ID: task.ID, Index: task.Index, Text: task.Text})
+			options.Tasks = append(options.Tasks, workflowTaskOption{ID: task.ID, Index: task.Index, Text: task.Text})
+			if task.ReminderID > 0 && (task.GeneratedTaskDate == "" || task.GeneratedTaskDate == date) {
+				materialized[task.ReminderID] = true
+			}
 		}
 	}
+	for _, task := range clients.PendingReminderTasks(tasks, forecast) {
+		if !materialized[task.ReminderID] && task.ReminderID > 0 {
+			options.Planned = append(options.Planned, workflowPlannedTaskOption{
+				ReminderID: strconv.FormatInt(task.ReminderID, 10), Title: task.Title,
+				FireTime: timeutil.FormatLocalTime(task.FireAt, a.Cfg.TimezoneOffsetHours),
+			})
+		}
+	}
+	writeWorkflowJSON(w, options)
+}
+
+func (a *App) handleTrackWorkflowTask(w http.ResponseWriter, r *http.Request) {
+	if !a.workflowAvailable(w) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, views.WorkflowInvalid, http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), workflowTimeout)
+	defer cancel()
+	date, task, err := a.trackWorkflowTask(ctx, r.PostFormValue("date"), r.PostFormValue("index"), r.PostFormValue("expected"))
+	if err != nil {
+		code, _ := workflowMutationError(err)
+		http.Error(w, views.WorkflowTaskChanged, code)
+		return
+	}
+	writeWorkflowJSON(w, struct {
+		Date string `json:"date"`
+		ID   string `json:"id"`
+		Text string `json:"text"`
+	}{Date: date, ID: task.ID, Text: task.Text})
+}
+
+func writeWorkflowJSON(w http.ResponseWriter, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_ = json.NewEncoder(w).Encode(struct {
-		Date  string       `json:"date"`
-		Tasks []taskOption `json:"tasks"`
-	}{Date: date, Tasks: options})
+	_ = json.NewEncoder(w).Encode(data)
 }

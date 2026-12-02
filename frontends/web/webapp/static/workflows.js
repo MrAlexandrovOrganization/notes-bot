@@ -31,6 +31,7 @@
   let nextFieldID = 0;
   let taskLookup;
   let dragged;
+  const conditionLookups = new Map();
   model.steps ??= [];
 
   const el = (tag, className = "", text = "") => {
@@ -81,6 +82,12 @@
   };
   const kindOf = (step) => stepKinds.find(([kind]) => Object.hasOwn(step, kind))?.[0];
   const labelOf = (step) => stepKinds.find(([key]) => key === kindOf(step))?.[1] ?? "Шаг";
+
+  function taskOptionLabel(tasks) {
+    const counts = new Map();
+    for (const task of tasks) counts.set(task.text, (counts.get(task.text) ?? 0) + 1);
+    return (task) => counts.get(task.text) > 1 ? `${task.text} · задача №${task.index + 1}` : task.text;
+  }
 
   function renderTrigger() {
     taskLookup?.abort();
@@ -134,8 +141,9 @@
       const data = await response.json();
       if (abort.signal.aborted) return;
       trigger.date = data.date;
+      const label = taskOptionLabel(data.tasks);
       for (const [position, task] of data.tasks.entries()) {
-        picker.add(option(String(position), task.text));
+        picker.add(option(String(position), label(task)));
         if ((trigger.taskId && trigger.taskId === task.id) ||
             (!trigger.taskId && taskIndex.value === String(task.index) && taskText.value === task.text)) {
           picker.value = String(position);
@@ -157,6 +165,139 @@
     } catch (error) {
       if (!abort.signal.aborted) feedback.textContent = "Не удалось загрузить задачи. Попробуйте выбрать дату ещё раз.";
     }
+  }
+
+  function fetchConditionTaskOptions(date) {
+    if (!conditionLookups.has(date)) {
+      const params = new URLSearchParams({date, include: "planned"});
+      const request = fetch(`/automations/workflows/tasks?${params}`).then((response) => {
+        if (!response.ok) throw new Error("task lookup failed");
+        return response.json();
+      }).finally(() => conditionLookups.delete(date));
+      conditionLookups.set(date, request);
+    }
+    return conditionLookups.get(date);
+  }
+
+  function clearConditionTaskChoice(task) {
+    delete task.taskId;
+    delete task.reminderId;
+    delete task.taskLabel;
+  }
+
+  function conditionTaskPicker(fields, task) {
+    let revision = 0;
+    let tracking;
+    const plannedHint = "До появления задачи результат этого условия — «нет».";
+    const picker = el("select");
+    picker.required = true;
+    const feedback = el("p", "notes-subtle workflow-task-status");
+    feedback.setAttribute("role", "status");
+    const date = input("date", toISO(task.date) || form.dataset.today || "", () => {
+      clearConditionTaskChoice(task);
+      task.date = toNotesDate(date.value);
+      void load();
+    }, {required: true});
+    fields.append(field("Дата задачи", date), field("Задача", picker), feedback);
+
+    function showSavedChoice() {
+      if (!task.taskId && !task.reminderId) return;
+      const label = task.taskLabel || (task.reminderId ? "Задача из уведомления" : "Задача");
+      picker.add(option("saved", `${label} (сохранённый выбор)`));
+      picker.value = "saved";
+    }
+
+    async function load() {
+      const current = ++revision;
+      tracking?.abort();
+      picker.onchange = null;
+      picker.setCustomValidity("");
+      picker.replaceChildren(option("", "Выберите задачу"));
+      showSavedChoice();
+      feedback.textContent = "";
+      if (!date.value) return;
+      feedback.textContent = "Загрузка задач…";
+      try {
+        const data = await fetchConditionTaskOptions(date.value);
+        if (current !== revision || !picker.isConnected) return;
+        const choices = new Map();
+        picker.replaceChildren(option("", "Выберите задачу"));
+        const optionGroups = [
+          {label: "Задачи за день", tasks: data.tasks, format: taskOptionLabel(data.tasks)},
+          {label: "Запланированные задачи", tasks: data.planned ?? [], format: (item) => `${item.title} · ${item.fire_time}`},
+        ];
+        for (const {label, tasks, format} of optionGroups) {
+          if (!tasks.length) continue;
+          const group = el("optgroup");
+          group.label = label;
+          for (const item of tasks) {
+            const value = String(choices.size + 1);
+            choices.set(value, item);
+            group.append(option(value, format(item)));
+          }
+          picker.append(group);
+        }
+        const saved = [...choices].find(([, item]) => (item.id && item.id === task.taskId) ||
+          (item.reminder_id && item.reminder_id === task.reminderId));
+        if (saved) picker.value = saved[0];
+        else showSavedChoice();
+        const warning = data.planned_unavailable ? "Не удалось загрузить запланированные задачи." : "";
+        feedback.textContent = warning;
+        if (task.reminderId) feedback.textContent = plannedHint;
+        else if (!warning && !choices.size && !picker.value) feedback.textContent = "На эту дату задач нет.";
+        picker.onchange = () => {
+          tracking?.abort();
+          picker.setCustomValidity("");
+          feedback.textContent = warning;
+          if (picker.value === "saved") return;
+          picker.querySelector('option[value="saved"]')?.remove();
+          clearConditionTaskChoice(task);
+          const selected = choices.get(picker.value);
+          if (!selected) return;
+          task.date = data.date;
+          if (selected.reminder_id) {
+            task.reminderId = selected.reminder_id;
+            task.taskLabel = selected.title;
+            feedback.textContent = plannedHint;
+          } else if (selected.id) {
+            task.taskId = selected.id;
+            task.taskLabel = selected.text;
+          } else {
+            void track(selected, data.date, warning);
+          }
+        };
+      } catch {
+        if (current === revision && picker.isConnected) feedback.textContent = "Не удалось загрузить задачи. Попробуйте выбрать дату ещё раз.";
+      }
+    }
+
+    async function track(item, selectedDate, warning) {
+      const abort = new AbortController();
+      tracking = abort;
+      const pending = "Подождите, задача ещё выбирается.";
+      picker.setCustomValidity(pending);
+      feedback.textContent = pending;
+      try {
+        const body = new URLSearchParams({date: selectedDate, index: String(item.index), expected: item.text});
+        const response = await fetch("/automations/workflows/tasks/track", {method: "POST", body, signal: abort.signal});
+        if (!response.ok) throw new Error("task tracking failed");
+        const tracked = await response.json();
+        if (abort.signal.aborted || !picker.isConnected) return;
+        picker.setCustomValidity("");
+        task.date = tracked.date;
+        task.taskId = tracked.id;
+        task.taskLabel = tracked.text;
+        feedback.textContent = warning;
+      } catch {
+        if (abort.signal.aborted || !picker.isConnected) return;
+        picker.value = "";
+        picker.setCustomValidity("");
+        feedback.textContent = "Задача изменилась или недоступна. Выберите её заново.";
+      }
+    }
+
+    void load();
+    return () => { revision++; tracking?.abort(); };
   }
 
   function listIndex() {
@@ -235,7 +376,7 @@
   function newStep(kind) {
     const values = {
       createTask: "",
-      createReminder: {title: "", delayMinutes: 0},
+      createReminder: {title: ""},
       waitSeconds: 600,
       branch: {condition: newGroup(), thenSteps: [], elseSteps: []},
     };
@@ -351,14 +492,24 @@
       case "createReminder": {
         const reminder = step.createReminder;
         const title = input("text", reminder.title ?? "", (value) => { reminder.title = value; }, {required: true, maxLength: 500});
-        const delay = input("number", reminder.delayMinutes ?? 0, (value) => { reminder.delayMinutes = value; }, {required: true, min: 0, max: 43200});
         const task = el("input");
         task.type = "checkbox";
         task.checked = reminder.createTask ?? false;
         task.addEventListener("change", () => { reminder.createTask = task.checked; });
         const toggle = el("label", "workflow-check");
         toggle.append(task, "При срабатывании также создать задачу");
-        fields.append(field("Текст уведомления", title), field("Сработает через, мин", delay), toggle);
+        fields.append(field("Текст уведомления", title), toggle);
+        if (reminder.delayMinutes > 0) {
+          const existingDelay = el("div", "workflow-toolbar");
+          existingDelay.append(el("p", "notes-subtle", `Уведомление сработает через ${reminder.delayMinutes} мин.`));
+          existingDelay.append(button("Срабатывать сразу", () => {
+            delete reminder.delayMinutes;
+            existingDelay.remove();
+            title.focus();
+            editorStatus.textContent = "Задержка снята. Для паузы перед уведомлением добавьте шаг «Подождать».";
+          }));
+          fields.append(existingDelay);
+        }
         break;
       }
       case "waitSeconds": {
@@ -432,14 +583,19 @@
     } else {
       node.task ??= {status: 1};
       const task = node.task;
-      const savedSource = task.createdByStep ?? "";
-      const options = [["", "Задача по названию"], ...Array.from(available, ([id, item]) => [id, resultLabel(item.step.createTask, item.position)])];
-      if (savedSource && !available.has(savedSource)) options.push([savedSource, "Шаг сейчас недоступен"]);
+      const legacySource = "legacy-title";
+      const byLegacyTitle = Object.hasOwn(task, "text");
+      const savedSource = task.createdByStep ?? (byLegacyTitle ? legacySource : "");
+      const options = [["", "Задача по дате"], ...Array.from(available, ([id, item]) => [id, resultLabel(item.step.createTask, item.position)])];
+      if (byLegacyTitle) options.push([legacySource, "Сохранённое условие по названию"]);
+      if (task.createdByStep && !available.has(task.createdByStep)) options.push([task.createdByStep, "Шаг сейчас недоступен"]);
       const source = select(options, savedSource, (value) => {
+        clearConditionTaskChoice(task);
+        delete task.date;
+        delete task.text;
+        source.querySelector(`option[value="${legacySource}"]`)?.remove();
         if (value) {
           task.createdByStep = value;
-          delete task.date;
-          delete task.text;
         } else {
           delete task.createdByStep;
         }
@@ -453,12 +609,16 @@
       }
       row.prepend(field("Источник", source));
       const taskFields = el("div", "workflow-fields");
+      let cleanup;
       function renderTaskFields() {
+        cleanup?.();
         taskFields.replaceChildren();
-        if (!task.createdByStep) {
+        if (source.value === legacySource) {
           const text = input("text", task.text ?? "", (value) => { task.text = value; }, {required: true, maxLength: 500});
           const date = input("date", toISO(task.date), (value) => { task.date = toNotesDate(value); });
           taskFields.append(field("Точное название задачи", text), field("Дата задачи (пусто — текущий день Notes)", date));
+        } else if (!task.createdByStep) {
+          cleanup = conditionTaskPicker(taskFields, task);
         } else if (!available.has(task.createdByStep)) {
           taskFields.append(el("p", "workflow-warning", "Задача из этого шага может ещё не существовать."));
         }

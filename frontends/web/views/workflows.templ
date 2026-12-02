@@ -82,7 +82,7 @@ func workflowURL(id int64) string {
 
 templ WorkflowsPage(d WorkflowsPageData) {
 	@Page(WorkflowTitle, "automations") {
-		<link rel="stylesheet" href="/static/workflows.css"/>
+		<link rel="stylesheet" href="/static/workflows.css?v=task-picker"/>
 		<h1 class="notes-title">{ WorkflowTitle }</h1>
 		<div class="workflow-toolbar">
 			<a class="notes-primary" href="/automations/workflows/new">@Icon("plus") Новый сценарий</a>
@@ -156,8 +156,8 @@ templ workflowRow(w *pb.Workflow) {
 
 templ WorkflowEditor(d WorkflowEditorData) {
 	@Page(WorkflowTitle, "automations") {
-		<link rel="stylesheet" href="/static/workflows.css"/>
-		<script src="/static/workflows.js" defer></script>
+		<link rel="stylesheet" href="/static/workflows.css?v=task-picker"/>
+		<script src="/static/workflows.js?v=task-picker" defer></script>
 		<a class="workflow-back notes-accent" href="/automations">← Автоматизации</a>
 		if d.Workflow.GetId() == 0 {
 			<h1 class="notes-title">Новый сценарий</h1>

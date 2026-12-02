@@ -2,6 +2,7 @@ package webapp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -122,4 +123,100 @@ func TestWebWorkflowEditorKeepsDraftAndRestrictsTaskLookup(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, deleted.Code)
 	require.EqualValues(t, 101, client.deleted.GetUserId())
 	require.EqualValues(t, 7, client.deleted.GetId())
+}
+
+func TestWebWorkflowConditionTaskOptionsIncludePendingReminderTasks(t *testing.T) {
+	a := testApp(t)
+	a.Cfg.RootID = 101
+	a.Cfg.TimezoneOffsetHours = 3
+	a.Workflows = &webWorkflowClient{}
+	base := newFakeCore()
+	const date = "03-Dec-2026"
+	realTaskID, producedTaskID := uuid.NewString(), uuid.NewString()
+	base.tasks[date] = []*clients.Task{
+		{Index: 0, ID: realTaskID, Text: "Уже создана", ReminderID: 42, GeneratedTaskDate: date},
+		{Index: 1, ID: uuid.NewString(), Text: "С другого дня", ReminderID: 43, GeneratedTaskDate: "02-Dec-2026"},
+		{Index: 2, ID: producedTaskID, Text: "Создана раньше"},
+	}
+	a.Core = base
+	fireAt := time.Date(2026, 12, 3, 6, 30, 0, 0, time.UTC)
+	reminders := &webPlannedReminders{byDay: map[string][]clients.PlannedReminderTask{date: {
+		{ReminderID: 42, Title: "Уже создана", FireAt: fireAt, TaskID: uuid.NewString()},
+		{ReminderID: 43, Title: "Проверить список", FireAt: fireAt, TaskID: uuid.NewString()},
+		{ReminderID: 44, Title: "Создана раньше", FireAt: fireAt, TaskID: producedTaskID},
+		{ReminderID: 9007199254740993, Title: "В пути", FireAt: fireAt, TaskID: uuid.NewString()},
+	}}}
+	a.Notifications = reminders
+	router := a.NewRouter()
+	cookie := &http.Cookie{Name: sessionCookieName, Value: a.signSession(newSessionID(), time.Now().Add(time.Hour))}
+	const url = "/automations/workflows/tasks?date=2026-12-03"
+	request := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	trigger := request(url)
+	require.Equal(t, http.StatusOK, trigger.Code)
+	require.NotContains(t, trigger.Body.String(), `"planned"`)
+	require.Empty(t, reminders.lastDay)
+
+	condition := request(url + "&include=planned")
+	require.Equal(t, http.StatusOK, condition.Code)
+	require.Equal(t, date, reminders.lastDay)
+	require.EqualValues(t, 101, reminders.lastUser)
+	var options workflowTaskOptions
+	require.NoError(t, json.Unmarshal(condition.Body.Bytes(), &options))
+	require.Equal(t, realTaskID, options.Tasks[0].ID)
+	require.Equal(t, []workflowPlannedTaskOption{
+		{ReminderID: "43", Title: "Проверить список", FireTime: "03.12.2026 09:30"},
+		{ReminderID: "9007199254740993", Title: "В пути", FireTime: "03.12.2026 09:30"},
+	}, options.Planned)
+}
+
+func TestWebWorkflowConditionTracksTaskWithSameOriginAndStaleCheck(t *testing.T) {
+	a := testApp(t)
+	a.Workflows = &webWorkflowClient{}
+	task := &clients.Task{ID: uuid.NewString(), Text: "Купить продукты", Index: 3}
+	core := &webConditionTaskTracker{task: task}
+	a.Core = core
+	router := a.NewRouter()
+	cookie := &http.Cookie{Name: sessionCookieName, Value: a.signSession(newSessionID(), time.Now().Add(time.Hour))}
+	request := func(origin string, authenticated bool, expected string) *httptest.ResponseRecorder {
+		t.Helper()
+		fields := url.Values{"date": {"2026-12-03"}, "index": {"3"}, "expected": {expected}}
+		r := httptest.NewRequest(http.MethodPost, "/automations/workflows/tasks/track", strings.NewReader(fields.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", origin)
+		if authenticated {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	require.Equal(t, http.StatusSeeOther, request("http://example.com", false, task.Text).Code)
+	require.Equal(t, http.StatusForbidden, request("https://elsewhere.test", true, task.Text).Code)
+	require.Equal(t, 0, core.calls)
+	require.Equal(t, http.StatusConflict, request("http://example.com", true, "Старая задача").Code)
+	tracked := request("http://example.com", true, task.Text)
+	require.Equal(t, http.StatusOK, tracked.Code)
+	require.JSONEq(t, `{"date":"03-Dec-2026","id":"`+task.ID+`","text":"Купить продукты"}`, tracked.Body.String())
+	require.Equal(t, 2, core.calls)
+}
+
+type webConditionTaskTracker struct {
+	clients.CoreService
+	task  *clients.Task
+	calls int
+}
+
+func (c *webConditionTaskTracker) TrackTask(_ context.Context, date string, index int, expected string) (*clients.Task, error) {
+	c.calls++
+	if date != "03-Dec-2026" || index != c.task.Index || expected != c.task.Text {
+		return nil, status.Error(codes.FailedPrecondition, "task changed")
+	}
+	return c.task, nil
 }

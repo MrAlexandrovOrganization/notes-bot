@@ -67,6 +67,8 @@ func TestReminderTaskIdentitySurvivesRetriesAndStatusChanges(t *testing.T) {
 	require.Len(t, list.Tasks, 3)
 	require.Equal(t, notespb.TaskState_TASK_STATE_PENDING, list.Tasks[0].State)
 	require.Equal(t, id, list.Tasks[1].Id)
+	require.Equal(t, req.ReminderId, list.Tasks[1].GetReminderId())
+	require.Equal(t, req.Date, list.Tasks[1].GetGeneratedTaskDate())
 	require.Equal(t, req.TaskText, list.Tasks[1].Text)
 	require.Equal(t, notespb.TaskState_TASK_STATE_COMPLETED, list.Tasks[1].State)
 	require.NotEqual(t, id, list.Tasks[2].Id)

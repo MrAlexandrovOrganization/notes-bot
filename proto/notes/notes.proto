@@ -82,6 +82,10 @@ message Task {
   int32 index = 3;
   int32 line_number = 4;
   string id = 5;
+  // Source of a scheduled task. Zero for other tasks.
+  int64 reminder_id = 6;
+  // Original logical Notes day, DD-MMM-YYYY. Older tasks may omit it.
+  string generated_task_date = 7;
 }
 
 message TasksResponse {

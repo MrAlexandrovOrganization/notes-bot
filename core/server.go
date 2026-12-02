@@ -257,24 +257,23 @@ func (s *NotesServer) GetTasks(ctx context.Context, req *pb.DateRequest) (resp *
 	rawTasks := s.tasks.ParseTasks(ctx, content)
 	tasks := make([]*pb.Task, len(rawTasks))
 	for i, t := range rawTasks {
-		var state pb.TaskState
-		switch t.State {
-		case features.TaskStatePending:
-			state = pb.TaskState_TASK_STATE_PENDING
-		case features.TaskStateCompleted:
-			state = pb.TaskState_TASK_STATE_COMPLETED
-		case features.TaskStateRejected:
-			state = pb.TaskState_TASK_STATE_INCOMPLETE
-		}
-		tasks[i] = &pb.Task{
-			Text:       t.Text,
-			Id:         t.ID,
-			State:      state,
-			Index:      int32(t.Index),
-			LineNumber: int32(t.LineNumber),
-		}
+		tasks[i] = taskProto(t)
 	}
 	return &pb.TasksResponse{Tasks: tasks}, nil
+}
+
+func taskProto(task features.Task) *pb.Task {
+	state := pb.TaskState_TASK_STATE_PENDING
+	if task.Completed() {
+		state = pb.TaskState_TASK_STATE_COMPLETED
+	} else if task.Rejected() {
+		state = pb.TaskState_TASK_STATE_INCOMPLETE
+	}
+	return &pb.Task{
+		Text: task.Text, Id: task.ID, State: state,
+		Index: int32(task.Index), LineNumber: int32(task.LineNumber),
+		ReminderId: task.ReminderID, GeneratedTaskDate: task.GeneratedTaskDate,
+	}
 }
 
 func (s *NotesServer) ToggleTask(ctx context.Context, req *pb.ToggleTaskRequest) (resp *pb.SuccessResponse, err error) {

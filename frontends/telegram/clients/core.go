@@ -14,12 +14,14 @@ import (
 )
 
 type Task struct {
-	ID         string
-	Text       string
-	State      pb.TaskState
-	Completed  bool // Deprecated: use State instead
-	Index      int
-	LineNumber int
+	ID                string
+	Text              string
+	State             pb.TaskState
+	Completed         bool // Deprecated: use State instead
+	Index             int
+	LineNumber        int
+	ReminderID        int64
+	GeneratedTaskDate string
 }
 
 type CoreClient struct {
@@ -97,14 +99,7 @@ func (c *CoreClient) GetTasks(ctx context.Context, date string) ([]*Task, error)
 	}
 	tasks := make([]*Task, len(resp.Tasks))
 	for i, t := range resp.Tasks {
-		tasks[i] = &Task{
-			Text:       t.Text,
-			ID:         t.Id,
-			State:      t.State,
-			Completed:  t.State == pb.TaskState_TASK_STATE_COMPLETED,
-			Index:      int(t.Index),
-			LineNumber: int(t.LineNumber),
-		}
+		tasks[i] = taskFromProto(t)
 	}
 	return tasks, nil
 }
@@ -239,8 +234,18 @@ func (c *CoreClient) TrackTask(ctx context.Context, date string, index int, expe
 	if err != nil {
 		return nil, err
 	}
-	t := out.Task
-	return &Task{ID: t.Id, Text: t.Text, State: t.State, Completed: t.State == pb.TaskState_TASK_STATE_COMPLETED, Index: int(t.Index), LineNumber: int(t.LineNumber)}, nil
+	return taskFromProto(out.GetTask()), nil
+}
+
+func taskFromProto(t *pb.Task) *Task {
+	if t == nil {
+		return nil
+	}
+	return &Task{
+		ID: t.Id, Text: t.Text, State: t.State, Completed: t.State == pb.TaskState_TASK_STATE_COMPLETED,
+		Index: int(t.Index), LineNumber: int(t.LineNumber),
+		ReminderID: t.ReminderId, GeneratedTaskDate: t.GeneratedTaskDate,
+	}
 }
 
 type NoteImageReader interface {

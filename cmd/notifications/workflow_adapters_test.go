@@ -15,7 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -27,6 +29,50 @@ import (
 	notespb "notes-bot/proto/notes"
 	notifpb "notes-bot/proto/notifications"
 )
+
+type workflowTaskList struct {
+	notespb.NotesServiceClient
+	tasks []*notespb.Task
+	date  string
+}
+
+func (l *workflowTaskList) GetTasks(_ context.Context, req *notespb.DateRequest, _ ...grpc.CallOption) (*notespb.TasksResponse, error) {
+	if req.GetDate() != l.date || !req.GetFailOnReadError() {
+		return nil, status.Error(codes.InvalidArgument, "unexpected date request")
+	}
+	return &notespb.TasksResponse{Tasks: l.tasks}, nil
+}
+
+func TestWorkflowTaskReferencesUseStableIdentity(t *testing.T) {
+	const date = "03-Dec-2026"
+	source := &workflowTaskList{date: date, tasks: []*notespb.Task{
+		{Id: "d7ddcddc-0f38-47c6-9ec7-a259bcbd2048", Text: "Отчёт"},
+		{Id: "9af7549a-a979-4d59-9dbb-eea65a4660f2", Text: "Отчёт", State: notespb.TaskState_TASK_STATE_COMPLETED},
+		{ReminderId: 7, GeneratedTaskDate: "02-Dec-2026", Text: "Перенесённая задача"},
+	}}
+	adapter := workflowTasks{core: source}
+	ctx := t.Context()
+	const selected = "9af7549a-a979-4d59-9dbb-eea65a4660f2"
+	current, err := adapter.TaskStatus(ctx, date, selected, "")
+	require.NoError(t, err)
+	require.Equal(t, automationpb.TaskStatus_TASK_STATUS_COMPLETED, current)
+	source.tasks[1].Text = "Отчёт по покупкам"
+	source.tasks[0], source.tasks[1] = source.tasks[1], source.tasks[0]
+	current, err = adapter.TaskStatus(ctx, date, selected, "")
+	require.NoError(t, err)
+	require.Equal(t, automationpb.TaskStatus_TASK_STATUS_COMPLETED, current)
+
+	current, err = adapter.ReminderTaskStatus(ctx, date, 7)
+	require.NoError(t, err)
+	require.Equal(t, automationpb.TaskStatus_TASK_STATUS_UNSPECIFIED, current)
+	source.tasks = append(source.tasks, &notespb.Task{ReminderId: 7, GeneratedTaskDate: date, Text: "Текущая задача"})
+	current, err = adapter.ReminderTaskStatus(ctx, date, 7)
+	require.NoError(t, err)
+	require.Equal(t, automationpb.TaskStatus_TASK_STATUS_PENDING, current)
+	source.tasks = append(source.tasks, &notespb.Task{ReminderId: 7, Text: "Старая задача без даты"})
+	_, err = adapter.ReminderTaskStatus(ctx, date, 7)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+}
 
 func TestWorkflowCreatesOrdinaryTaskAndReminder(t *testing.T) {
 	pool := workflowTestPool(t)
@@ -43,7 +89,13 @@ func TestWorkflowCreatesOrdinaryTaskAndReminder(t *testing.T) {
 		Store: store, Owner: owner, Location: location, Tasks: workflowTasks{client}, Reminders: workflowReminders{reminders},
 	}
 	day := store.Day.Date(time.Now())
-	_, err := client.AddTaskOnce(ctx, &notespb.AddTaskOnceRequest{Date: day, TaskText: "Купить продукты", OperationId: uuid.NewString()})
+	const scheduledReminder = 19
+	before, err := server.Tasks.ReminderTaskStatus(ctx, day, scheduledReminder)
+	require.NoError(t, err)
+	require.Equal(t, automationpb.TaskStatus_TASK_STATUS_UNSPECIFIED, before)
+	_, err = client.AddReminderTaskOnce(ctx, &notespb.AddTaskOnceRequest{
+		Date: day, TaskText: "Купить продукты", OperationId: uuid.NewString(), ReminderId: scheduledReminder,
+	})
 	require.NoError(t, err)
 	pending := automationpb.TaskStatus_TASK_STATUS_PENDING
 	createdStepID := uuid.NewString()
@@ -56,7 +108,7 @@ func TestWorkflowCreatesOrdinaryTaskAndReminder(t *testing.T) {
 		UserId: owner, RequestId: uuid.NewString(), Workflow: &automationpb.Workflow{
 			Name: "Покупки", Enabled: true,
 			Trigger: &automationpb.WorkflowTrigger{Kind: &automationpb.WorkflowTrigger_Place{Place: &automationpb.PlaceTrigger{PlaceId: placeID, Transition: "enter"}}},
-			Steps: []*automationpb.WorkflowStep{condition(&automationpb.WorkflowTaskCondition{Text: "Купить продукты", Status: pending},
+			Steps: []*automationpb.WorkflowStep{condition(&automationpb.WorkflowTaskCondition{Date: day, ReminderId: scheduledReminder, Status: pending},
 				&automationpb.WorkflowStep{Id: createdStepID, Kind: &automationpb.WorkflowStep_CreateTask{CreateTask: "Проверить список покупок"}},
 				&automationpb.WorkflowStep{Id: uuid.NewString(), Kind: &automationpb.WorkflowStep_WaitSeconds{WaitSeconds: 1}},
 				condition(&automationpb.WorkflowTaskCondition{CreatedByStep: createdStepID, Status: pending},

@@ -133,22 +133,50 @@ func validateWorkflowCondition(c *pb.WorkflowCondition, available map[string]boo
 			}
 		}
 	case *pb.WorkflowCondition_Task:
-		t := value.Task
-		if !automationevents.ValidStatus(t.GetStatus()) {
-			return errors.New("invalid task status condition")
-		}
-		if t.GetCreatedByStep() != "" {
-			if !available[t.GetCreatedByStep()] {
-				return errors.New("task condition references a step that is not always executed earlier")
-			}
-			if t.GetDate() != "" || t.GetText() != "" {
-				return errors.New("task condition must select one source")
-			}
-		} else if !taskactions.ValidTitle(t.GetText()) || (t.GetDate() != "" && !validWorkflowDate(t.GetDate())) {
-			return errors.New("invalid task condition title or date")
-		}
+		return validateWorkflowTaskCondition(value.Task, available)
 	default:
 		return errors.New("condition needs a task or group")
+	}
+	return nil
+}
+
+func validateWorkflowTaskCondition(t *pb.WorkflowTaskCondition, available map[string]bool) error {
+	if !automationevents.ValidStatus(t.GetStatus()) {
+		return errors.New("invalid task status condition")
+	}
+	if t.GetReminderId() < 0 {
+		return errors.New("invalid task condition reminder id")
+	}
+	sources := 0
+	for _, selected := range []bool{t.GetText() != "", t.GetCreatedByStep() != "", t.GetTaskId() != "", t.GetReminderId() > 0} {
+		if selected {
+			sources++
+		}
+	}
+	if sources != 1 {
+		return errors.New("task condition must select one source")
+	}
+	date, stepID := t.GetDate(), t.GetCreatedByStep()
+	switch {
+	case stepID != "":
+		if !available[stepID] {
+			return errors.New("task condition references a step that is not always executed earlier")
+		}
+		if date != "" {
+			return errors.New("task condition must select one source")
+		}
+	case t.GetTaskId() != "":
+		if !validWorkflowUUID(t.GetTaskId()) || !validWorkflowDate(date) {
+			return errors.New("invalid task condition id or date")
+		}
+	case t.GetReminderId() > 0:
+		if !validWorkflowDate(date) {
+			return errors.New("invalid task condition occurrence date")
+		}
+	default:
+		if !taskactions.ValidTitle(t.GetText()) || (date != "" && !validWorkflowDate(date)) {
+			return errors.New("invalid task condition title or date")
+		}
 	}
 	return nil
 }
