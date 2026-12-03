@@ -2,7 +2,7 @@ WITH latest AS (
     SELECT recorded_at, latitude, longitude, accuracy
     FROM public.locations
     WHERE source = 'android' AND NOT hidden AND quality_reason = ''
-      AND accuracy > 0 AND accuracy <= 100
+      AND accuracy > 0 AND accuracy <= 250
     ORDER BY recorded_at DESC, id DESC
     LIMIT 1
 ), measured AS (
