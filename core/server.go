@@ -24,10 +24,11 @@ import (
 
 type NotesServer struct {
 	pb.UnimplementedNotesServiceServer
-	calendar CalendarStore
-	notes    NoteStore
-	ratings  RatingStore
-	tasks    TaskStore
+	calendar          CalendarStore
+	notes             NoteStore
+	ratings           RatingStore
+	tasks             TaskStore
+	voiceArchiveRelay *VoiceArchiveRelay
 
 	rpcRequests   metric.Int64Counter
 	noteFileOps   metric.Int64Counter

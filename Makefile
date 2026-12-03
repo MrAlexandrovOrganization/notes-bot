@@ -278,7 +278,12 @@ monitoring-unregister:
 	python3 scripts/register_monitoring_dashboards.py --unregister --directory "$(MONITORING_DATA_DIR)/grafana-dashboards"
 	@echo "notes-bot: monitoring unregistered"
 
-.PHONY: versions build install-golangci-lint proto-generate proto-breaking test-integration-ci check proto-check migrate-voice test-voice-db test-voice-db-up test-voice-db-down
+.PHONY: versions build install-golangci-lint proto-generate proto-breaking test-integration-ci check proto-check migrate-voice test-voice-db test-voice-db-up test-voice-db-down build-voice-archive
+
+VOICE_ARCHIVE_BIN ?= .bin/notes-voice-archive
+build-voice-archive: proto-generate
+	mkdir -p "$(dir $(VOICE_ARCHIVE_BIN))"
+	CGO_ENABLED=0 go build -trimpath -o "$(VOICE_ARCHIVE_BIN)" ./cmd/voice-archive
 
 .PHONY: install templ test-go test-go-cover test-go-cover-html test-race cover cover-html test-integration test-notifications test-search test clean build-core build-notifications build-telegram build-search build-web up deploy down logs restart docker-clean proto proto-docker proto-lint fmt fmt-check format lint lint-golangci install-linters vulncheck print-unit-pkgs print-coverpkgs monitoring-register monitoring-unregister
 

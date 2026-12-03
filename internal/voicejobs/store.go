@@ -46,6 +46,7 @@ type Job struct {
 	StatusMessageID int             `json:"status_message_id"`
 	RemoteID        string          `json:"remote_id,omitempty"`
 	SubmitStarted   bool            `json:"submit_started"`
+	Archived        bool            `json:"archived,omitempty"`
 	Text            string          `json:"text,omitempty"`
 	Error           string          `json:"error,omitempty"`
 	ResultReady     bool            `json:"result_ready"`

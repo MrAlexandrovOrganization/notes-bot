@@ -38,6 +38,15 @@ services:
     user: "${NOTES_VAULT_UID:?}:${NOTES_VAULT_GID:?}"
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: ${NOTES_OTLP_ENDPOINT:?Set the existing trace collector}
+      VOICE_ARCHIVE_ADDR: ${NOTES_VOICE_ARCHIVE_ADDR:?Set the private voice archive address}
+      VOICE_ARCHIVE_CONFIG_DIR: /run/notes-voice-archive
+    volumes:
+      - type: bind
+        source: ${NOTES_VOICE_ARCHIVE_CREDENTIALS_DIR:?Set the voice archive client credentials directory}
+        target: /run/notes-voice-archive
+        read_only: true
+        bind:
+          create_host_path: false
   notifications:
     networks: !override [default, prometheus-net, jaeger-net]
     extra_hosts:

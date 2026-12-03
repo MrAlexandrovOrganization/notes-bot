@@ -76,6 +76,14 @@ func main() {
 		newNotesServer = core.NewDefaultNotesServerWithTaskEvents
 	}
 	notesServer := newNotesServer()
+	if address := os.Getenv("VOICE_ARCHIVE_ADDR"); address != "" {
+		archive, err := core.NewVoiceArchiveRelay(address, os.Getenv("VOICE_ARCHIVE_CONFIG_DIR"))
+		if err != nil {
+			logger.Fatal("invalid voice archive configuration", zap.Error(err))
+		}
+		defer archive.Close()
+		notesServer.SetVoiceArchiveRelay(archive)
+	}
 	pb.RegisterNotesServiceServer(grpcServer, notesServer)
 	apb.RegisterCoreEventsServiceServer(grpcServer, &core.TaskEventsServer{Enabled: taskEventsEnabled})
 	grpcutil.RegisterHealth(grpcServer)

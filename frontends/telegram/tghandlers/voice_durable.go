@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/telegram/resources"
@@ -25,6 +28,7 @@ import (
 	"notes-bot/internal/englishtutor"
 	"notes-bot/internal/timeutil"
 	"notes-bot/internal/voicejobs"
+	notespb "notes-bot/proto/notes"
 	pb "notes-bot/proto/whisper"
 )
 
@@ -210,8 +214,7 @@ func (a *App) voiceStep(ctx context.Context, b *telego.Bot, j *voicejobs.Job) (b
 			return false, retry, err
 		}
 		defer rc.Close()
-		a.updateDurableVoiceStatus(ctx, b, j, resources.VoiceSubmitting)
-		id, _, err := whisper.SubmitOnce(ctx, rc, j.Format, "voice", "notes-bot:"+j.ID)
+		id, err := a.archiveAndSubmitDurableVoice(ctx, b, j, whisper, rc)
 		if err != nil {
 			return false, retry, err
 		}
@@ -313,6 +316,51 @@ func (a *App) voiceStep(ctx context.Context, b *telego.Bot, j *voicejobs.Job) (b
 	}
 	kb := tu.InlineKeyboard(tu.InlineKeyboardRow(tu.InlineKeyboardButton(label).WithCallbackData("voice:open:" + j.ID)))
 	return true, 0, a.editDurableResult(ctx, b, j, tgfmt.Escape(text), kb)
+}
+
+func (a *App) archiveAndSubmitDurableVoice(ctx context.Context, b *telego.Bot, j *voicejobs.Job, whisper clients.DurableWhisperService, audio io.Reader) (string, error) {
+	if !j.Archived {
+		archive, ok := a.Core.(clients.VoiceRecordingService)
+		if !ok {
+			return "", errors.New("voice recording store required")
+		}
+
+		// The local Bot API opens a regular file. For a hosted Bot API, keep one
+		// download in a private, unlinked file so both services read the same bytes.
+		replay, ok := audio.(io.ReadSeeker)
+		if !ok {
+			tmp, err := os.CreateTemp("", "notes-voice-original-*")
+			if err != nil {
+				return "", err
+			}
+			defer tmp.Close()
+			if err := os.Remove(tmp.Name()); err != nil {
+				return "", err
+			}
+			replay = tmp
+			audio = io.TeeReader(audio, tmp)
+		}
+		recording := &notespb.VoiceRecording{
+			Id: j.ID, Source: "telegram", Format: j.Format, CapturedAt: timestamppb.New(j.SentAt),
+		}
+		if _, err := archive.StoreVoiceRecording(ctx, recording, audio); err != nil {
+			return "", err
+		}
+		// Commit before Whisper. A retry can download the same Telegram file ID
+		// again and avoid writing a second copy of the archived audio.
+		j.Archived = true
+		if err := a.VoiceJobs.Save(ctx, j); err != nil {
+			return "", err
+		}
+		if _, err := replay.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		audio = replay
+	}
+
+	a.updateDurableVoiceStatus(ctx, b, j, resources.VoiceSubmitting)
+	id, _, err := whisper.SubmitOnce(ctx, audio, j.Format, "voice", "notes-bot:"+j.ID)
+	return id, err
 }
 
 func (a *App) appendDurableVoice(ctx context.Context, j *voicejobs.Job) (bool, error) {

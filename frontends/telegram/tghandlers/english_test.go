@@ -141,7 +141,7 @@ func englishFlowFixture(t *testing.T) (*App, *englishFlowClient, *englishFlowLLM
 	llm := &englishFlowLLM{}
 	app.English = client
 	app.Tutor = llm
-	app.Core = &englishFlowCore{}
+	voiceCore.CoreService = &englishFlowCore{}
 	state := app.State.(*noteFlowState)
 	state.value.ActiveDate = "01-Jan-2020"
 	q := &telego.CallbackQuery{From: telego.User{ID: 42}, Message: &telego.Message{MessageID: 71, Chat: telego.Chat{ID: 42}}}

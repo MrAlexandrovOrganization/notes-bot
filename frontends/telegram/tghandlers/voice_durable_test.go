@@ -27,6 +27,7 @@ import (
 	"notes-bot/frontends/telegram/tgkeyboards"
 	"notes-bot/frontends/telegram/tgstates"
 	"notes-bot/internal/voicejobs"
+	notespb "notes-bot/proto/notes"
 	pb "notes-bot/proto/whisper"
 )
 
@@ -132,6 +133,7 @@ type durableVoiceWhisper struct {
 	clients.WhisperService
 	repo           *durableVoiceRepo
 	requests       []string
+	uploads        []string
 	remote         map[string]string
 	ackRequests    []string
 	cancelRequests []string
@@ -144,10 +146,12 @@ type durableVoiceWhisper struct {
 }
 
 func (w *durableVoiceWhisper) SubmitOnce(_ context.Context, r io.Reader, format, preset, key string) (string, int, error) {
-	if _, err := io.ReadAll(r); err != nil {
+	audio, err := io.ReadAll(r)
+	if err != nil {
 		return "", 0, err
 	}
 	w.requests = append(w.requests, key)
+	w.uploads = append(w.uploads, string(audio))
 	if w.remote == nil {
 		w.remote = map[string]string{}
 	}
@@ -197,6 +201,38 @@ type durableVoiceCore struct {
 	operations map[string]string
 	calls      []string
 	loseReply  bool
+	archives   map[string]durableVoiceRecording
+	archiveIDs []string
+	archiveErr error
+}
+
+type durableVoiceRecording struct {
+	source, format, audio string
+	capturedAt            time.Time
+}
+
+func (c *durableVoiceCore) StoreVoiceRecording(_ context.Context, recording *notespb.VoiceRecording, r io.Reader) (string, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return "", err
+	}
+	id := recording.GetId()
+	c.archiveIDs = append(c.archiveIDs, id)
+	if c.archiveErr != nil {
+		return "", c.archiveErr
+	}
+	if c.archives == nil {
+		c.archives = make(map[string]durableVoiceRecording)
+	}
+	original := durableVoiceRecording{
+		source: recording.GetSource(), format: recording.GetFormat(), audio: string(data),
+		capturedAt: recording.GetCapturedAt().AsTime(),
+	}
+	if previous, ok := c.archives[id]; ok && previous != original {
+		return "", errors.New("recording payload conflict")
+	}
+	c.archives[id] = original
+	return "Voice/" + id + "." + recording.GetFormat(), nil
 }
 
 func (c *durableVoiceCore) AppendToNoteOnce(_ context.Context, date, text, key string) (bool, error) {
@@ -509,6 +545,70 @@ func TestDurableVoiceStatusFailureRetriesBeforePublishingJob(t *testing.T) {
 	require.NoError(t, app.AcceptVoice(t.Context(), bot, update))
 	assert.Len(t, r.jobs, 1)
 	assert.Equal(t, []string{resources.VoiceReceiving, resources.VoiceReceiving, resources.VoiceContinue}, api.texts)
+}
+
+func TestDurableVoicePreservesOriginalBeforeTranscription(t *testing.T) {
+	r, w, c, _, bot := durableVoiceFixture(t)
+	j := durableVoiceJob("6cc1b27b-0000-4000-8000-000000000001", 1)
+	j.SubmitStarted = true
+	require.NoError(t, r.Enqueue(t.Context(), j))
+
+	c.archiveErr = status.Error(codes.Unavailable, "synthetic archive outage")
+	_, _, err := durableVoiceStep(t, r, w, c, bot, j.ID)
+	require.ErrorIs(t, err, c.archiveErr)
+	require.Empty(t, w.requests)
+	require.Empty(t, c.archives)
+
+	c.archiveErr = nil
+	r.saveError = errors.New("synthetic archive checkpoint outage")
+	_, _, err = durableVoiceStep(t, r, w, c, bot, j.ID)
+	require.ErrorIs(t, err, r.saveError)
+	require.False(t, r.jobs[j.ID].Archived)
+	require.Empty(t, w.requests)
+	require.Equal(t, durableVoiceRecording{
+		source: "telegram", format: "ogg", audio: "synthetic audio", capturedAt: j.SentAt.UTC(),
+	}, c.archives[j.ID])
+
+	r.saveError = nil
+	w.loseSubmit = true
+	_, _, err = durableVoiceStep(t, r, w, c, bot, j.ID)
+	require.Error(t, err)
+	require.True(t, r.jobs[j.ID].Archived)
+	require.Empty(t, r.jobs[j.ID].RemoteID)
+	require.Equal(t, []string{j.ID, j.ID, j.ID}, c.archiveIDs)
+
+	_, _, err = durableVoiceStep(t, r, w, c, bot, j.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{j.ID, j.ID, j.ID}, c.archiveIDs)
+	require.Equal(t, []string{"synthetic audio", "synthetic audio"}, w.uploads)
+	require.Len(t, c.archives, 1)
+	w.result = &clients.JobResult{Status: pb.JobStatus_FAILED}
+	for range 3 {
+		_, _, err = durableVoiceStep(t, r, w, c, bot, j.ID)
+		require.NoError(t, err)
+	}
+	require.True(t, r.done[j.ID])
+	require.Len(t, c.archives, 1)
+}
+
+func TestDurableVoiceArchivesAndTranscribesOneHostedDownload(t *testing.T) {
+	r, w, c, _, bot := durableVoiceFixture(t)
+	j := durableVoiceJob("6cc1b27b-0000-4000-8000-000000000002", 1)
+	j.Format = "mp4"
+	j.SubmitStarted = true
+	require.NoError(t, r.Enqueue(t.Context(), j))
+	// An HTTP response body can be streamed but cannot be rewound.
+	source := strings.NewReader("synthetic original video message")
+	body := io.NopCloser(source)
+	defer body.Close()
+	id, err := durableVoiceApp(r, w, c).archiveAndSubmitDurableVoice(t.Context(), bot, j, w, body)
+	require.NoError(t, err)
+	require.NotEmpty(t, id)
+	require.Equal(t, c.archives[j.ID].audio, w.uploads[0])
+	require.Equal(t, "synthetic original video message", c.archives[j.ID].audio)
+	require.Equal(t, "mp4", c.archives[j.ID].format)
+	require.Zero(t, source.Len())
+	require.True(t, r.jobs[j.ID].Archived)
 }
 
 func TestDurableVoiceSubmitResultAckAndNoteSurviveLostReplies(t *testing.T) {

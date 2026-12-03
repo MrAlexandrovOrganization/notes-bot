@@ -12,4 +12,4 @@ SET lease_token = $1, lease_until = now() + interval '150 seconds'
 FROM selected
 WHERE job.id = selected.id
 RETURNING job.id::text, job.status, job.error_message, job.note_date, job.note_path,
-          job.audio, job.remote_id, job.transcript, job.result_ready;
+          job.audio, job.remote_id, job.transcript, job.result_ready, job.recorded_at, job.archived;

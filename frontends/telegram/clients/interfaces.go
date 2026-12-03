@@ -69,8 +69,13 @@ type IdempotentNoteByPathService interface {
 	AppendToNoteByPathOnce(context.Context, string, string, string) (bool, error)
 }
 
+type VoiceRecordingService interface {
+	StoreVoiceRecording(context.Context, *notespb.VoiceRecording, io.Reader) (string, error)
+}
+
 // Ensure concrete types satisfy their interfaces at compile time.
 var _ CoreService = (*CoreClient)(nil)
+var _ VoiceRecordingService = (*CoreClient)(nil)
 var _ NotificationsService = (*NotificationsClient)(nil)
 var _ WhisperService = (*WhisperClient)(nil)
 var _ SearchService = (*SearchClient)(nil)

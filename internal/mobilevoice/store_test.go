@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"notes-bot/frontends/telegram/clients"
+	notespb "notes-bot/proto/notes"
 	pb "notes-bot/proto/whisper"
 )
 
@@ -57,10 +59,12 @@ type testTranscriber struct {
 	format     string
 	requestID  string
 	submits    int
+	archived   func() bool
 	checkpoint func()
 }
 
 func (s *testTranscriber) SubmitOnce(_ context.Context, audio io.Reader, format, preset, identity string) (string, int, error) {
+	require.True(s.t, s.archived(), "the original must be archived before Whisper accepts the audio")
 	b, err := io.ReadAll(audio)
 	require.NoError(s.t, err)
 	require.Equal(s.t, s.upload.Audio, b)
@@ -87,11 +91,39 @@ func (s *testTranscriber) Ack(_ context.Context, jobID string) (bool, error) {
 }
 
 type testNotes struct {
+	*testArchive
 	t       *testing.T
 	upload  Upload
 	opID    string
 	written map[string]string
 	calls   int
+}
+
+type testArchive struct {
+	t          *testing.T
+	upload     Upload
+	source     string
+	format     string
+	recordedAt time.Time
+	attempts   int
+	failFirst  bool
+	saved      bool
+}
+
+func (a *testArchive) StoreVoiceRecording(_ context.Context, recording *notespb.VoiceRecording, audio io.Reader) (string, error) {
+	a.attempts++
+	require.Equal(a.t, a.upload.ID, recording.GetId())
+	require.Equal(a.t, a.source, recording.GetSource())
+	require.Equal(a.t, a.format, recording.GetFormat())
+	require.True(a.t, a.recordedAt.Equal(recording.GetCapturedAt().AsTime()))
+	got, err := io.ReadAll(audio)
+	require.NoError(a.t, err)
+	require.Equal(a.t, a.upload.Audio, got)
+	if a.failFirst && a.attempts == 1 {
+		return "", status.Error(codes.Unavailable, "synthetic archive outage")
+	}
+	a.saved = true
+	return "Voice/synthetic", nil
 }
 
 func (n *testNotes) EnsureNote(context.Context, string) (bool, error) {
@@ -153,10 +185,18 @@ func TestDurableVoiceCheckpointsAndReplays(t *testing.T) {
 	job, err := store.Claim(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, job)
+	require.False(t, job.RecordedAt.IsZero())
+	require.True(t, stale.RecordedAt.Equal(job.RecordedAt))
 	require.ErrorIs(t, store.Release(ctx, stale, 0), errLeaseLost)
 	require.NoError(t, store.Release(ctx, job, 0))
 
-	whisper := &testTranscriber{t: t, upload: upload, format: "mp4", requestID: "notes-mobile:" + upload.ID, checkpoint: func() {
+	archive := &testArchive{t: t, upload: upload, source: "mobile", format: "mp4", recordedAt: job.RecordedAt, failFirst: true}
+	whisper := &testTranscriber{t: t, upload: upload, format: "mp4", requestID: "notes-mobile:" + upload.ID, archived: func() bool {
+		var persisted bool
+		err := store.Pool.QueryRow(ctx, "SELECT archived FROM mobile_voice_jobs WHERE id = $1", upload.ID).Scan(&persisted)
+		require.NoError(t, err)
+		return archive.saved && persisted
+	}, checkpoint: func() {
 		var persisted string
 		var hasAudio bool
 		err := store.Pool.QueryRow(ctx, "SELECT transcript, audio IS NOT NULL FROM mobile_voice_jobs WHERE id = $1", upload.ID).Scan(&persisted, &hasAudio)
@@ -164,7 +204,7 @@ func TestDurableVoiceCheckpointsAndReplays(t *testing.T) {
 		require.Equal(t, "Synthetic transcript", persisted)
 		require.False(t, hasAudio)
 	}}
-	notes := &testNotes{t: t, upload: upload, opID: "mobile-voice:" + upload.ID, written: make(map[string]string)}
+	notes := &testNotes{testArchive: archive, t: t, upload: upload, opID: "mobile-voice:" + upload.ID, written: make(map[string]string)}
 	step := func(want string) {
 		// New instance on every step simulates restart and loss of memory state.
 		worker := NewWorker(&Store{Pool: store.Pool}, whisper, notes, zap.NewNop())
@@ -176,10 +216,20 @@ func TestDurableVoiceCheckpointsAndReplays(t *testing.T) {
 		require.NoError(t, err)
 	}
 	step(Queued)
+	require.Zero(t, whisper.submits, "archive errors must retry before handing the recording off")
+	var hasAudio, archived bool
+	err = store.Pool.QueryRow(ctx, "SELECT audio IS NOT NULL, archived FROM mobile_voice_jobs WHERE id = $1", upload.ID).Scan(&hasAudio, &archived)
+	require.NoError(t, err)
+	require.True(t, hasAudio)
+	require.False(t, archived)
+	step(Queued)
+	require.Zero(t, whisper.submits, "the archive must checkpoint before handing the recording off")
+	step(Queued)
 	step(Transcribing)
 	step(Transcribing)
 	step(Transcribing)
 	step(Saved)
+	require.Equal(t, 2, archive.attempts, "retrying transcription must not repeat archive writes")
 	require.Equal(t, 2, whisper.submits)
 	require.Equal(t, 2, notes.calls)
 	require.Len(t, notes.written, 1)
@@ -204,19 +254,30 @@ func TestWebVoiceMigrationLeavesLegacyMobileQueueRunning(t *testing.T) {
 	_, created, err := mobile.Enqueue(ctx, legacy)
 	require.NoError(t, err)
 	require.True(t, created)
-	job, err := mobile.Claim(ctx)
+	// Simulate the legacy worker taking this job before the archive migration.
+	_, err = mobile.Pool.Exec(ctx, "UPDATE mobile_voice_jobs SET status = 'transcribing', remote_id = $2, audio = NULL WHERE id = $1", legacy.ID, "synthetic-legacy-id")
 	require.NoError(t, err)
-	require.Equal(t, legacy.ID, job.ID)
-	job.State, job.RemoteID = Transcribing, "synthetic-legacy-id"
-	require.NoError(t, mobile.Release(ctx, job, 0))
+	backlog := Upload{ID: uuid.NewString(), Path: "Synthetic/backlog.md", Audio: legacy.Audio}
+	_, _, err = mobile.Enqueue(ctx, backlog)
+	require.NoError(t, err)
+	var backlogAt time.Time
+	require.NoError(t, mobile.Pool.QueryRow(ctx, "SELECT next_at FROM mobile_voice_jobs WHERE id = $1", backlog.ID).Scan(&backlogAt))
 
 	require.NoError(t, mobile.Migrate(ctx))
 	require.NoError(t, mobile.Migrate(ctx))
 	var legacyVersion int
 	require.NoError(t, mobile.Pool.QueryRow(ctx, "SELECT max(version) FROM mobile_voice_schema_migrations").Scan(&legacyVersion))
 	require.Equal(t, 1, legacyVersion, "older mobile binaries check for exactly version 1")
+	var orderVersion int
+	require.NoError(t, mobile.Pool.QueryRow(ctx, sql("sql/order_migration_version")).Scan(&orderVersion))
+	require.Equal(t, 3, orderVersion, "older mobile binaries check for exactly order version 3")
+	var recordedAt time.Time
+	require.NoError(t, mobile.Pool.QueryRow(ctx, "SELECT recorded_at FROM mobile_voice_jobs WHERE id = $1", backlog.ID).Scan(&recordedAt))
+	require.True(t, backlogAt.Equal(recordedAt), "pending legacy recordings retain their available archive date")
+	_, err = mobile.Pool.Exec(ctx, "UPDATE mobile_voice_jobs SET status = 'failed' WHERE id = $1", backlog.ID)
+	require.NoError(t, err)
 	require.NoError(t, web.CheckSchema(ctx))
-	job, err = web.Claim(ctx)
+	job, err := web.Claim(ctx)
 	require.NoError(t, err)
 	require.Nil(t, job, "web worker must not process existing mobile jobs")
 
@@ -246,9 +307,13 @@ func TestWebVoiceMigrationLeavesLegacyMobileQueueRunning(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, job, "legacy mobile claim cannot see the browser's queued recording")
 
-	whisper := &testTranscriber{t: t, upload: upload, format: "webm", requestID: "notes-web:" + upload.ID, checkpoint: func() {}}
-	notes := &testNotes{t: t, upload: upload, opID: "web-voice:" + upload.ID, written: make(map[string]string)}
-	for _, expected := range []string{Queued, Transcribing, Transcribing, Transcribing, Saved} {
+	require.NoError(t, mobile.Pool.QueryRow(ctx, "SELECT recorded_at FROM web_voice_jobs WHERE id = $1", upload.ID).Scan(&recordedAt))
+	archive := &testArchive{t: t, upload: upload, source: "web", format: "webm", recordedAt: recordedAt}
+	whisper := &testTranscriber{t: t, upload: upload, format: "webm", requestID: "notes-web:" + upload.ID, archived: func() bool {
+		return archive.saved
+	}, checkpoint: func() {}}
+	notes := &testNotes{testArchive: archive, t: t, upload: upload, opID: "web-voice:" + upload.ID, written: make(map[string]string)}
+	for _, expected := range []string{Queued, Queued, Transcribing, Transcribing, Transcribing, Saved} {
 		worker := NewWorker(NewWebStore(mobile.Pool), whisper, notes, zap.NewNop())
 		require.Zero(t, worker.step(ctx))
 		state, err := web.Get(ctx, upload.ID)
@@ -257,6 +322,7 @@ func TestWebVoiceMigrationLeavesLegacyMobileQueueRunning(t *testing.T) {
 		_, err = mobile.Pool.Exec(ctx, "UPDATE web_voice_jobs SET next_at = now() WHERE id = $1", upload.ID)
 		require.NoError(t, err)
 	}
+	require.Equal(t, 1, archive.attempts)
 	require.Equal(t, 2, whisper.submits)
 	require.Equal(t, 2, notes.calls)
 	require.Len(t, notes.written, 1)
@@ -282,6 +348,10 @@ func (*orderedTranscriber) Ack(context.Context, string) (bool, error) { return t
 
 type orderedNotes struct {
 	written []string
+}
+
+func (*orderedNotes) StoreVoiceRecording(context.Context, *notespb.VoiceRecording, io.Reader) (string, error) {
+	return "Voice/synthetic", nil
 }
 
 func (*orderedNotes) EnsureNote(context.Context, string) (bool, error) { return true, nil }
@@ -340,12 +410,15 @@ func TestVoiceDeliveryKeepsArrivalOrderAcrossTranscriptionSpeedsAndQueues(t *tes
 		require.Equal(t, state, job.State)
 		require.Equal(t, ready, job.ResultReady)
 	}
+	step(mobile, long, Queued, false)
 	step(mobile, long, Transcribing, false)
 	step(mobile, long, Transcribing, false)
+	step(web, short, Queued, false)
 	step(web, short, Transcribing, false)
 	step(web, short, Transcribing, true)
 	step(web, short, Transcribing, true)
 	require.Empty(t, notes.written, "fast transcription must wait for the first recording")
+	step(web, other, Queued, false)
 	step(web, other, Transcribing, false)
 	step(web, other, Transcribing, true)
 	step(web, other, Saved, true)

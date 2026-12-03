@@ -11,8 +11,10 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"notes-bot/frontends/telegram/clients"
+	notespb "notes-bot/proto/notes"
 	pb "notes-bot/proto/whisper"
 )
 
@@ -43,6 +45,7 @@ type transcriber interface {
 type noteWriter interface {
 	clients.IdempotentNoteService
 	clients.IdempotentNoteByPathService
+	clients.VoiceRecordingService
 	EnsureNote(context.Context, string) (bool, error)
 }
 
@@ -74,7 +77,7 @@ func (w *Worker) Run(ctx context.Context) {
 }
 
 // Persist one checkpoint per claim. A replacement process resumes from the
-// last checkpoint and uses the same operation identity for both external calls.
+// last checkpoint and uses the same operation identity for each external call.
 func (w *Worker) step(ctx context.Context) time.Duration {
 	claimCtx, cancelClaim := context.WithTimeout(ctx, 5*time.Second)
 	job, err := w.store.Claim(claimCtx)
@@ -114,14 +117,28 @@ func (w *Worker) advance(ctx context.Context, job *Job) time.Duration {
 }
 
 func (w *Worker) submit(ctx context.Context, job *Job) time.Duration {
-	format, identity := "mp4", "notes-mobile:"+job.ID
+	format, source := "mp4", "mobile"
 	if job.web {
-		format, identity = WebAudioFormat(job.Audio), "notes-web:"+job.ID
+		format, source = WebAudioFormat(job.Audio), "web"
 		if format == "" {
 			job.State, job.Error = Failed, invalidRecording
 			return 0
 		}
 	}
+	if !job.Archived {
+		recording := &notespb.VoiceRecording{
+			Id: job.ID, Source: source, Format: format, CapturedAt: timestamppb.New(job.RecordedAt),
+		}
+		if _, err := w.notes.StoreVoiceRecording(ctx, recording, bytes.NewReader(job.Audio)); err != nil {
+			w.logger.Warn("failed to archive voice recording", zap.String("job_id", job.ID), zap.String("code", status.Code(err).String()))
+			return retryAfter
+		}
+		// Checkpoint the archive before calling Whisper so its retries
+		// don't repeatedly upload the original to Core.
+		job.Archived = true
+		return 0
+	}
+	identity := "notes-" + source + ":" + job.ID
 	remoteID, _, err := w.whisper.SubmitOnce(ctx, bytes.NewReader(job.Audio), format, "voice", identity)
 	switch {
 	case status.Code(err) == codes.InvalidArgument:

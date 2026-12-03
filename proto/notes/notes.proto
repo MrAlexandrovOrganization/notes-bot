@@ -3,6 +3,7 @@ syntax = "proto3";
 package notes;
 
 import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
 
 option go_package = "notes-bot/proto/notes";
 
@@ -32,6 +33,31 @@ service NotesService {
   // User-facing editing keeps diary structure and operation receipts on the server.
   rpc ReadNoteEdit(NoteEditTarget) returns (ReadMarkdownResponse);
   rpc SaveNoteEdit(SaveNoteEditRequest) returns (ReadMarkdownResponse);
+  // Internal recording intake. The first chunk identifies the immutable recording.
+  rpc StoreVoiceRecording(stream VoiceRecordingChunk) returns (VoiceRecordingReceipt);
+}
+
+// Private receiver for installations that archive recordings on a separate host.
+service VoiceArchiveService {
+  rpc StoreVoiceRecording(stream VoiceRecordingChunk) returns (VoiceRecordingReceipt);
+}
+
+message VoiceRecording {
+  string id = 1;
+  string source = 2;
+  string format = 3;
+  google.protobuf.Timestamp captured_at = 4;
+}
+
+message VoiceRecordingChunk {
+  oneof payload {
+    VoiceRecording recording = 1;
+    bytes audio = 2;
+  }
+}
+
+message VoiceRecordingReceipt {
+  string path = 1;
 }
 
 message DateRequest {

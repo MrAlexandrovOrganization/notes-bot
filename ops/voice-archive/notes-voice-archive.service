@@ -1,0 +1,30 @@
+[Unit]
+Description=Receive original Notes recordings over the tailnet
+After=network-online.target tailscaled.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=maxim
+Group=maxim
+ExecStart=/home/maxim/.local/bin/notes-voice-archive
+Environment=VOICE_ARCHIVE_LISTEN_ADDR=100.64.0.11:50058
+Environment=VOICE_ARCHIVE_ROOT=/home/maxim/.local/share/notes-voice-archive
+Environment=VOICE_ARCHIVE_CONFIG_DIR=/home/maxim/.config/notes-voice-archive
+Environment=TIMEZONE_OFFSET_HOURS=3
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=15s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/maxim/.local/share/notes-voice-archive
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

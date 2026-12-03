@@ -56,6 +56,8 @@ type Job struct {
 	RemoteID    string
 	Transcript  string
 	ResultReady bool
+	RecordedAt  time.Time
+	Archived    bool
 	Lease       string
 	web         bool
 }
@@ -143,6 +145,21 @@ func (s *Store) Migrate(ctx context.Context) error {
 	default:
 		return errors.New("unsupported voice delivery order schema version")
 	}
+	// Keep the order version separate so older workers can still start
+	// against this additive migration during rollout or rollback.
+	var archiveVersion int
+	if err := tx.QueryRow(ctx, sql("sql/archive_migration_version")).Scan(&archiveVersion); err != nil {
+		return err
+	}
+	switch archiveVersion {
+	case 0:
+		if _, err := tx.Exec(ctx, sql("migrations/004")); err != nil {
+			return err
+		}
+	case 4:
+	default:
+		return errors.New("unsupported voice archive schema version")
+	}
 	return tx.Commit(ctx)
 }
 
@@ -150,6 +167,10 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	var orderVersion int
 	if s.Pool.QueryRow(ctx, sql("sql/order_migration_version")).Scan(&orderVersion) != nil || orderVersion != 3 {
 		return errors.New("voice delivery order schema unavailable; run make migrate-voice")
+	}
+	var archiveVersion int
+	if s.Pool.QueryRow(ctx, sql("sql/archive_migration_version")).Scan(&archiveVersion) != nil || archiveVersion != 4 {
+		return errors.New("voice archive schema unavailable; run make migrate-voice")
 	}
 	if s.web {
 		var version int
@@ -216,7 +237,7 @@ func (s *Store) Claim(ctx context.Context) (*Job, error) {
 	job := &Job{Lease: uuid.NewString(), web: s.web}
 	err := s.Pool.QueryRow(ctx, s.jobSQL("claim"), job.Lease).Scan(
 		&job.ID, &job.State, &job.Error, &job.UploadDate, &job.UploadPath,
-		&job.Audio, &job.RemoteID, &job.Transcript, &job.ResultReady)
+		&job.Audio, &job.RemoteID, &job.Transcript, &job.ResultReady, &job.RecordedAt, &job.Archived)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -232,7 +253,7 @@ func (s *Store) IsFront(ctx context.Context, job *Job) (bool, error) {
 func (s *Store) Release(ctx context.Context, job *Job, delay time.Duration) error {
 	next := pgtype.Interval{Microseconds: delay.Microseconds(), Valid: true}
 	tag, err := s.Pool.Exec(ctx, s.jobSQL("release"), job.ID, job.Lease,
-		job.State, job.RemoteID, job.Transcript, job.Error, job.ResultReady, next)
+		job.State, job.RemoteID, job.Transcript, job.Error, job.ResultReady, next, job.Archived)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errLeaseLost
 	}
