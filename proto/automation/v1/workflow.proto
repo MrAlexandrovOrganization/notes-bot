@@ -28,7 +28,16 @@ message WorkflowTrigger {
   oneof kind {
     PlaceTrigger place = 1;
     TaskTrigger task_status = 2;
+    ReminderTaskTrigger reminder_task_status = 3;
+    WorkflowTaskTrigger workflow_task_status = 4;
   }
+}
+
+message WorkflowTaskTrigger {
+  int64 workflow_id = 1;
+  // Stable UUID of a task-producing step in the selected workflow.
+  string step_id = 2;
+  TaskStatus target_status = 3;
 }
 
 message PlaceTrigger {
@@ -76,7 +85,7 @@ message WorkflowTaskCondition {
   string date = 1;
   // Exact title of a legacy task reference.
   string text = 2;
-  // References an earlier create-task step.
+  // References an earlier step that creates a task directly or through a reminder.
   string created_by_step = 3;
   TaskStatus status = 4;
   // UUID of an existing task on the selected day.

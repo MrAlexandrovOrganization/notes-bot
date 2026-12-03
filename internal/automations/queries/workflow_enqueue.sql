@@ -3,6 +3,7 @@ WITH matched AS (
     FROM automation_workflows
     WHERE trigger_kind = $1 AND trigger_subject = $2 AND trigger_value = $3
       AND starts_at <= $4 AND enabled AND NOT deleted AND user_id = $8
+      AND ($9::bigint[] IS NULL OR id = ANY($9::bigint[]))
     FOR SHARE
 )
 INSERT INTO automation_workflow_runs

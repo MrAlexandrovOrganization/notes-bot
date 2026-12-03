@@ -85,6 +85,12 @@ func workflowMutationError(err error) (int, string) {
 		return http.StatusBadRequest, views.WorkflowDependencyError
 	case "place trigger references a removed place":
 		return http.StatusBadRequest, views.WorkflowPlaceMissing
+	case "reminder trigger references a removed reminder", "reminder trigger requires a reminder that creates tasks":
+		return http.StatusBadRequest, views.WorkflowReminderSourceMissing
+	case "workflow trigger references a removed workflow", "workflow trigger references a step that does not create tasks":
+		return http.StatusBadRequest, views.WorkflowTaskSourceMissing
+	case "workflow task trigger creates a cycle":
+		return http.StatusBadRequest, views.WorkflowTriggerCycle
 	case "location service is not configured", "places temporarily unavailable":
 		return http.StatusServiceUnavailable, views.WorkflowPlacesUnavailable
 	case "workflow needs at least one step", "branch needs at least one step", "condition group needs at least one condition":
@@ -129,12 +135,22 @@ func (a *App) renderWorkflowEditor(w http.ResponseWriter, r *http.Request, d vie
 	ctx, cancel := context.WithTimeout(r.Context(), workflowTimeout)
 	defer cancel()
 	var places *pb.ListWorkflowPlacesResponse
+	var availableWorkflows *pb.ListWorkflowsResponse
+	var reminders []*clients.ReminderInfo
 	var today string
-	var placesErr error
+	var placesErr, workflowsErr, remindersErr error
 	var requests sync.WaitGroup
 	requests.Go(func() {
 		places, placesErr = a.Workflows.ListWorkflowPlaces(ctx, &pb.ListWorkflowPlacesRequest{UserId: a.Cfg.RootID})
 	})
+	requests.Go(func() {
+		availableWorkflows, workflowsErr = a.Workflows.ListWorkflows(ctx, &pb.ListWorkflowsRequest{UserId: a.Cfg.RootID})
+	})
+	if a.Notifications != nil {
+		requests.Go(func() {
+			reminders, remindersErr = a.Notifications.ListReminders(ctx, a.Cfg.RootID)
+		})
+	}
 	if a.Core != nil {
 		requests.Go(func() {
 			if date, err := a.Core.GetTodayDate(ctx); err == nil {
@@ -152,11 +168,56 @@ func (a *App) renderWorkflowEditor(w http.ResponseWriter, r *http.Request, d vie
 		return
 	}
 	d.JSON, d.Today, d.Places, d.PlacesError = string(data), today, places.GetPlaces(), placesErr != nil
+	d.ReminderSourcesError = a.Notifications == nil || remindersErr != nil
+	if !d.ReminderSourcesError {
+		for _, reminder := range reminders {
+			if reminder == nil || reminder.ID <= 0 || !reminder.IsActive || !reminder.CreateTask {
+				continue
+			}
+			source := views.WorkflowReminderSource{ID: reminder.ID, Title: reminder.Title}
+			if !reminder.NextFireAt.IsZero() {
+				source.NextFire = timeutil.FormatLocalTime(reminder.NextFireAt, a.Cfg.TimezoneOffsetHours)
+			}
+			d.ReminderSources = append(d.ReminderSources, source)
+		}
+	}
+	d.WorkflowSourcesError = workflowsErr != nil
+	if !d.WorkflowSourcesError {
+		for _, other := range availableWorkflows.GetWorkflows() {
+			if other.GetId() <= 0 || other.GetId() == d.Workflow.GetId() {
+				continue
+			}
+			steps := appendWorkflowTaskSources(nil, other.GetSteps(), "")
+			if len(steps) > 0 {
+				d.WorkflowSources = append(d.WorkflowSources, views.WorkflowTaskSource{ID: other.GetId(), Name: other.GetName(), Steps: steps})
+			}
+		}
+	}
 	if code != http.StatusOK {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(code)
 	}
 	a.render(w, r, views.WorkflowEditor(d))
+}
+
+func appendWorkflowTaskSources(out []views.WorkflowTaskSourceStep, steps []*pb.WorkflowStep, prefix string) []views.WorkflowTaskSourceStep {
+	for i, step := range steps {
+		position := prefix + strconv.Itoa(i+1)
+		switch action := step.GetKind().(type) {
+		case *pb.WorkflowStep_CreateTask:
+			out = append(out, views.WorkflowTaskSourceStep{ID: step.GetId(), Position: position, Title: action.CreateTask})
+		case *pb.WorkflowStep_CreateReminder:
+			if action.CreateReminder.GetCreateTask() {
+				out = append(out, views.WorkflowTaskSourceStep{
+					ID: step.GetId(), Position: position, Title: action.CreateReminder.GetTitle(), Reminder: true,
+				})
+			}
+		case *pb.WorkflowStep_Branch:
+			out = appendWorkflowTaskSources(out, action.Branch.GetThenSteps(), position+".да.")
+			out = appendWorkflowTaskSources(out, action.Branch.GetElseSteps(), position+".иначе.")
+		}
+	}
+	return out
 }
 
 func (a *App) workflowForm(w http.ResponseWriter, r *http.Request) bool {

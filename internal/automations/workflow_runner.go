@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"notes-bot/internal/taskidentity"
 	pb "notes-bot/proto/automation/v1"
 )
 
@@ -25,6 +26,7 @@ const (
 type workflowRunState struct {
 	PendingSteps     []string          `json:"pending_steps"`
 	CreatedTaskDates map[string]string `json:"task_dates,omitempty"`
+	ReminderTaskIDs  map[string]string `json:"reminder_task_ids,omitempty"`
 }
 
 type workflowJob struct {
@@ -151,6 +153,9 @@ func (s *WorkflowServer) runStep(ctx context.Context, job *workflowJob, now time
 		if s.Tasks == nil {
 			return state, now, status.Error(codes.Unavailable, "task service is unavailable")
 		}
+		if err := s.Store.recordWorkflowTaskOutput(ctx, job.id, step.GetId(), operation, false); err != nil {
+			return state, now, err
+		}
 		date := s.Store.Day.Date(job.dueAt)
 		err := s.Tasks.CreateTask(ctx, date, value.CreateTask, operation, operation)
 		state.CreatedTaskDates[step.GetId()] = date
@@ -161,11 +166,32 @@ func (s *WorkflowServer) runStep(ctx context.Context, job *workflowJob, now time
 		}
 		r := value.CreateReminder
 		fireAt := job.dueAt.Add(time.Duration(r.GetDelayMinutes()) * time.Minute)
-		return state, now, s.Reminders.CreateReminder(ctx, s.Owner, r.GetTitle(), fireAt, r.GetCreateTask(), operation)
+		if !r.GetCreateTask() {
+			_, err := s.Reminders.CreateReminder(ctx, s.Owner, r.GetTitle(), fireAt, false, operation)
+			return state, now, err
+		}
+		if err := s.Store.recordWorkflowTaskOutput(ctx, job.id, step.GetId(), operation, true); err != nil {
+			return state, now, err
+		}
+		reminderID, err := s.Reminders.CreateReminder(ctx, s.Owner, r.GetTitle(), fireAt, true, operation)
+		if err != nil {
+			return state, now, err
+		}
+		if reminderID <= 0 {
+			return state, now, status.Error(codes.Unavailable, "reminder id is missing")
+		}
+		if state.ReminderTaskIDs == nil {
+			state.ReminderTaskIDs = make(map[string]string)
+		}
+		state.CreatedTaskDates[step.GetId()] = s.Store.Day.Date(fireAt)
+		state.ReminderTaskIDs[step.GetId()] = taskidentity.ReminderTaskID(taskidentity.ReminderTaskOperationID(reminderID, fireAt))
+		return state, now, nil
 	case *pb.WorkflowStep_WaitSeconds:
-		return state, now.Add(time.Duration(value.WaitSeconds) * time.Second), nil
+		// The initial due time comes from the trigger; subsequent steps inherit
+		// the preceding step's progress. Polling late does not restart the wait.
+		return state, job.dueAt.Add(time.Duration(value.WaitSeconds) * time.Second), nil
 	case *pb.WorkflowStep_Branch:
-		passed, err := s.matchesWorkflowCondition(ctx, value.Branch.GetCondition(), job.id, job.dueAt, state.CreatedTaskDates)
+		passed, err := s.matchesWorkflowCondition(ctx, value.Branch.GetCondition(), job.id, job.dueAt, state)
 		if err != nil {
 			return state, now, err
 		}
@@ -180,12 +206,12 @@ func (s *WorkflowServer) runStep(ctx context.Context, job *workflowJob, now time
 	}
 }
 
-func (s *WorkflowServer) matchesWorkflowCondition(ctx context.Context, condition *pb.WorkflowCondition, runID int64, dueAt time.Time, dates map[string]string) (bool, error) {
+func (s *WorkflowServer) matchesWorkflowCondition(ctx context.Context, condition *pb.WorkflowCondition, runID int64, dueAt time.Time, state workflowRunState) (bool, error) {
 	switch value := condition.GetKind().(type) {
 	case *pb.WorkflowCondition_Group:
 		any := value.Group.GetAny()
 		for _, child := range value.Group.GetConditions() {
-			passed, err := s.matchesWorkflowCondition(ctx, child, runID, dueAt, dates)
+			passed, err := s.matchesWorkflowCondition(ctx, child, runID, dueAt, state)
 			if err != nil || passed == any {
 				return passed, err
 			}
@@ -202,9 +228,12 @@ func (s *WorkflowServer) matchesWorkflowCondition(ctx context.Context, condition
 			return err == nil && current == task.GetStatus(), err
 		}
 		if stepID := task.GetCreatedByStep(); stepID != "" {
-			date, id = dates[stepID], workflowStepOperation(runID, stepID)
+			date, id = state.CreatedTaskDates[stepID], state.ReminderTaskIDs[stepID]
 			if date == "" {
 				return false, status.Error(codes.DataLoss, "created task is missing from run state")
+			}
+			if id == "" {
+				id = workflowStepOperation(runID, stepID)
 			}
 		} else if date == "" {
 			date = s.Store.Day.Date(dueAt)

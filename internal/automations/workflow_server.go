@@ -11,8 +11,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"notes-bot/internal/taskactions"
 	pb "notes-bot/proto/automation/v1"
 	loc "notes-bot/proto/location/v1"
+	notifications "notes-bot/proto/notifications"
 )
 
 type WorkflowTasks interface {
@@ -22,7 +24,7 @@ type WorkflowTasks interface {
 }
 
 type WorkflowReminders interface {
-	CreateReminder(ctx context.Context, userID int64, title string, fireAt time.Time, createTask bool, requestID string) error
+	CreateReminder(ctx context.Context, userID int64, title string, fireAt time.Time, createTask bool, requestID string) (int64, error)
 }
 
 type WorkflowLocation interface {
@@ -32,12 +34,13 @@ type WorkflowLocation interface {
 
 type WorkflowServer struct {
 	pb.UnimplementedWorkflowsServiceServer
-	Store         *Store
-	Owner         int64
-	Tasks         WorkflowTasks
-	Reminders     WorkflowReminders
-	Location      WorkflowLocation
-	LocationToken string
+	Store           *Store
+	Owner           int64
+	Tasks           WorkflowTasks
+	Reminders       WorkflowReminders
+	ReminderSources ReminderReader
+	Location        WorkflowLocation
+	LocationToken   string
 }
 
 func (s *WorkflowServer) authorize(user int64) error {
@@ -141,8 +144,31 @@ func (s *WorkflowServer) workflowPlaces(ctx context.Context) ([]*loc.Place, erro
 	return places.GetPlaces(), nil
 }
 
-func (s *WorkflowServer) validateWorkflowTrigger(ctx context.Context, match workflowMatch) error {
-	if match.kind != workflowPlace {
+func (s *WorkflowServer) validateWorkflowTrigger(ctx context.Context, trigger *pb.WorkflowTrigger) error {
+	if scheduled := trigger.GetReminderTaskStatus(); scheduled != nil {
+		if s.ReminderSources == nil {
+			return status.Error(codes.Unavailable, "reminders temporarily unavailable")
+		}
+		resp, err := s.ReminderSources.GetReminder(ctx, &notifications.GetReminderRequest{
+			UserId: s.Owner, ReminderId: scheduled.GetReminderId(),
+		})
+		if status.Code(err) == codes.NotFound {
+			return status.Error(codes.InvalidArgument, "reminder trigger references a removed reminder")
+		}
+		if err != nil {
+			return status.Error(codes.Unavailable, "reminders temporarily unavailable")
+		}
+		reminder := resp.GetReminder()
+		if reminder.GetId() != scheduled.GetReminderId() || reminder.GetUserId() != s.Owner {
+			return status.Error(codes.InvalidArgument, "reminder trigger references a removed reminder")
+		}
+		if !reminder.GetCreateTask() || !taskactions.ValidTitle(reminder.GetTitle()) {
+			return status.Error(codes.InvalidArgument, "reminder trigger requires a reminder that creates tasks")
+		}
+		return nil
+	}
+	p := trigger.GetPlace()
+	if p == nil {
 		return nil
 	}
 	if s.Location == nil {
@@ -153,7 +179,7 @@ func (s *WorkflowServer) validateWorkflowTrigger(ctx context.Context, match work
 		return err
 	}
 	for _, place := range places {
-		if place.GetId() == match.subject {
+		if place.GetId() == p.GetPlaceId() {
 			return nil
 		}
 	}

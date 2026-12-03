@@ -18,6 +18,9 @@ const (
 	WorkflowPlaceMissing = "Место больше недоступно. Выберите другое место."
 	WorkflowEmptyError = "Добавьте шаг в сценарий и хотя бы в одну ветку каждого блока. В группах должно быть хотя бы одно условие."
 	WorkflowTaskChanged = "Не удалось выбрать задачу. Проверьте дату и выберите её заново."
+	WorkflowReminderSourceMissing = "Уведомление больше недоступно или не создаёт задачи. Выберите другое уведомление."
+	WorkflowTaskSourceMissing = "Выбранный сценарий или его шаг больше не создаёт эту задачу. Выберите другой источник."
+	WorkflowTriggerCycle = "Этот сценарий уже запускает выбранный сценарий напрямую или через другие сценарии. Выберите другой источник."
 )
 
 type WorkflowsPageData struct {
@@ -38,7 +41,45 @@ type WorkflowEditorData struct {
 	Today string
 	Places []*pb.WorkflowPlace
 	PlacesError bool
+	ReminderSources []WorkflowReminderSource
+	ReminderSourcesError bool
+	WorkflowSources []WorkflowTaskSource
+	WorkflowSourcesError bool
 	Error string
+}
+
+type WorkflowReminderSource struct {
+	ID int64
+	Title string
+	NextFire string
+}
+
+func (s WorkflowReminderSource) optionLabel() string {
+	if s.NextFire == "" {
+		return s.Title
+	}
+	return s.Title + " · " + s.NextFire
+}
+
+type WorkflowTaskSource struct {
+	ID int64
+	Name string
+	Steps []WorkflowTaskSourceStep
+}
+
+type WorkflowTaskSourceStep struct {
+	ID string
+	Position string
+	Title string
+	Reminder bool
+}
+
+func (s WorkflowTaskSourceStep) optionLabel() string {
+	prefix := "Шаг " + s.Position + " · "
+	if s.Reminder {
+		return prefix + "Из уведомления «" + s.Title + "»"
+	}
+	return prefix + s.Title
 }
 
 func workflowTriggerLabel(w *pb.Workflow) string {
@@ -48,6 +89,12 @@ func workflowTriggerLabel(w *pb.Workflow) string {
 			return "Выход из места"
 		}
 		return "Вход в место"
+	}
+	if trigger.GetReminderTaskStatus() != nil {
+		return "Статус задачи из расписания"
+	}
+	if trigger.GetWorkflowTaskStatus() != nil {
+		return "Статус задачи из сценария"
 	}
 	return "Изменение статуса задачи"
 }
@@ -158,7 +205,7 @@ templ workflowRow(w *pb.Workflow) {
 templ WorkflowEditor(d WorkflowEditorData) {
 	@Page(WorkflowTitle, "automations") {
 		<link rel="stylesheet" href="/static/workflows.css?v=task-picker"/>
-		<script src="/static/workflows.js?v=task-picker" defer></script>
+		<script src="/static/workflows.js?v=future-tasks" defer></script>
 		<a class="workflow-back notes-accent" href="/automations">← Автоматизации</a>
 		if d.Workflow.GetId() == 0 {
 			<h1 class="notes-title">Новый сценарий</h1>
@@ -183,6 +230,8 @@ templ WorkflowEditor(d WorkflowEditorData) {
 						<option value="">Выберите событие</option>
 						<option value="place" disabled?={ len(d.Places) == 0 && d.Workflow.GetTrigger().GetPlace() == nil }>Вход или выход из места</option>
 						<option value="taskStatus">Изменение статуса задачи</option>
+						<option value="reminderTaskStatus">Статус задачи из расписания</option>
+						<option value="workflowTaskStatus">Статус задачи из другого сценария</option>
 					</select>
 				</label>
 				<div class="workflow-fields" data-trigger-fields></div>
@@ -190,6 +239,27 @@ templ WorkflowEditor(d WorkflowEditorData) {
 					<option value="">Выберите место</option>
 					for _, place := range d.Places {
 						<option value={ place.GetId() }>{ place.GetName() }</option>
+					}
+				</template>
+				<template data-reminder-source-options>
+					if d.ReminderSourcesError {
+						<option value="">Не удалось загрузить уведомления</option>
+					} else if len(d.ReminderSources) == 0 {
+						<option value="">Нет уведомлений, которые создают задачи</option>
+					} else {
+						<option value="">Выберите уведомление</option>
+					}
+					for _, source := range d.ReminderSources {
+						<option value={ strconv.FormatInt(source.ID, 10) }>{ source.optionLabel() }</option>
+					}
+				</template>
+				<template data-workflow-source-options data-unavailable?={ d.WorkflowSourcesError }>
+					for _, source := range d.WorkflowSources {
+						<optgroup label={ source.Name } data-workflow-id={ strconv.FormatInt(source.ID, 10) }>
+							for _, step := range source.Steps {
+								<option value={ step.ID }>{ step.optionLabel() }</option>
+							}
+						</optgroup>
 					}
 				</template>
 				if d.PlacesError {

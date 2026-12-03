@@ -169,6 +169,7 @@ func main() {
 		autoServer := &automations.Server{Store: autoStore, Owner: owner, Core: core, Events: events, Reminders: reminderServer}
 		workflowServer = &automations.WorkflowServer{
 			Store: autoStore, Owner: owner, Tasks: workflowTasks{core}, Reminders: workflowReminders{reminderServer},
+			ReminderSources: reminderServer,
 		}
 		actionWorkers.Go(func() {
 			taskactions.Run(ctx, core, autoStore.TaskQueue(), "automation", owner, func() { logger.Warn("automation task action failed; retry retained") })

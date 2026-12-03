@@ -24,13 +24,17 @@ import (
 
 type webWorkflowClient struct {
 	pb.WorkflowsServiceClient
-	workflow *pb.Workflow
-	save     *pb.SaveWorkflowRequest
-	saveErr  error
-	deleted  *pb.DeleteWorkflowRequest
+	workflow  *pb.Workflow
+	workflows []*pb.Workflow
+	save      *pb.SaveWorkflowRequest
+	saveErr   error
+	deleted   *pb.DeleteWorkflowRequest
 }
 
 func (c *webWorkflowClient) ListWorkflows(_ context.Context, _ *pb.ListWorkflowsRequest, _ ...grpc.CallOption) (*pb.ListWorkflowsResponse, error) {
+	if c.workflows != nil {
+		return &pb.ListWorkflowsResponse{Workflows: c.workflows}, nil
+	}
 	return &pb.ListWorkflowsResponse{Workflows: []*pb.Workflow{c.workflow}}, nil
 }
 
@@ -123,6 +127,78 @@ func TestWebWorkflowEditorKeepsDraftAndRestrictsTaskLookup(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, deleted.Code)
 	require.EqualValues(t, 101, client.deleted.GetUserId())
 	require.EqualValues(t, 7, client.deleted.GetId())
+}
+
+func TestWebWorkflowEditorOffersFutureTaskSourcesAndKeepsDraft(t *testing.T) {
+	a := testApp(t)
+	a.Cfg.RootID = 101
+	a.Cfg.TimezoneOffsetHours = 3
+	taskStep, reminderStep := uuid.NewString(), uuid.NewString()
+	const sourceID int64 = 9007199254740993
+	client := &webWorkflowClient{workflows: []*pb.Workflow{
+		{Id: 7, Revision: 1, Name: "Текущий", Steps: []*pb.WorkflowStep{
+			{Id: uuid.NewString(), Kind: &pb.WorkflowStep_CreateTask{CreateTask: "Исключённый самоссылочный шаг"}},
+		}},
+		{Id: sourceID, Revision: 1, Name: "Источник <задач>", Steps: []*pb.WorkflowStep{
+			{Id: taskStep, Kind: &pb.WorkflowStep_CreateTask{CreateTask: "Прочитать книгу"}},
+			{Id: uuid.NewString(), Kind: &pb.WorkflowStep_Branch{Branch: &pb.WorkflowBranch{
+				ThenSteps: []*pb.WorkflowStep{
+					{Id: reminderStep, Kind: &pb.WorkflowStep_CreateReminder{CreateReminder: &pb.WorkflowReminder{Title: "Прочитать книгу", CreateTask: true}}},
+				},
+				ElseSteps: []*pb.WorkflowStep{
+					{Id: uuid.NewString(), Kind: &pb.WorkflowStep_CreateReminder{CreateReminder: &pb.WorkflowReminder{Title: "Только уведомление из сценария"}}},
+				},
+			}}},
+		}},
+	}}
+	a.Workflows = client
+	a.Notifications = &fakeNotifications{reminders: []*clients.ReminderInfo{
+		{ID: sourceID, Title: "Книга по расписанию", NextFireAt: time.Date(2026, 12, 3, 6, 30, 0, 0, time.UTC), IsActive: true, CreateTask: true},
+		{ID: 8, Title: "Только уведомление", IsActive: true},
+		{ID: 9, Title: "Неактивное уведомление", CreateTask: true},
+	}}
+	router := a.NewRouter()
+	cookie := &http.Cookie{Name: sessionCookieName, Value: a.signSession(newSessionID(), time.Now().Add(time.Hour))}
+	request := func(method, path string, fields url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(fields.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	page := request(http.MethodGet, "/automations/workflows/7", nil)
+	require.Equal(t, http.StatusOK, page.Code)
+	_, sources, found := strings.Cut(page.Body.String(), "<template data-reminder-source-options>")
+	require.True(t, found)
+	require.Contains(t, sources, `value="9007199254740993"`)
+	require.Contains(t, sources, "Книга по расписанию · 03.12.2026 09:30")
+	require.Contains(t, sources, `label="Источник &lt;задач&gt;" data-workflow-id="9007199254740993"`)
+	require.Contains(t, sources, `value="`+taskStep+`">Шаг 1 · Прочитать книгу`)
+	require.Contains(t, sources, `value="`+reminderStep+`">Шаг 2.да.1 · Из уведомления «Прочитать книгу»`)
+	require.NotContains(t, sources, `data-workflow-id="7"`)
+	require.NotContains(t, sources, "Только уведомление")
+	require.NotContains(t, sources, "Неактивное уведомление")
+
+	const endpoint = "/automations/workflows"
+	fields := url.Values{
+		"request_id": {uuid.NewString()},
+		"workflow":   {`{"name":"Следующий сценарий","enabled":true,"trigger":{"reminderTaskStatus":{"reminderId":"9007199254740993","targetStatus":2,"occurrence":{"weekday":3}}},"steps":[{"id":"` + uuid.NewString() + `","waitSeconds":600}]}`},
+	}
+	require.Equal(t, http.StatusSeeOther, request(http.MethodPost, endpoint, fields).Code)
+	scheduled := client.save.GetWorkflow().GetTrigger().GetReminderTaskStatus()
+	require.Equal(t, sourceID, scheduled.GetReminderId())
+	require.Equal(t, pb.TaskWeekday_TASK_WEEKDAY_WEDNESDAY, scheduled.GetOccurrence().GetWeekday())
+	fields.Set("workflow", `{"name":"Следующий сценарий","enabled":true,"trigger":{"workflowTaskStatus":{"workflowId":"9007199254740993","stepId":"`+reminderStep+`","targetStatus":2}},"steps":[{"id":"`+uuid.NewString()+`","waitSeconds":600}]}`)
+	client.saveErr = status.Error(codes.InvalidArgument, "workflow task trigger creates a cycle")
+	cycle := request(http.MethodPost, endpoint, fields)
+	require.Equal(t, http.StatusBadRequest, cycle.Code)
+	require.Contains(t, cycle.Body.String(), views.WorkflowTriggerCycle)
+	require.Contains(t, cycle.Body.String(), "Следующий сценарий")
+	selected := client.save.GetWorkflow().GetTrigger().GetWorkflowTaskStatus()
+	require.Equal(t, sourceID, selected.GetWorkflowId())
+	require.Equal(t, reminderStep, selected.GetStepId())
 }
 
 func TestWebWorkflowConditionTaskOptionsIncludePendingReminderTasks(t *testing.T) {

@@ -23,6 +23,7 @@ import (
 
 	"notes-bot/core"
 	"notes-bot/internal/automations"
+	"notes-bot/internal/taskidentity"
 	"notes-bot/notifications"
 	automationpb "notes-bot/proto/automation/v1"
 	locationpb "notes-bot/proto/location/v1"
@@ -74,9 +75,19 @@ func TestWorkflowTaskReferencesUseStableIdentity(t *testing.T) {
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 }
 
-func TestWorkflowCreatesOrdinaryTaskAndReminder(t *testing.T) {
-	pool := workflowTestPool(t)
+func TestWorkflowTaskAndReminderIntegration(t *testing.T) {
+	// Core loads its vault configuration once. Both isolated DB scenarios use this vault.
+	dsn := os.Getenv("TEST_AUTOMATIONS_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set TEST_AUTOMATIONS_DATABASE_URL to a disposable loopback PostgreSQL")
+	}
 	client := workflowTestCore(t)
+	t.Run("ordinary writes", func(t *testing.T) { testWorkflowCreatesOrdinaryTaskAndReminder(t, client) })
+	t.Run("generated task sources", func(t *testing.T) { testWorkflowUsesScheduledAndWorkflowTaskOutputs(t, client) })
+}
+
+func testWorkflowCreatesOrdinaryTaskAndReminder(t *testing.T, client *workflowTestCoreClient) {
+	pool := workflowTestPool(t)
 	ctx := t.Context()
 	const owner = 42
 	store := &automations.Store{Pool: pool}
@@ -118,7 +129,7 @@ func TestWorkflowCreatesOrdinaryTaskAndReminder(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	location.eventAt = time.Now()
+	require.NoError(t, pool.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&location.eventAt))
 	require.NoError(t, server.PollLocation(ctx))
 	require.NoError(t, server.PollLocation(ctx))
 
@@ -166,7 +177,12 @@ func (l *workflowTestLocation) ListEvents(_ context.Context, req *locationpb.Lis
 	}}}, nil
 }
 
-func workflowTestCore(t *testing.T) notespb.NotesServiceClient {
+type workflowTestCoreClient struct {
+	notespb.NotesServiceClient
+	events automationpb.CoreEventsServiceClient
+}
+
+func workflowTestCore(t *testing.T) *workflowTestCoreClient {
 	t.Helper()
 	vault := t.TempDir()
 	t.Setenv("NOTES_DIR", vault)
@@ -174,7 +190,8 @@ func workflowTestCore(t *testing.T) notespb.NotesServiceClient {
 	require.NoError(t, os.Mkdir(filepath.Join(vault, "Templates"), 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(vault, "Templates", "Daily.md"), []byte("---\ntags:\n  - daily\n---\n---\n\n"), 0600))
 	server := grpc.NewServer()
-	notespb.RegisterNotesServiceServer(server, core.NewDefaultNotesServer())
+	notespb.RegisterNotesServiceServer(server, core.NewDefaultNotesServerWithTaskEvents())
+	automationpb.RegisterCoreEventsServiceServer(server, &core.TaskEventsServer{Enabled: true})
 	listener := bufconn.Listen(1 << 20)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
@@ -182,7 +199,144 @@ func workflowTestCore(t *testing.T) notespb.NotesServiceClient {
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	return notespb.NewNotesServiceClient(conn)
+	return &workflowTestCoreClient{
+		NotesServiceClient: notespb.NewNotesServiceClient(conn),
+		events:             automationpb.NewCoreEventsServiceClient(conn),
+	}
+}
+
+func testWorkflowUsesScheduledAndWorkflowTaskOutputs(t *testing.T, client *workflowTestCoreClient) {
+	ctx := t.Context()
+	pool := workflowTestPool(t)
+	store := &automations.Store{Pool: pool}
+	require.NoError(t, store.Migrate(ctx))
+	require.NoError(t, notifications.MigrateReminderSchedules(ctx, pool))
+	reminders := notifications.NewNotificationsServer(pool, &notifications.Config{})
+	const owner = 42
+	server := &automations.WorkflowServer{
+		Store: store, Owner: owner, Tasks: workflowTasks{client}, Reminders: workflowReminders{reminders},
+		ReminderSources: reminders,
+	}
+	events := &automations.Server{Store: store, Owner: owner, Events: client.events}
+	fireAt := time.Now().UTC().Truncate(time.Microsecond)
+	source, err := notifications.CreateReminder(ctx, pool, owner, "Утреннее чтение", "daily", nil, fireAt, true)
+	require.NoError(t, err)
+	save := func(name string, trigger *automationpb.WorkflowTrigger, steps ...*automationpb.WorkflowStep) *automationpb.Workflow {
+		t.Helper()
+		out, err := server.SaveWorkflow(ctx, &automationpb.SaveWorkflowRequest{
+			UserId: owner, RequestId: uuid.NewString(),
+			Workflow: &automationpb.Workflow{Name: name, Trigger: trigger, Steps: steps, Enabled: true},
+		})
+		require.NoError(t, err)
+		return out
+	}
+	notice := func(title string, createTask bool) *automationpb.WorkflowStep {
+		return &automationpb.WorkflowStep{Id: uuid.NewString(), Kind: &automationpb.WorkflowStep_CreateReminder{
+			CreateReminder: &automationpb.WorkflowReminder{Title: title, CreateTask: createTask},
+		}}
+	}
+	const book = "Прочитать книгу"
+	completed := automationpb.TaskStatus_TASK_STATUS_COMPLETED
+	readNotice := notice(book, true)
+	direct := &automationpb.WorkflowStep{Id: uuid.NewString(), Kind: &automationpb.WorkflowStep_CreateTask{CreateTask: book}}
+	wait := &automationpb.WorkflowStep{Id: uuid.NewString(), Kind: &automationpb.WorkflowStep_WaitSeconds{WaitSeconds: 5}}
+	branch := &automationpb.WorkflowStep{Id: uuid.NewString(), Kind: &automationpb.WorkflowStep_Branch{
+		Branch: &automationpb.WorkflowBranch{
+			Condition: &automationpb.WorkflowCondition{Kind: &automationpb.WorkflowCondition_Task{
+				Task: &automationpb.WorkflowTaskCondition{CreatedByStep: readNotice.GetId(), Status: completed},
+			}},
+			ThenSteps: []*automationpb.WorkflowStep{notice("Молодец", false)},
+			ElseSteps: []*automationpb.WorkflowStep{notice("Книга ещё не прочитана", false)},
+		},
+	}}
+	producer := save("Чтение", &automationpb.WorkflowTrigger{Kind: &automationpb.WorkflowTrigger_ReminderTaskStatus{
+		ReminderTaskStatus: &automationpb.ReminderTaskTrigger{ReminderId: source.ID, TargetStatus: completed},
+	}}, direct, readNotice, wait, branch)
+	follow := func(step *automationpb.WorkflowStep, title string) {
+		save(title, &automationpb.WorkflowTrigger{Kind: &automationpb.WorkflowTrigger_WorkflowTaskStatus{
+			WorkflowTaskStatus: &automationpb.WorkflowTaskTrigger{WorkflowId: producer.GetId(), StepId: step.GetId(), TargetStatus: completed},
+		}}, notice(title, false))
+	}
+	follow(readNotice, "Выполнена задача из уведомления")
+	follow(direct, "Выполнена прямая задача")
+
+	// Generate the same stable identity as the ordinary reminder scheduler.
+	createTask := func(reminderID int64, title string, at time.Time) string {
+		t.Helper()
+		operation := taskidentity.ReminderTaskOperationID(reminderID, at)
+		result, err := client.AddReminderTaskOnce(ctx, &notespb.AddTaskOnceRequest{
+			Date: store.Day.Date(at), TaskText: title, OperationId: operation, ReminderId: reminderID,
+		})
+		require.NoError(t, err)
+		require.True(t, result.GetSuccess())
+		return taskidentity.ReminderTaskID(operation)
+	}
+	complete := func(date, id string) {
+		t.Helper()
+		result, err := client.SetTaskStatus(ctx, &notespb.SetTaskStatusRequest{
+			Date: date, TaskId: id, Status: notespb.TaskStatus_TASK_STATUS_COMPLETED,
+		})
+		require.NoError(t, err)
+		require.True(t, result.GetSuccess())
+	}
+	day := store.Day.Date(fireAt)
+	complete(day, createTask(source.ID, source.Title, fireAt))
+	complete(day, createTask(source.ID, source.Title, fireAt.Add(time.Second)))
+	require.NoError(t, events.Poll(ctx))
+
+	runnerCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.Run(runnerCtx, func() { t.Error("workflow processing failed") })
+	}()
+	t.Cleanup(func() { stop(); <-done })
+	var generated []*notifpb.Reminder
+	list := func(c *assert.CollectT) []*notifpb.Reminder {
+		result, err := reminders.ListReminders(ctx, &notifpb.ListRemindersRequest{UserId: owner})
+		require.NoError(c, err)
+		return result.GetReminders()
+	}
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var found []*notifpb.Reminder
+		for _, reminder := range list(c) {
+			if reminder.GetTitle() == book {
+				found = append(found, reminder)
+			}
+		}
+		require.Len(c, found, 2)
+		generated = found
+	}, 8*time.Second, 50*time.Millisecond)
+	for i, reminder := range generated {
+		at := reminder.GetNextFireAt().AsTime()
+		id := createTask(reminder.GetId(), book, at)
+		if i == 0 {
+			complete(store.Day.Date(at), id)
+		}
+	}
+	// Identical direct task titles are independent sources from both reminder tasks.
+	tasks, err := client.GetTasks(ctx, &notespb.DateRequest{Date: day})
+	require.NoError(t, err)
+	var directCount int
+	for _, task := range tasks.GetTasks() {
+		if task.GetText() == book && task.GetReminderId() == 0 {
+			complete(day, task.GetId())
+			directCount++
+		}
+	}
+	require.Equal(t, 2, directCount)
+	require.NoError(t, events.Poll(ctx))
+	require.NoError(t, events.Poll(ctx))
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		counts := make(map[string]int)
+		for _, reminder := range list(c) {
+			counts[reminder.GetTitle()]++
+		}
+		require.Equal(c, 1, counts["Молодец"])
+		require.Equal(c, 1, counts["Книга ещё не прочитана"])
+		require.Equal(c, 1, counts["Выполнена задача из уведомления"])
+		require.Equal(c, 2, counts["Выполнена прямая задача"])
+	}, 12*time.Second, 100*time.Millisecond)
 }
 
 func workflowTestPool(t *testing.T) *pgxpool.Pool {

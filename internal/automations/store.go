@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -239,8 +238,7 @@ func (s *Store) ingest(ctx context.Context, e *pb.Event, now time.Time, workflow
 		}
 	}
 	if workflowOwner > 0 && at.Add(workflowStepTTL).After(now) {
-		trigger := workflowMatch{workflowTask, e.GetSubject(), strconv.Itoa(int(change.GetAfter()))}
-		if err = enqueueWorkflowEvent(ctx, tx, workflowOwner, trigger, e.GetSource()+":"+e.GetId(), at, at); err != nil {
+		if err = enqueueWorkflowTaskStatus(ctx, tx, workflowOwner, e); err != nil {
 			return err
 		}
 	}

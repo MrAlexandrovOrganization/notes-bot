@@ -180,9 +180,9 @@ func (f *workflowActionFake) CreateTask(_ context.Context, date, _, taskID, requ
 	return nil
 }
 
-func (f *workflowActionFake) CreateReminder(_ context.Context, user int64, title string, fireAt time.Time, createTask bool, requestID string) error {
+func (f *workflowActionFake) CreateReminder(_ context.Context, user int64, title string, fireAt time.Time, createTask bool, requestID string) (int64, error) {
 	f.reminders = append(f.reminders, workflowTestReminder{user, title, fireAt, createTask, requestID})
-	return nil
+	return int64(len(f.reminders)), nil
 }
 
 func TestWorkflowEvaluatesSelectedTaskAndPlannedOccurrence(t *testing.T) {
@@ -194,7 +194,7 @@ func TestWorkflowEvaluatesSelectedTaskAndPlannedOccurrence(t *testing.T) {
 	dueAt := time.Date(2026, time.December, 9, 15, 0, 0, 0, time.UTC)
 	testCondition := func(task *pb.WorkflowTaskCondition) (bool, error) {
 		condition := &pb.WorkflowCondition{Kind: &pb.WorkflowCondition_Task{Task: task}}
-		return srv.matchesWorkflowCondition(t.Context(), condition, 1, dueAt, nil)
+		return srv.matchesWorkflowCondition(t.Context(), condition, 1, dueAt, workflowRunState{})
 	}
 	matched, err := testCondition(&pb.WorkflowTaskCondition{Date: selectedDate, TaskId: taskID, TaskLabel: "Outdated title", Status: pending})
 	require.NoError(t, err)
@@ -365,15 +365,17 @@ func TestWorkflowEndsAfterFinalWait(t *testing.T) {
 	}
 	_, err := srv.SaveWorkflow(ctx, &pb.SaveWorkflowRequest{UserId: owner, RequestId: uuid.NewString(), Workflow: w})
 	require.NoError(t, err)
-	now := time.Now().UTC()
-	require.NoError(t, store.ingest(ctx, taskEvent(taskID, 1, completed, now), now, owner))
-	found, err := srv.runNext(ctx, now)
+	transitionAt := time.Now().UTC().Truncate(time.Microsecond)
+	polledAt := transitionAt.Add(6 * time.Second)
+	require.NoError(t, store.ingest(ctx, taskEvent(taskID, 1, completed, transitionAt), polledAt, owner))
+	found, err := srv.runNext(ctx, polledAt)
 	require.NoError(t, err)
 	require.True(t, found)
 	runs, err := srv.ListWorkflowRuns(ctx, &pb.ListWorkflowRunsRequest{UserId: owner})
 	require.NoError(t, err)
 	require.Equal(t, "pending", runs.GetRuns()[0].GetStatus())
-	found, err = srv.runNext(ctx, now.Add(10*time.Second))
+	require.Equal(t, transitionAt.Add(10*time.Second), runs.GetRuns()[0].GetDueAt().AsTime())
+	found, err = srv.runNext(ctx, transitionAt.Add(10*time.Second))
 	require.NoError(t, err)
 	require.True(t, found)
 	runs, err = srv.ListWorkflowRuns(ctx, &pb.ListWorkflowRunsRequest{UserId: owner})

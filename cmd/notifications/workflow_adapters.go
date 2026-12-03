@@ -76,14 +76,17 @@ type workflowReminders struct {
 	service notifpb.NotificationsServiceServer
 }
 
-func (a workflowReminders) CreateReminder(ctx context.Context, userID int64, title string, fireAt time.Time, createTask bool, requestID string) error {
+func (a workflowReminders) CreateReminder(ctx context.Context, userID int64, title string, fireAt time.Time, createTask bool, requestID string) (int64, error) {
 	result, err := a.service.ScheduleReminderOnce(ctx, &notifpb.ScheduleReminderOnceRequest{
 		UserId: userID, Title: title, FireAt: timestamppb.New(fireAt), CreateTask: createTask, RequestId: requestID,
 	})
-	if err == nil && !result.GetSuccess() {
-		return status.Error(codes.Unavailable, "reminder creation did not complete")
+	if err != nil {
+		return 0, err
 	}
-	return err
+	if !result.GetSuccess() || result.GetReminder().GetId() <= 0 {
+		return 0, status.Error(codes.Unavailable, "reminder creation did not complete")
+	}
+	return result.GetReminder().GetId(), nil
 }
 
 func pollWorkflowLocation(ctx context.Context, workflows *automations.WorkflowServer) {

@@ -14,12 +14,14 @@ import (
 )
 
 const (
-	workflowDate       = "02-Jan-2006"
-	workflowMaxDepth   = 6
-	workflowMaxSteps   = 48
-	workflowMaxSeconds = 30 * 24 * 60 * 60
-	workflowTask       = "task"
-	workflowPlace      = "place"
+	workflowDate         = "02-Jan-2006"
+	workflowMaxDepth     = 6
+	workflowMaxSteps     = 48
+	workflowMaxSeconds   = 30 * 24 * 60 * 60
+	workflowTask         = "task"
+	workflowPlace        = "place"
+	workflowReminderTask = "reminder_task"
+	workflowProducedTask = "workflow_task"
 )
 
 type workflowMatch struct {
@@ -63,9 +65,29 @@ func validateWorkflow(w *pb.Workflow) (workflowMatch, error) {
 			return workflowMatch{}, errors.New("invalid task trigger")
 		}
 		return workflowMatch{workflowTask, automationevents.Subject(t.GetDate(), t.GetTaskId()), strconv.Itoa(int(t.GetTargetStatus()))}, nil
+	case *pb.WorkflowTrigger_ReminderTaskStatus:
+		t := trigger.ReminderTaskStatus
+		if t.GetReminderId() <= 0 || !automationevents.ValidStatus(t.GetTargetStatus()) || !validOccurrence(t.GetOccurrence()) {
+			return workflowMatch{}, errors.New("invalid scheduled task trigger")
+		}
+		return workflowMatch{workflowReminderTask, automationevents.ReminderSubject(t.GetReminderId()), strconv.Itoa(int(t.GetTargetStatus()))}, nil
+	case *pb.WorkflowTrigger_WorkflowTaskStatus:
+		t := trigger.WorkflowTaskStatus
+		if t.GetWorkflowId() <= 0 || !validWorkflowUUID(t.GetStepId()) || !automationevents.ValidStatus(t.GetTargetStatus()) {
+			return workflowMatch{}, errors.New("invalid workflow task trigger")
+		}
+		return workflowMatch{workflowProducedTask, workflowTaskSubject(t.GetWorkflowId(), t.GetStepId()), strconv.Itoa(int(t.GetTargetStatus()))}, nil
 	default:
 		return workflowMatch{}, errors.New("workflow needs a trigger")
 	}
+}
+
+func workflowTaskSubject(workflowID int64, stepID string) string {
+	return strconv.FormatInt(workflowID, 10) + ":" + stepID
+}
+
+func workflowStepCreatesTask(step *pb.WorkflowStep) bool {
+	return step.GetCreateTask() != "" || step.GetCreateReminder().GetCreateTask()
 }
 
 // A task output may be used only when its create step dominates the reference.
@@ -90,6 +112,9 @@ func validateWorkflowSteps(steps []*pb.WorkflowStep, available, seen map[string]
 			r := value.CreateReminder
 			if !taskactions.ValidTitle(r.GetTitle()) || r.GetDelayMinutes() < 0 || r.GetDelayMinutes() > workflowMaxSeconds/60 {
 				return errors.New("invalid reminder title or delay")
+			}
+			if r.GetCreateTask() {
+				available[id] = true
 			}
 		case *pb.WorkflowStep_WaitSeconds:
 			if value.WaitSeconds < 1 || value.WaitSeconds > workflowMaxSeconds {

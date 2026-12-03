@@ -19,6 +19,10 @@
     ["2", "Выполнена"],
     ["3", "Отклонена"],
   ];
+  const weekdays = [
+    ["1", "Понедельник"], ["2", "Вторник"], ["3", "Среда"], ["4", "Четверг"],
+    ["5", "Пятница"], ["6", "Суббота"], ["7", "Воскресенье"],
+  ];
   const stepKinds = [
     ["createTask", "Создать задачу"],
     ["createReminder", "Создать уведомление"],
@@ -82,11 +86,93 @@
   };
   const kindOf = (step) => stepKinds.find(([kind]) => Object.hasOwn(step, kind))?.[0];
   const labelOf = (step) => stepKinds.find(([key]) => key === kindOf(step))?.[1] ?? "Шаг";
+  const producesTask = (step) => kindOf(step) === "createTask" || step.createReminder?.createTask === true;
 
   function taskOptionLabel(tasks) {
     const counts = new Map();
     for (const task of tasks) counts.set(task.text, (counts.get(task.text) ?? 0) + 1);
     return (task) => counts.get(task.text) > 1 ? `${task.text} · задача №${task.index + 1}` : task.text;
+  }
+
+  function targetStatusField(task) {
+    return field("Новый статус", select(statuses, String(task.targetStatus), (value) => { task.targetStatus = Number(value); }));
+  }
+
+  function restoreSourceChoice(picker, value, missingLabel) {
+    if (value && !Array.from(picker.options).some((item) => item.value === value)) {
+      picker.add(option(value, missingLabel));
+    }
+    picker.value = value || "";
+    picker.required = true;
+  }
+
+  function identifyDuplicateSources(picker) {
+    const choices = Array.from(picker.options).filter((item) => item.value);
+    const counts = new Map();
+    for (const item of choices) counts.set(item.text, (counts.get(item.text) ?? 0) + 1);
+    for (const item of choices) {
+      if (counts.get(item.text) > 1) item.text = `${item.text} · №${item.value}`;
+    }
+  }
+
+  function renderReminderTrigger(task) {
+    const source = el("select");
+    source.append(form.querySelector("[data-reminder-source-options]").content.cloneNode(true));
+    identifyDuplicateSources(source);
+    restoreSourceChoice(source, task.reminderId, "Сохранённое уведомление недоступно");
+    source.addEventListener("change", () => { task.reminderId = source.value; });
+    const occurrenceFields = el("div");
+    const occurrenceKind = task.occurrence?.date ? "date" : task.occurrence?.weekday ? "weekday" : "";
+    const occurrence = select([["", "Любой экземпляр"], ["date", "Конкретная дата"], ["weekday", "День недели"]], occurrenceKind, (value) => {
+      delete task.occurrence;
+      if (value === "date") task.occurrence = {date: form.dataset.today || ""};
+      if (value === "weekday") task.occurrence = {weekday: 0};
+      renderOccurrence();
+    });
+    function renderOccurrence() {
+      occurrenceFields.replaceChildren();
+      occurrenceFields.hidden = !occurrence.value;
+      if (occurrence.value === "date") {
+        occurrenceFields.append(field("Дата задачи", input("date", task.occurrence.date, (value) => {
+          task.occurrence.date = value;
+        }, {required: true})));
+      } else if (occurrence.value === "weekday") {
+        const weekday = select([["", "Выберите день недели"], ...weekdays], String(task.occurrence.weekday || ""), (value) => {
+          task.occurrence.weekday = Number(value);
+        });
+        weekday.required = true;
+        occurrenceFields.append(field("День недели", weekday));
+      }
+    }
+    renderOccurrence();
+    triggerFields.append(field("Уведомление с задачей", source), field("Какой экземпляр задачи", occurrence), occurrenceFields, targetStatusField(task));
+  }
+
+  function renderWorkflowTaskTrigger(task) {
+    const sourceTemplate = form.querySelector("[data-workflow-source-options]");
+    const groups = new Map(Array.from(sourceTemplate.content.querySelectorAll("optgroup"), (group) => [group.dataset.workflowId, group]));
+    const prompt = sourceTemplate.hasAttribute("data-unavailable") ? "Не удалось загрузить сценарии" :
+      groups.size ? "Выберите сценарий" : "Нет других сценариев, которые создают задачи";
+    const steps = el("select");
+    const workflows = select([["", prompt], ...Array.from(groups, ([id, group]) => [id, group.label])], "", (value) => {
+      task.workflowId = value;
+      task.stepId = "";
+      renderStepsForSource();
+    });
+    identifyDuplicateSources(workflows);
+    restoreSourceChoice(workflows, task.workflowId, "Сохранённый сценарий недоступен");
+    function renderStepsForSource() {
+      steps.replaceChildren(option("", "Выберите шаг с задачей"));
+      const group = groups.get(workflows.value);
+      if (group) {
+        for (const item of group.querySelectorAll("option")) steps.add(item.cloneNode(true));
+      }
+      steps.disabled = !workflows.value;
+      restoreSourceChoice(steps, task.stepId, "Сохранённый шаг недоступен");
+    }
+    steps.addEventListener("change", () => { task.stepId = steps.value; });
+    renderStepsForSource();
+    triggerFields.append(field("Сценарий-источник", workflows), field("Шаг, который создаёт задачу", steps), targetStatusField(task));
   }
 
   function renderTrigger() {
@@ -110,7 +196,6 @@
       const task = trigger.taskStatus;
       const picker = el("select");
       const feedback = el("p", "notes-subtle");
-      const status = select(statuses, String(task.targetStatus), (value) => { task.targetStatus = Number(value); });
       picker.required = true;
       feedback.setAttribute("role", "status");
       const date = input("date", toISO(task.date), (value) => {
@@ -120,9 +205,11 @@
         taskText.value = "";
         void loadTasks(task, picker, feedback, value);
       }, {required: true});
-      triggerFields.append(field("Дата задачи", date), field("Задача", picker), feedback, field("Новый статус", status));
+      triggerFields.append(field("Дата задачи", date), field("Задача", picker), feedback, targetStatusField(task));
       void loadTasks(task, picker, feedback, date.value);
     }
+    if (trigger?.reminderTaskStatus) renderReminderTrigger(trigger.reminderTaskStatus);
+    if (trigger?.workflowTaskStatus) renderWorkflowTaskTrigger(trigger.workflowTaskStatus);
   }
 
   async function loadTasks(trigger, picker, feedback, date) {
@@ -309,7 +396,7 @@
       for (const [index, step] of steps.entries()) {
         const position = path ? `${path}.${index + 1}` : String(index + 1);
         info.before.set(step.id, new Map(available));
-        if (kindOf(step) === "createTask") {
+        if (producesTask(step)) {
           available.set(step.id, {step, position});
         }
         if (step.branch) {
@@ -484,18 +571,24 @@
       case "createTask":
         fields.append(field("Название задачи", input("text", step.createTask, (value) => {
           step.createTask = value;
-          for (const entry of stepsHost.querySelectorAll("[data-result-id]")) {
-            if (entry.dataset.resultId === step.id) entry.textContent = resultLabel(value, entry.dataset.position);
-          }
+          updateResultLabels(step);
         }, {required: true, maxLength: 500})));
         break;
       case "createReminder": {
         const reminder = step.createReminder;
-        const title = input("text", reminder.title ?? "", (value) => { reminder.title = value; }, {required: true, maxLength: 500});
+        const title = input("text", reminder.title ?? "", (value) => {
+          reminder.title = value;
+          updateResultLabels(step);
+        }, {required: true, maxLength: 500});
         const task = el("input");
         task.type = "checkbox";
         task.checked = reminder.createTask ?? false;
-        task.addEventListener("change", () => { reminder.createTask = task.checked; });
+        task.dataset.resultToggle = step.id;
+        task.addEventListener("change", () => {
+          reminder.createTask = task.checked;
+          renderSteps();
+          stepsHost.querySelector(`[data-result-toggle="${CSS.escape(step.id)}"]`)?.focus();
+        });
         const toggle = el("label", "workflow-check");
         toggle.append(task, "При срабатывании также создать задачу");
         fields.append(field("Текст уведомления", title), toggle);
@@ -536,8 +629,16 @@
     }
   }
 
-  function resultLabel(text, position) {
-    return `Задача из шага ${position}${text ? ` · ${text}` : ""}`;
+  function resultLabel(step, position) {
+    const source = step.createReminder ? "из уведомления в шаге" : "из шага";
+    const title = step.createReminder?.title ?? step.createTask;
+    return `Задача ${source} ${position}${title ? ` · ${title}` : ""}`;
+  }
+
+  function updateResultLabels(step) {
+    for (const entry of stepsHost.querySelectorAll("[data-result-id]")) {
+      if (entry.dataset.resultId === step.id) entry.textContent = resultLabel(step, entry.dataset.position);
+    }
   }
 
   function newGroup() {
@@ -586,7 +687,7 @@
       const legacySource = "legacy-title";
       const byLegacyTitle = Object.hasOwn(task, "text");
       const savedSource = task.createdByStep ?? (byLegacyTitle ? legacySource : "");
-      const options = [["", "Задача по дате"], ...Array.from(available, ([id, item]) => [id, resultLabel(item.step.createTask, item.position)])];
+      const options = [["", "Задача по дате"], ...Array.from(available, ([id, item]) => [id, resultLabel(item.step, item.position)])];
       if (byLegacyTitle) options.push([legacySource, "Сохранённое условие по названию"]);
       if (task.createdByStep && !available.has(task.createdByStep)) options.push([task.createdByStep, "Шаг сейчас недоступен"]);
       const source = select(options, savedSource, (value) => {
@@ -621,6 +722,8 @@
           cleanup = conditionTaskPicker(taskFields, task);
         } else if (!available.has(task.createdByStep)) {
           taskFields.append(el("p", "workflow-warning", "Задача из этого шага может ещё не существовать."));
+        } else if (available.get(task.createdByStep).step.createReminder) {
+          taskFields.append(el("p", "notes-subtle", "Проверяется задача из уведомления этого запуска. До её появления результат — «нет»."));
         }
         const status = select(statuses, String(task.status), (value) => { task.status = Number(value); });
         taskFields.append(field("Ожидаемый статус", status));
@@ -634,7 +737,7 @@
 
   name.value = model.name ?? "";
   enabled.checked = model.enabled ?? false;
-  triggerKind.value = model.trigger?.place ? "place" : model.trigger?.taskStatus ? "taskStatus" : "";
+  triggerKind.value = Object.keys(model.trigger ?? {})[0] ?? "";
   triggerKind.addEventListener("change", () => {
     taskIndex.value = "";
     taskText.value = "";
@@ -642,6 +745,10 @@
       model.trigger = {place: {placeId: "", transition: "enter"}};
     } else if (triggerKind.value === "taskStatus") {
       model.trigger = {taskStatus: {date: toNotesDate(form.dataset.today), taskId: "", targetStatus: 2}};
+    } else if (triggerKind.value === "reminderTaskStatus") {
+      model.trigger = {reminderTaskStatus: {reminderId: "", targetStatus: 2}};
+    } else if (triggerKind.value === "workflowTaskStatus") {
+      model.trigger = {workflowTaskStatus: {workflowId: "", stepId: "", targetStatus: 2}};
     } else {
       delete model.trigger;
     }
