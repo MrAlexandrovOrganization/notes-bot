@@ -100,6 +100,11 @@ type fakeNotifications struct {
 	reminders     []*clients.ReminderInfo
 	createErr     error
 	created       *clients.ReminderInfo
+	updatedID     int64
+	updatedTitle  string
+	updatedType   string
+	updatedParams *pb.ScheduleParams
+	updatedTask   bool
 	deletedID     int64
 	postponedMins int32
 }
@@ -108,6 +113,14 @@ func (f *fakeNotifications) CreateReminder(ctx context.Context, userID int64, ti
 	if f.createErr != nil {
 		return nil, f.createErr
 	}
+	return f.created, nil
+}
+func (f *fakeNotifications) UpdateReminder(ctx context.Context, reminderID, userID int64, title, scheduleType string, scheduleParams *pb.ScheduleParams, createTask bool) (*clients.ReminderInfo, error) {
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
+	f.updatedID, f.updatedTitle, f.updatedType = reminderID, title, scheduleType
+	f.updatedParams, f.updatedTask = scheduleParams, createTask
 	return f.created, nil
 }
 func (f *fakeNotifications) ListReminders(ctx context.Context, userID int64) ([]*clients.ReminderInfo, error) {

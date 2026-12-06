@@ -27,12 +27,23 @@ type RemindersData struct {
 	Reminders []ReminderItem
 	FormError string
 	Form      ReminderFormData
+	EditID    int64
 }
 
 templ Reminders(d RemindersData) {
 	@Page("Уведомления", "reminders") {
 		<h1 class="notes-title">Уведомления</h1>
 		<div class="space-y-6">
+			if d.EditID > 0 {
+				<details class="notes-card" open>
+					<summary class="notes-row notes-action">Изменить напоминание</summary>
+					<div class="p-4">
+						@ErrorBanner(d.FormError)
+						@reminderForm(d.Form, "/reminders/"+strconv.FormatInt(d.EditID, 10), "Сохранить")
+						<a class="notes-secondary" href="/reminders">Отмена</a>
+					</div>
+				</details>
+			}
 			<section>
 				<h2 class="notes-label">Напоминания</h2>
 				<ul class="notes-card notes-reminders-list">
@@ -48,8 +59,7 @@ templ Reminders(d RemindersData) {
 				<summary class="notes-row notes-action">@Icon("plus") Новое напоминание</summary>
 				<div class="p-4">
 					@ErrorBanner(d.FormError)
-					@reminderCreateForm(d.Form, "/reminders") {
-					}
+					@reminderForm(d.Form, "/reminders", "Создать")
 				</div>
 			</details>
 
@@ -89,6 +99,7 @@ templ reminderRow(item ReminderItem) {
 						</label>
 						<button type="submit" class="notes-secondary">Отложить</button>
 					</form>
+					<a class="notes-secondary" href={ templ.URL("/reminders/" + strconv.FormatInt(item.ID, 10) + "/edit") }>Изменить</a>
 					<form method="post" action={ templ.URL("/reminders/" + strconv.FormatInt(item.ID, 10) + "/delete") } class="notes-form">
 						<button type="submit" class="text-red-600">Удалить</button>
 					</form>
@@ -98,7 +109,7 @@ templ reminderRow(item ReminderItem) {
 	</li>
 }
 
-templ reminderCreateForm(f ReminderFormData, action string) {
+templ reminderForm(f ReminderFormData, action, submitLabel string) {
 	<form method="post" action={ templ.URL(action) } class="space-y-3">
 		{ children... }
 		<div>
@@ -108,7 +119,7 @@ templ reminderCreateForm(f ReminderFormData, action string) {
 
 		<div>
 			<label class="mb-1 block text-xs font-medium text-slate-500">Тип расписания</label>
-			<select name="schedule_type" id="schedule_type" onchange="reminderScheduleTypeChanged(this.value)" class="w-full rounded border border-slate-300 px-2 py-1 text-sm">
+			<select name="schedule_type" onchange="reminderScheduleTypeChanged(this)" class="w-full rounded border border-slate-300 px-2 py-1 text-sm">
 				@scheduleOption("daily", f.ScheduleType, "Каждый день")
 				@scheduleOption("weekly", f.ScheduleType, "По дням недели")
 				@scheduleOption("monthly", f.ScheduleType, "Каждый месяц")
@@ -177,22 +188,29 @@ templ reminderCreateForm(f ReminderFormData, action string) {
 			Создавать задачу в заметке при срабатывании
 		</label>
 
-		<button type="submit" title="Создать напоминание" class="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-slate-700 disabled:cursor-wait disabled:opacity-60">
-			Создать
+		<button type="submit" title={ submitLabel + " напоминание" } class="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-slate-700 disabled:cursor-wait disabled:opacity-60">
+			{ submitLabel }
 		</button>
 	</form>
 	<script>
-		function reminderScheduleTypeChanged(value) {
-			document.querySelectorAll('[data-schedule-field]').forEach(function (el) {
-				var isActive = el.getAttribute('data-schedule-field') === value;
+		function reminderScheduleTypeChanged(select) {
+			var form = select.closest('form');
+			form.querySelectorAll('[data-schedule-field]').forEach(function (el) {
+				var isActive = el.getAttribute('data-schedule-field') === select.value;
 				el.style.display = isActive ? '' : 'none';
 				el.querySelectorAll('input, select, textarea').forEach(function (control) {
 					control.disabled = !isActive;
 				});
 			});
 		}
-		reminderScheduleTypeChanged(document.getElementById('schedule_type').value);
+		document.querySelectorAll('select[name="schedule_type"]').forEach(reminderScheduleTypeChanged);
 	</script>
+}
+
+templ reminderCreateForm(f ReminderFormData, action string) {
+	@reminderForm(f, action, "Создать") {
+		{ children... }
+	}
 }
 
 templ scheduleOption(value, selected, label string) {

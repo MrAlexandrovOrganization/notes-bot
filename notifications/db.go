@@ -100,6 +100,24 @@ func CreateReminder(ctx context.Context, pool *pgxpool.Pool,
 	return scanReminder(ctx, row)
 }
 
+func UpdateReminder(ctx context.Context, pool *pgxpool.Pool, reminderID, userID int64,
+	title, scheduleType string, params map[string]any, nextFireAt time.Time, createTask bool,
+) (*Reminder, error) {
+	ctx, span := telemetry.StartSpan(ctx)
+	defer span.End()
+	paramsJSON, err := json.Marshal(params)
+	if err != nil {
+		return nil, fmt.Errorf("marshal params: %w", err)
+	}
+	row := pool.QueryRow(ctx, `
+		UPDATE reminders
+		SET title = $3, schedule_type = $4, schedule_params = $5, next_fire_at = $6, create_task = $7
+		WHERE id = $1 AND user_id = $2 AND is_active = TRUE
+		RETURNING id, user_id, title, schedule_type, schedule_params, next_fire_at, is_active, create_task
+	`, reminderID, userID, title, scheduleType, paramsJSON, nextFireAt, createTask)
+	return scanReminder(ctx, row)
+}
+
 func ListReminders(ctx context.Context, pool *pgxpool.Pool, userID int64) ([]*Reminder, error) {
 	ctx, span := telemetry.StartSpan(ctx)
 	defer span.End()

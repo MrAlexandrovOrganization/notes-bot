@@ -15,13 +15,14 @@ import (
 )
 
 type ReminderInfo struct {
-	ID           int64
-	UserID       int64
-	Title        string
-	ScheduleType string
-	NextFireAt   time.Time
-	IsActive     bool
-	CreateTask   bool
+	ID             int64
+	UserID         int64
+	Title          string
+	ScheduleType   string
+	NextFireAt     time.Time
+	IsActive       bool
+	CreateTask     bool
+	ScheduleParams *pb.ScheduleParams
 }
 
 type PlannedReminderTask struct {
@@ -120,6 +121,25 @@ func (c *NotificationsClient) CreateReminder(ctx context.Context,
 	return protoToReminderInfo(resp.Reminder), nil
 }
 
+func (c *NotificationsClient) UpdateReminder(ctx context.Context, reminderID, userID int64,
+	title, scheduleType string, scheduleParams *pb.ScheduleParams, createTask bool,
+) (*ReminderInfo, error) {
+	resp, err := c.stub.UpdateReminder(ctx, &pb.UpdateReminderRequest{
+		ReminderId: reminderID, UserId: userID, Title: title, ScheduleType: scheduleType,
+		ScheduleParams: scheduleParams, CreateTask: createTask,
+	})
+	if err != nil {
+		if isUnavailable(err) {
+			return nil, errUnavailable("notifications")
+		}
+		return nil, err
+	}
+	if !resp.Success {
+		return nil, nil
+	}
+	return protoToReminderInfo(resp.Reminder), nil
+}
+
 func (c *NotificationsClient) ListReminders(ctx context.Context, userID int64) ([]*ReminderInfo, error) {
 	resp, err := c.stub.ListReminders(ctx, &pb.ListRemindersRequest{UserId: userID})
 	if err != nil {
@@ -195,12 +215,13 @@ func protoToReminderInfo(r *pb.Reminder) *ReminderInfo {
 		nextFireAt = r.NextFireAt.AsTime()
 	}
 	return &ReminderInfo{
-		ID:           r.Id,
-		UserID:       r.UserId,
-		Title:        r.Title,
-		ScheduleType: r.ScheduleType,
-		NextFireAt:   nextFireAt,
-		IsActive:     r.IsActive,
-		CreateTask:   r.CreateTask,
+		ID:             r.Id,
+		UserID:         r.UserId,
+		Title:          r.Title,
+		ScheduleType:   r.ScheduleType,
+		NextFireAt:     nextFireAt,
+		IsActive:       r.IsActive,
+		CreateTask:     r.CreateTask,
+		ScheduleParams: r.ScheduleParams,
 	}
 }

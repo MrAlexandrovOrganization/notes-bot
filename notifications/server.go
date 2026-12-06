@@ -3,6 +3,8 @@ package notifications
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,14 +49,38 @@ func reminderToProto(r *Reminder) *pb.Reminder {
 		return &pb.Reminder{}
 	}
 	return &pb.Reminder{
-		Id:           r.ID,
-		UserId:       r.UserID,
-		Title:        r.Title,
-		ScheduleType: r.ScheduleType,
-		NextFireAt:   timestamppb.New(r.NextFireAt.UTC()),
-		IsActive:     r.IsActive,
-		CreateTask:   r.CreateTask,
+		Id:             r.ID,
+		UserId:         r.UserID,
+		Title:          r.Title,
+		ScheduleType:   r.ScheduleType,
+		NextFireAt:     timestamppb.New(r.NextFireAt.UTC()),
+		IsActive:       r.IsActive,
+		CreateTask:     r.CreateTask,
+		ScheduleParams: scheduleParamsFromMap(r.ScheduleParams),
 	}
+}
+
+func scheduleParamsFromMap(params map[string]any) *pb.ScheduleParams {
+	sp := &pb.ScheduleParams{
+		Hour: int32(paramInt(params, "hour", 9)), Minute: int32(paramInt(params, "minute", 0)),
+		TzOffset: int32(paramInt(params, "tz_offset", 0)),
+	}
+	if days := paramIntSlice(params, "days", nil); days != nil {
+		protoDays := make([]int32, len(days))
+		for i, day := range days {
+			protoDays[i] = int32(day)
+		}
+		sp.Extra = &pb.ScheduleParams_Weekly{Weekly: &pb.ScheduleParams_WeeklyExtra{Days: protoDays}}
+	} else if params["day_of_month"] != nil {
+		sp.Extra = &pb.ScheduleParams_Monthly{Monthly: &pb.ScheduleParams_MonthlyExtra{DayOfMonth: int32(paramInt(params, "day_of_month", 1))}}
+	} else if params["month"] != nil {
+		sp.Extra = &pb.ScheduleParams_Yearly{Yearly: &pb.ScheduleParams_YearlyExtra{Month: int32(paramInt(params, "month", 1)), Day: int32(paramInt(params, "day", 1))}}
+	} else if params["date"] != nil {
+		sp.Extra = &pb.ScheduleParams_Once{Once: &pb.ScheduleParams_OnceExtra{Date: fmt.Sprint(params["date"])}}
+	} else if params["interval_days"] != nil {
+		sp.Extra = &pb.ScheduleParams_CustomDays{CustomDays: &pb.ScheduleParams_CustomDaysExtra{IntervalDays: int32(paramInt(params, "interval_days", 1))}}
+	}
+	return sp
 }
 
 // scheduleParamsToMap converts the typed proto ScheduleParams into the
@@ -204,6 +230,58 @@ func (s *NotificationsServer) CreateReminder(ctx context.Context, req *pb.Create
 	}
 
 	return &pb.ReminderResponse{Success: true, Reminder: reminderToProto(r)}, nil
+}
+
+func (s *NotificationsServer) UpdateReminder(ctx context.Context, req *pb.UpdateReminderRequest) (resp *pb.ReminderResponse, err error) {
+	defer s.recordRPC(ctx, "UpdateReminder", &err)
+	if req.GetReminderId() <= 0 || req.GetUserId() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "reminder and owner are required")
+	}
+	if err := validateReminderRequest(req.GetScheduleType(), req.GetScheduleParams()); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.GetTitle()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "title is required")
+	}
+	params := scheduleParamsToMap(req.GetScheduleParams())
+	next, err := nextReminderFire(ctx, req.GetScheduleType(), params, s.cfg.TimezoneOffsetHours)
+	if err != nil {
+		return nil, err
+	}
+	r, err := UpdateReminder(ctx, s.pool, req.GetReminderId(), req.GetUserId(), req.GetTitle(), req.GetScheduleType(), params, next, req.GetCreateTask())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, status.Error(codes.NotFound, "active reminder not found")
+	}
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &pb.ReminderResponse{Success: true, Reminder: reminderToProto(r)}, nil
+}
+
+func nextReminderFire(ctx context.Context, scheduleType string, params map[string]any, fallbackTZ int) (time.Time, error) {
+	tzOffset := paramInt(params, "tz_offset", fallbackTZ)
+	nowUTC := time.Now().UTC()
+	var nextFireAt time.Time
+	if scheduleType == "once" {
+		dateStr := fmt.Sprint(params["date"])
+		hour, minute := paramInt(params, "hour", 9), paramInt(params, "minute", 0)
+		loc := time.FixedZone("tz", tzOffset*3600)
+		d, err := time.ParseInLocation("2006-01-02", dateStr, loc)
+		if err != nil {
+			return time.Time{}, status.Errorf(codes.InvalidArgument, "invalid date %q, expected YYYY-MM-DD", dateStr)
+		}
+		nextFireAt = time.Date(d.Year(), d.Month(), d.Day(), hour, minute, 0, 0, loc).UTC()
+	} else {
+		next := ComputeNextFire(ctx, scheduleType, params, nowUTC, tzOffset)
+		if next == nil {
+			return time.Time{}, status.Errorf(codes.InvalidArgument, "cannot compute first fire time for schedule_type %q", scheduleType)
+		}
+		nextFireAt = *next
+	}
+	if !nextFireAt.After(nowUTC) {
+		return time.Time{}, status.Error(codes.InvalidArgument, "Reminder date is in the past")
+	}
+	return nextFireAt, nil
 }
 
 func (s *NotificationsServer) ListReminders(ctx context.Context, req *pb.ListRemindersRequest) (resp *pb.ListRemindersResponse, err error) {

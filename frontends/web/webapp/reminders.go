@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"notes-bot/frontends/telegram/clients"
 	pb "notes-bot/proto/notifications"
 
 	"notes-bot/frontends/web/views"
@@ -20,6 +21,8 @@ import (
 func (a *App) registerReminderRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /reminders", a.handleRemindersList)
 	mux.HandleFunc("POST /reminders", a.handleCreateReminder)
+	mux.HandleFunc("GET /reminders/{id}/edit", a.handleEditReminder)
+	mux.HandleFunc("POST /reminders/{id}", a.handleUpdateReminder)
 	mux.HandleFunc("POST /reminders/nl", a.handleCreateReminderNL)
 	mux.HandleFunc("POST /reminders/{id}/delete", a.handleDeleteReminder)
 	mux.HandleFunc("POST /reminders/{id}/postpone", a.handlePostponeReminder)
@@ -46,6 +49,10 @@ func (a *App) handleRemindersList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) renderReminders(w http.ResponseWriter, r *http.Request, formError string, form views.ReminderFormData) {
+	a.renderRemindersWithEdit(w, r, formError, form, 0)
+}
+
+func (a *App) renderRemindersWithEdit(w http.ResponseWriter, r *http.Request, formError string, form views.ReminderFormData, editID int64) {
 	reminders, err := a.Notifications.ListReminders(r.Context(), a.Cfg.RootID)
 	if err != nil {
 		a.serverError(w, r, err)
@@ -64,7 +71,95 @@ func (a *App) renderReminders(w http.ResponseWriter, r *http.Request, formError 
 		Reminders: items,
 		FormError: formError,
 		Form:      form,
+		EditID:    editID,
 	}))
+}
+
+func reminderFormFromInfo(rem *clients.ReminderInfo) views.ReminderFormData {
+	form := views.ReminderFormData{Title: rem.Title, ScheduleType: rem.ScheduleType, CreateTask: rem.CreateTask, Hour: 9}
+	sp := rem.ScheduleParams
+	if sp == nil {
+		return form
+	}
+	form.Hour, form.Minute = int(sp.Hour), int(sp.Minute)
+	switch extra := sp.Extra.(type) {
+	case *pb.ScheduleParams_Weekly:
+		for _, day := range extra.Weekly.GetDays() {
+			form.Days = append(form.Days, int(day))
+		}
+	case *pb.ScheduleParams_Monthly:
+		form.DayOfMonth = int(extra.Monthly.GetDayOfMonth())
+	case *pb.ScheduleParams_Yearly:
+		form.Month, form.Day = int(extra.Yearly.GetMonth()), int(extra.Yearly.GetDay())
+	case *pb.ScheduleParams_Once:
+		form.Date = extra.Once.GetDate()
+	case *pb.ScheduleParams_CustomDays:
+		form.IntervalDays = int(extra.CustomDays.GetIntervalDays())
+	}
+	return form
+}
+
+func parseReminderID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("invalid reminder id")
+	}
+	return id, nil
+}
+
+func (a *App) handleEditReminder(w http.ResponseWriter, r *http.Request) {
+	id, err := parseReminderID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	rem, err := a.Notifications.GetReminder(r.Context(), id, a.Cfg.RootID)
+	if err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	if rem == nil || !rem.IsActive {
+		http.NotFound(w, r)
+		return
+	}
+	a.renderRemindersWithEdit(w, r, "", reminderFormFromInfo(rem), id)
+}
+
+func (a *App) handleUpdateReminder(w http.ResponseWriter, r *http.Request) {
+	id, err := parseReminderID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		a.serverError(w, r, err)
+		return
+	}
+	form := parseReminderForm(r)
+	params, err := formToScheduleParams(form, a.Cfg.TimezoneOffsetHours)
+	if err != nil {
+		a.renderRemindersWithEdit(w, r, err.Error(), form, id)
+		return
+	}
+	title := strings.TrimSpace(form.Title)
+	if title == "" {
+		a.renderRemindersWithEdit(w, r, "Введите название напоминания", form, id)
+		return
+	}
+	_, err = a.Notifications.UpdateReminder(r.Context(), id, a.Cfg.RootID, title, form.ScheduleType, params, form.CreateTask)
+	if err != nil {
+		if status.Code(err) == codes.InvalidArgument {
+			a.renderRemindersWithEdit(w, r, "Выбранное время уже прошло — введите другое", form, id)
+			return
+		}
+		if status.Code(err) == codes.NotFound {
+			http.NotFound(w, r)
+			return
+		}
+		a.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/reminders", http.StatusSeeOther)
 }
 
 // formToScheduleParams mirrors tgstates.ReminderDraft.ToScheduleParams' validation

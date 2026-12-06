@@ -45,6 +45,17 @@ func TestScheduleParamsToMap_Nil(t *testing.T) {
 	assert.Equal(t, map[string]any{}, result)
 }
 
+func TestScheduleParamsFromMap(t *testing.T) {
+	sp := scheduleParamsFromMap(map[string]any{
+		"hour": float64(8), "minute": float64(25), "tz_offset": float64(3),
+		"days": []any{float64(1), float64(4)},
+	})
+	assert.EqualValues(t, 8, sp.Hour)
+	assert.EqualValues(t, 25, sp.Minute)
+	assert.EqualValues(t, 3, sp.TzOffset)
+	assert.EqualValues(t, []int32{1, 4}, sp.GetWeekly().GetDays())
+}
+
 func TestScheduleParamsToMap_Daily(t *testing.T) {
 	sp := &pb.ScheduleParams{
 		Hour:     9,

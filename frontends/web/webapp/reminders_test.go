@@ -1,14 +1,22 @@
 package webapp
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
+
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/stretchr/testify/require"
 	"notes-bot/internal/duration"
 
+	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/web/views"
+	pb "notes-bot/proto/notifications"
 )
 
 func TestFormToScheduleParams_Daily(t *testing.T) {
@@ -18,6 +26,45 @@ func TestFormToScheduleParams_Daily(t *testing.T) {
 	assert.EqualValues(t, 30, sp.Minute)
 	assert.EqualValues(t, 3, sp.TzOffset)
 	assert.Nil(t, sp.Extra)
+}
+
+func TestEditReminderFormAndUpdate(t *testing.T) {
+	a := testApp(t)
+	a.Cfg.RootID = 101
+	reminders := &fakeNotifications{reminders: []*clients.ReminderInfo{{
+		ID: 42, UserID: 101, Title: "Morning walk", ScheduleType: "daily", IsActive: true,
+		ScheduleParams: &pb.ScheduleParams{Hour: 8, Minute: 15, TzOffset: 3},
+	}}}
+	a.Notifications = reminders
+	router := a.NewRouter()
+	cookie := &http.Cookie{Name: sessionCookieName, Value: a.signSession(newSessionID(), time.Now().Add(time.Hour))}
+	request := func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	page := request(http.MethodGet, "/reminders/42/edit", nil)
+	require.Equal(t, http.StatusOK, page.Code)
+	require.Contains(t, page.Body.String(), `value="Morning walk"`)
+	require.Contains(t, page.Body.String(), `name="hour" min="0" max="23" value="8"`)
+	require.Contains(t, page.Body.String(), `name="minute" min="0" max="59" value="15"`)
+
+	saved := request(http.MethodPost, "/reminders/42", url.Values{
+		"title": {"Doctor appointment"}, "schedule_type": {"once"}, "hour": {"10"}, "minute": {"45"},
+		"date": {"2027-01-15"}, "create_task": {"on"},
+	})
+	require.Equal(t, http.StatusSeeOther, saved.Code)
+	require.Equal(t, int64(42), reminders.updatedID)
+	require.Equal(t, "Doctor appointment", reminders.updatedTitle)
+	require.Equal(t, "once", reminders.updatedType)
+	require.EqualValues(t, 10, reminders.updatedParams.Hour)
+	require.EqualValues(t, 45, reminders.updatedParams.Minute)
+	require.Equal(t, "2027-01-15", reminders.updatedParams.GetOnce().Date)
+	require.True(t, reminders.updatedTask)
 }
 
 func TestFormToScheduleParams_Weekly(t *testing.T) {

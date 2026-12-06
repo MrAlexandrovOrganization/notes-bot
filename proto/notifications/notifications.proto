@@ -8,6 +8,7 @@ option go_package = "notes-bot/proto/notifications";
 
 service NotificationsService {
   rpc CreateReminder(CreateReminderRequest) returns (ReminderResponse);
+  rpc UpdateReminder(UpdateReminderRequest) returns (ReminderResponse);
   rpc ScheduleReminderOnce(ScheduleReminderOnceRequest) returns (ReminderResponse);
   rpc ListReminders(ListRemindersRequest) returns (ListRemindersResponse);
   rpc ListPlannedReminderTasks(ListPlannedReminderTasksRequest) returns (ListPlannedReminderTasksResponse);
@@ -47,6 +48,7 @@ message Reminder {
   google.protobuf.Timestamp next_fire_at = 5;
   bool is_active = 6;
   bool create_task = 7;
+  ScheduleParams schedule_params = 8;
 }
 
 message CreateReminderRequest {
@@ -55,6 +57,15 @@ message CreateReminderRequest {
   string schedule_type = 3;
   ScheduleParams schedule_params = 4;
   bool create_task = 5;
+}
+
+message UpdateReminderRequest {
+  int64 reminder_id = 1;
+  int64 user_id = 2;
+  string title = 3;
+  string schedule_type = 4;
+  ScheduleParams schedule_params = 5;
+  bool create_task = 6;
 }
 
 message ScheduleReminderOnceRequest {
