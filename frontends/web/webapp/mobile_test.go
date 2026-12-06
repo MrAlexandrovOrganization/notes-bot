@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"notes-bot/frontends/telegram/clients"
+	notificationspb "notes-bot/proto/notifications"
 )
 
 type mobileCore struct {
@@ -74,6 +76,31 @@ func TestMobileAuthIsolationAndLogout(t *testing.T) {
 	w := httptest.NewRecorder()
 	a.NewRouter().ServeHTTP(w, r)
 	require.Equal(t, 404, w.Code)
+}
+
+func TestMobileUpdateReminderUsesTypedScheduleAndReturnsEditableDetails(t *testing.T) {
+	a := testApp(t)
+	a.Cfg.RootID = 101
+	reminder := &clients.ReminderInfo{ID: 42, UserID: 101, Title: "Morning", ScheduleType: "daily", IsActive: true,
+		ScheduleParams: &notificationspb.ScheduleParams{Hour: 8, Minute: 10, TzOffset: 3}}
+	service := &fakeNotifications{reminders: []*clients.ReminderInfo{reminder}, created: reminder}
+	a.Notifications = service
+	token := a.signSession("android-"+newSessionID(), time.Now().Add(time.Hour))
+	h := a.NewMobileRouter()
+	updated := mobileRequest(h, "PUT", "/mobile/v1/reminders/42", token,
+		`{"Title":"Dentist","ScheduleType":"once","Hour":10,"Minute":45,"Date":"2027-01-15","CreateTask":true}`)
+	require.Equal(t, 200, updated.Code)
+	require.Equal(t, int64(42), service.updatedID)
+	require.Equal(t, "Dentist", service.updatedTitle)
+	require.Equal(t, "once", service.updatedType)
+	require.EqualValues(t, 10, service.updatedParams.Hour)
+	require.Equal(t, "2027-01-15", service.updatedParams.GetOnce().Date)
+	require.True(t, service.updatedTask)
+
+	listed := mobileRequest(h, "GET", "/mobile/v1/reminders", token, "")
+	require.Equal(t, 200, listed.Code)
+	require.Contains(t, listed.Body.String(), `"Hour":8`)
+	require.Contains(t, listed.Body.String(), `"Minute":10`)
 }
 
 func TestMobileAppendRetryAndConflict(t *testing.T) {

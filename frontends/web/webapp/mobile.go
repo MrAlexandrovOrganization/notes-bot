@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"notes-bot/internal/noteimage"
 	"notes-bot/internal/timeutil"
 	notespb "notes-bot/proto/notes"
+	pb "notes-bot/proto/notifications"
 )
 
 const mobileSessionPrefix = "android-"
@@ -51,6 +53,7 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected.HandleFunc("POST /mobile/v1/ask", a.mobileAsk)
 	protected.HandleFunc("GET /mobile/v1/reminders", a.mobileReminders)
 	protected.HandleFunc("POST /mobile/v1/reminders", a.mobileCreateReminder)
+	protected.HandleFunc("PUT /mobile/v1/reminders/{id}", a.mobileUpdateReminder)
 	protected.HandleFunc("POST /mobile/v1/reminders/action", a.mobileReminderAction)
 	protected.HandleFunc("DELETE /mobile/v1/session", a.mobileLogout)
 	mux := http.NewServeMux()
@@ -369,7 +372,53 @@ func (a *App) mobileReminders(w http.ResponseWriter, r *http.Request) {
 		mobileFailure(w, err)
 		return
 	}
-	mobileJSON(w, http.StatusOK, map[string]any{"reminders": reminders})
+	items := make([]mobileReminderInfo, 0, len(reminders))
+	for _, reminder := range reminders {
+		items = append(items, mobileReminderFromInfo(reminder))
+	}
+	mobileJSON(w, http.StatusOK, map[string]any{"reminders": items})
+}
+
+type mobileReminderInfo struct {
+	ID           int64
+	UserID       int64
+	Title        string
+	ScheduleType string
+	NextFireAt   time.Time
+	IsActive     bool
+	CreateTask   bool
+	Hour         int32
+	Minute       int32
+	TzOffset     int32
+	Days         []int32
+	DayOfMonth   int32
+	Month        int32
+	Day          int32
+	Date         string
+	IntervalDays int32
+}
+
+func mobileReminderFromInfo(rem *clients.ReminderInfo) mobileReminderInfo {
+	out := mobileReminderInfo{ID: rem.ID, UserID: rem.UserID, Title: rem.Title, ScheduleType: rem.ScheduleType,
+		NextFireAt: rem.NextFireAt, IsActive: rem.IsActive, CreateTask: rem.CreateTask}
+	sp := rem.ScheduleParams
+	if sp == nil {
+		return out
+	}
+	out.Hour, out.Minute, out.TzOffset = sp.Hour, sp.Minute, sp.TzOffset
+	switch extra := sp.Extra.(type) {
+	case *pb.ScheduleParams_Weekly:
+		out.Days = extra.Weekly.GetDays()
+	case *pb.ScheduleParams_Monthly:
+		out.DayOfMonth = extra.Monthly.GetDayOfMonth()
+	case *pb.ScheduleParams_Yearly:
+		out.Month, out.Day = extra.Yearly.GetMonth(), extra.Yearly.GetDay()
+	case *pb.ScheduleParams_Once:
+		out.Date = extra.Once.GetDate()
+	case *pb.ScheduleParams_CustomDays:
+		out.IntervalDays = extra.CustomDays.GetIntervalDays()
+	}
+	return out
 }
 
 func (a *App) mobileCreateReminder(w http.ResponseWriter, r *http.Request) {
@@ -388,6 +437,29 @@ func (a *App) mobileCreateReminder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mobileJSON(w, http.StatusOK, map[string]any{"reminder": reminder})
+}
+
+func (a *App) mobileUpdateReminder(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		mobileError(w, 400)
+		return
+	}
+	var form views.ReminderFormData
+	if !mobileDecode(w, r, &form) {
+		return
+	}
+	params, err := formToScheduleParams(form, a.Cfg.TimezoneOffsetHours)
+	if err != nil || strings.TrimSpace(form.Title) == "" {
+		mobileError(w, 400)
+		return
+	}
+	reminder, err := a.Notifications.UpdateReminder(r.Context(), id, a.Cfg.RootID, strings.TrimSpace(form.Title), form.ScheduleType, params, form.CreateTask)
+	if err != nil {
+		mobileFailure(w, err)
+		return
+	}
+	mobileJSON(w, http.StatusOK, map[string]any{"reminder": mobileReminderFromInfo(reminder)})
 }
 
 func (a *App) mobileReminderAction(w http.ResponseWriter, r *http.Request) {
