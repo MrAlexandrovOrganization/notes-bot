@@ -50,6 +50,8 @@ func TestEditReminderFormAndUpdate(t *testing.T) {
 	page := request(http.MethodGet, "/reminders/42/edit", nil)
 	require.Equal(t, http.StatusOK, page.Code)
 	require.Contains(t, page.Body.String(), `value="Morning walk"`)
+	require.Contains(t, page.Body.String(), `name="title" value=""`)
+	require.Equal(t, 1, strings.Count(page.Body.String(), `name="title" value="Morning walk"`))
 	require.Contains(t, page.Body.String(), `name="hour" min="0" max="23" value="8"`)
 	require.Contains(t, page.Body.String(), `name="minute" min="0" max="59" value="15"`)
 

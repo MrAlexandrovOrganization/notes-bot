@@ -59,7 +59,7 @@ templ Reminders(d RemindersData) {
 				<summary class="notes-row notes-action">@Icon("plus") Новое напоминание</summary>
 				<div class="p-4">
 					@ErrorBanner(d.FormError)
-					@reminderForm(d.Form, "/reminders", "Создать")
+					@reminderForm(newReminderForm(d), "/reminders", "Создать")
 				</div>
 			</details>
 
@@ -80,6 +80,13 @@ templ Reminders(d RemindersData) {
 			</section>
 		</div>
 	}
+}
+
+func newReminderForm(d RemindersData) ReminderFormData {
+	if d.EditID > 0 {
+		return ReminderFormData{ScheduleType: "daily"}
+	}
+	return d.Form
 }
 
 templ reminderRow(item ReminderItem) {
