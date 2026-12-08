@@ -29,6 +29,9 @@ func (f *mobileCore) AppendToNoteOnce(_ context.Context, date, text, id string) 
 func (f *mobileCore) AppendToNoteByPathOnce(_ context.Context, path, text, id string) (bool, error) {
 	return f.appendOnce(path, text, id)
 }
+func (f *mobileCore) AddTaskOnce(_ context.Context, date, text, id string) (bool, error) {
+	return f.appendOnce("task:"+date, text, id)
+}
 func (f *mobileCore) appendOnce(target, text, id string) (bool, error) {
 	value := target + "\x00" + text
 	if previous, ok := f.seen[id]; ok {
@@ -133,6 +136,25 @@ func TestMobileAppendFailsClosedWithoutIdempotentCore(t *testing.T) {
 	token := a.signSession("android-"+newSessionID(), time.Now().Add(time.Hour))
 	w := mobileRequest(a.NewMobileRouter(), "POST", "/mobile/v1/append", token, `{"id":"515a14ac-5cba-4b4c-a540-71cd0cd12345","date":"05-Nov-2026","text":"keep me"}`)
 	require.Equal(t, 503, w.Code)
+}
+
+func TestMobileAddTaskRetryAndValidation(t *testing.T) {
+	a := testApp(t)
+	core := &mobileCore{fakeCore: newFakeCore(), seen: map[string]string{}}
+	a.Core = core
+	token := a.signSession("android-"+newSessionID(), time.Now().Add(time.Hour))
+	h := a.NewMobileRouter()
+	const body = `{"id":"515a14ac-5cba-4b4c-a540-71cd0cd12345","date":"08-Dec-2026","text":"Задача"}`
+	for range 2 {
+		w := mobileRequest(h, "POST", "/mobile/v1/task/add", token, body)
+		require.Equal(t, 200, w.Code)
+	}
+	require.Equal(t, 1, core.appends)
+	require.Equal(t, "task:08-Dec-2026\x00Задача", core.seen["mobile-task:515a14ac-5cba-4b4c-a540-71cd0cd12345"])
+	require.Equal(t, 409, mobileRequest(h, "POST", "/mobile/v1/task/add", token, strings.Replace(body, "Задача", "Другая", 1)).Code)
+	require.Equal(t, 400, mobileRequest(h, "POST", "/mobile/v1/task/add", token, strings.Replace(body, "Задача", " ", 1)).Code)
+	a.Core = newFakeCore()
+	require.Equal(t, 503, mobileRequest(a.NewMobileRouter(), "POST", "/mobile/v1/task/add", token, body).Code)
 }
 
 func TestMobileLoginRateLimitAndCrossOrigin(t *testing.T) {

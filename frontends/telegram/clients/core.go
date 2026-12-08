@@ -144,6 +144,14 @@ func (c *CoreClient) AddTask(ctx context.Context, date, taskText string) (bool, 
 	return resp.Success, nil
 }
 
+func (c *CoreClient) AddTaskOnce(ctx context.Context, date, taskText, operationID string) (bool, error) {
+	resp, err := c.stub.AddTaskOnce(ctx, &pb.AddTaskOnceRequest{Date: date, TaskText: taskText, OperationId: operationID})
+	if err != nil {
+		return false, err
+	}
+	return resp.Success, nil
+}
+
 func (c *CoreClient) AppendToNote(ctx context.Context, date, text string) (bool, error) {
 	resp, err := c.stub.AppendToNote(ctx, &pb.AppendRequest{Date: date, Text: text})
 	if err != nil {

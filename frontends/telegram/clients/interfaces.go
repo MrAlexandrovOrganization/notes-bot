@@ -66,6 +66,10 @@ type IdempotentNoteService interface {
 	AppendToNoteOnce(context.Context, string, string, string) (bool, error)
 }
 
+type IdempotentTaskService interface {
+	AddTaskOnce(context.Context, string, string, string) (bool, error)
+}
+
 type IdempotentNoteByPathService interface {
 	AppendToNoteByPathOnce(context.Context, string, string, string) (bool, error)
 }

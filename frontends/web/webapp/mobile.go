@@ -47,6 +47,7 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected.HandleFunc("GET /mobile/v1/note/edit", a.mobileNoteEdit)
 	protected.HandleFunc("PUT /mobile/v1/note/edit", a.mobileNoteEdit)
 	protected.HandleFunc("POST /mobile/v1/append", a.mobileAppend)
+	protected.HandleFunc("POST /mobile/v1/task/add", a.mobileAddTask)
 	protected.HandleFunc("POST /mobile/v1/rating", a.mobileRating)
 	protected.HandleFunc("POST /mobile/v1/task", a.mobileTask)
 	protected.HandleFunc("GET /mobile/v1/search", a.mobileSearch)
@@ -228,6 +229,40 @@ func (a *App) mobileNote(w http.ResponseWriter, r *http.Request) {
 }
 
 var mobileOperationID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
+
+func (a *App) mobileAddTask(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ID   string `json:"id"`
+		Date string `json:"date"`
+		Text string `json:"text"`
+	}
+	if !mobileDecode(w, r, &request) {
+		return
+	}
+	if !mobileOperationID.MatchString(request.ID) || request.Date == "" || strings.TrimSpace(request.Text) == "" {
+		mobileError(w, http.StatusBadRequest)
+		return
+	}
+	client, ok := a.Core.(clients.IdempotentTaskService)
+	if !ok {
+		mobileError(w, http.StatusServiceUnavailable)
+		return
+	}
+	if _, err := a.Core.EnsureNote(r.Context(), request.Date); err != nil {
+		mobileFailure(w, err)
+		return
+	}
+	stored, err := client.AddTaskOnce(r.Context(), request.Date, request.Text, "mobile-task:"+request.ID)
+	if err != nil {
+		mobileFailure(w, err)
+		return
+	}
+	if !stored {
+		mobileError(w, http.StatusServiceUnavailable)
+		return
+	}
+	mobileJSON(w, http.StatusOK, map[string]any{"id": request.ID, "stored": true})
+}
 
 func (a *App) mobileAppend(w http.ResponseWriter, r *http.Request) {
 	var request struct {
