@@ -277,6 +277,7 @@ func main() {
 	var wg sync.WaitGroup
 	wg.Go(func() { app.RunVoiceJobs(ctx, tgBot) })
 	wg.Go(func() { app.RunGeoDeliveries(ctx, tgBot) })
+	wg.Go(func() { app.RunHomeReviewDeliveries(ctx, tgBot) })
 	wg.Go(func() { app.RunAutomationDeliveries(ctx, tgBot) })
 	wg.Go(func() {
 		bot.RunKafkaConsumer(ctx, cfg.KafkaBootstrapServers, app.MakeReminderHandler(tgBot), logger)
@@ -403,6 +404,9 @@ type updateHandler func(ctx context.Context, app *tghandlers.App, tgBot *telego.
 var commandHandlers = map[string]updateHandler{
 	"start": func(ctx context.Context, app *tghandlers.App, tgBot *telego.Bot, update *telego.Update) {
 		app.HandleStart(ctx, tgBot, update)
+	},
+	"gps_review": func(ctx context.Context, app *tghandlers.App, tgBot *telego.Bot, update *telego.Update) {
+		app.HandleHomeReviewCommand(ctx, tgBot, update)
 	},
 }
 

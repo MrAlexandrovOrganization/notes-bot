@@ -31,6 +31,7 @@ const (
 	StateGeoTitle                   UserState = "geo_title"
 	StateGeoRepeat                  UserState = "geo_repeat"
 	StateGeoRuleConfirm             UserState = "geo_rule_confirm"
+	StateHomeReviewTime             UserState = "home_review_time"
 	StateIdle                       UserState = "idle"
 	StateWaitingRating              UserState = "waiting_rating"
 	StateTasksView                  UserState = "tasks_view"
@@ -72,6 +73,7 @@ type UserContext struct {
 	English                   EnglishContext  `json:"english"`
 	AutomationDraft           AutomationDraft `json:"automation_draft"`
 	GeoDraft                  GeoDraft        `json:"geo_draft"`
+	HomeReviewDraft           HomeReviewDraft `json:"home_review_draft"`
 	UserID                    int64           `json:"user_id"`
 	State                     UserState       `json:"state"`
 	ActiveDate                string          `json:"active_date"`
@@ -98,6 +100,15 @@ type UserContext struct {
 
 	// Vault browse state.
 	BrowsePath string `json:"browse_path"`
+}
+
+type HomeReviewDraft struct {
+	EpisodeID       int64  `json:"episode_id"`
+	Revision        int64  `json:"revision"`
+	Day             string `json:"day"`
+	PromptMessageID int    `json:"prompt_message_id"`
+	CardMessageID   int    `json:"card_message_id"`
+	CardHasPhoto    bool   `json:"card_has_photo"`
 }
 
 type GeoDraft struct {

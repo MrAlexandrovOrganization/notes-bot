@@ -61,6 +61,7 @@ var stateTextHandlers = map[tgstates.UserState]stateTextHandler{
 	tgstates.StateGeoRepeat:       geoStateText,
 	tgstates.StateGeoPlaceConfirm: geoStateText,
 	tgstates.StateGeoRuleConfirm:  geoStateText,
+	tgstates.StateHomeReviewTime:  homeReviewStateText,
 	tgstates.StateWaitingRating: func(a *App, ctx context.Context, tgBot *telego.Bot, _ *telego.Update, chatID, userID int64, text string, uc *tgstates.UserContext) {
 		a.handleRatingInput(ctx, tgBot, chatID, userID, text, uc.ActiveDate)
 	},

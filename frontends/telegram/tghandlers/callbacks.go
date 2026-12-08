@@ -32,6 +32,7 @@ var callbackActionHandlers = map[string]func(*App, context.Context, *telego.Bot,
 	"english":    (*App).handleEnglishAction,
 	"automation": (*App).handleAutomationAction,
 	"geo":        (*App).handleGeoAction,
+	"gps":        (*App).handleHomeReviewAction,
 	"menu":       (*App).handleMenuAction,
 	"task":       (*App).handleTaskAction,
 	"cal":        (*App).handleCalAction,
@@ -63,14 +64,19 @@ func (a *App) HandleCallback(ctx context.Context, tgBot *telego.Bot, update *tel
 	}
 	// Inline-mode callbacks and inaccessible messages cannot drive our
 	// message-based flows. Acknowledge them without changing user state.
-	if message, ok := query.Message.(*telego.Message); !ok || message == nil {
+	message, ok := query.Message.(*telego.Message)
+	if !ok || message == nil {
 		return
 	}
 	// Remember the message containing the current flow. Text replies can then
 	// edit it in place instead of leaving stale inline buttons in the chat.
-	if query.Message != nil {
+	if strings.HasPrefix(query.Data, "gps:") {
+		if !homeReviewPrivate(message.Chat, userID) {
+			return
+		}
+	} else {
 		a.updateState(ctx, userID, func(u *tgstates.UserContext) {
-			u.LastMessageID = query.Message.GetMessageID()
+			u.LastMessageID = message.MessageID
 		})
 	}
 

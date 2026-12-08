@@ -19,7 +19,33 @@ service GeoRemindersService {
   rpc ListZoneBlacklist(ListZoneBlacklistRequest) returns (location.v1.ListZoneBlacklistResponse);
   rpc SaveZoneBlacklistRule(SaveZoneBlacklistRuleRequest) returns (location.v1.SaveZoneBlacklistRuleResponse);
   rpc AddZoneBlacklistException(AddZoneBlacklistExceptionRequest) returns (location.v1.AddZoneBlacklistExceptionResponse);
+  rpc ListHomeReviewEpisodes(ListHomeReviewEpisodesRequest) returns (location.v1.ListHomeReviewEpisodesResponse);
+  rpc GetHomeReviewEpisode(GetHomeReviewEpisodeRequest) returns (location.v1.GetHomeReviewEpisodeResponse);
+  rpc UpdateHomeReviewEpisode(UpdateHomeReviewEpisodeRequest) returns (location.v1.UpdateHomeReviewEpisodeResponse);
+  rpc ClaimHomeReviewNotification(ClaimHomeReviewNotificationRequest) returns (location.v1.ClaimHomeReviewNotificationResponse);
+  rpc CompleteHomeReviewNotification(CompleteHomeReviewNotificationRequest) returns (location.v1.CompleteHomeReviewNotificationResponse);
 }
+message ListHomeReviewEpisodesRequest {
+  int64 user_id = 1;
+  location.v1.ListHomeReviewEpisodesRequest request = 2;
+}
+message GetHomeReviewEpisodeRequest {
+  int64 user_id = 1;
+  location.v1.GetHomeReviewEpisodeRequest request = 2;
+}
+message UpdateHomeReviewEpisodeRequest {
+  int64 user_id = 1;
+  location.v1.UpdateHomeReviewEpisodeRequest request = 2;
+}
+message ClaimHomeReviewNotificationRequest {
+  int64 user_id = 1;
+  location.v1.ClaimHomeReviewNotificationRequest request = 2;
+}
+message CompleteHomeReviewNotificationRequest {
+  int64 user_id = 1;
+  location.v1.CompleteHomeReviewNotificationRequest request = 2;
+}
+
 message ListZoneBlacklistRequest {
   int64 user_id = 1;
 }

@@ -17,6 +17,11 @@ service GeofencesService {
   rpc ListZoneBlacklist(ListZoneBlacklistRequest) returns (ListZoneBlacklistResponse);
   rpc SaveZoneBlacklistRule(SaveZoneBlacklistRuleRequest) returns (SaveZoneBlacklistRuleResponse);
   rpc AddZoneBlacklistException(AddZoneBlacklistExceptionRequest) returns (AddZoneBlacklistExceptionResponse);
+  rpc ListHomeReviewEpisodes(ListHomeReviewEpisodesRequest) returns (ListHomeReviewEpisodesResponse);
+  rpc GetHomeReviewEpisode(GetHomeReviewEpisodeRequest) returns (GetHomeReviewEpisodeResponse);
+  rpc UpdateHomeReviewEpisode(UpdateHomeReviewEpisodeRequest) returns (UpdateHomeReviewEpisodeResponse);
+  rpc ClaimHomeReviewNotification(ClaimHomeReviewNotificationRequest) returns (ClaimHomeReviewNotificationResponse);
+  rpc CompleteHomeReviewNotification(CompleteHomeReviewNotificationRequest) returns (CompleteHomeReviewNotificationResponse);
 }
 
 message Place {
@@ -97,3 +102,59 @@ message AddZoneBlacklistExceptionRequest {
   string request_id = 4;
 }
 message AddZoneBlacklistExceptionResponse {}
+
+message HomeReviewEpisode {
+  int64 id = 1;
+  google.protobuf.Timestamp started_at = 2;
+  google.protobuf.Timestamp observed_through = 3;
+  // pending, home or away
+  string decision = 4;
+  google.protobuf.Timestamp exit_at = 5;
+  repeated HomeReviewPoint points = 6;
+  double home_latitude = 7;
+  double home_longitude = 8;
+  double home_radius_m = 9;
+  int64 revision = 10;
+  google.protobuf.Timestamp anchor_at = 11;
+  // Latest observation covered by the current answer. Unset while pending.
+  google.protobuf.Timestamp decided_through = 12;
+}
+message HomeReviewPoint {
+  double latitude = 1;
+  double longitude = 2;
+  google.protobuf.Timestamp recorded_at = 3;
+}
+message ListHomeReviewEpisodesRequest {
+  int64 before_id = 1;
+  int32 limit = 2;
+}
+message ListHomeReviewEpisodesResponse {
+  repeated HomeReviewEpisode episodes = 1;
+  int64 next_before_id = 2;
+}
+message GetHomeReviewEpisodeRequest {
+  int64 episode_id = 1;
+}
+message GetHomeReviewEpisodeResponse {
+  HomeReviewEpisode episode = 1;
+}
+message UpdateHomeReviewEpisodeRequest {
+  int64 episode_id = 1;
+  string decision = 2;
+  google.protobuf.Timestamp exit_at = 3;
+  int64 expected_revision = 4;
+}
+message UpdateHomeReviewEpisodeResponse {
+  HomeReviewEpisode episode = 1;
+}
+message ClaimHomeReviewNotificationRequest {}
+message ClaimHomeReviewNotificationResponse {
+  HomeReviewEpisode episode = 1;
+  string lease_token = 2;
+}
+message CompleteHomeReviewNotificationRequest {
+  int64 episode_id = 1;
+  string lease_token = 2;
+  bool success = 3;
+}
+message CompleteHomeReviewNotificationResponse {}
