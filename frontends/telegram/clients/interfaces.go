@@ -70,6 +70,10 @@ type IdempotentTaskService interface {
 	AddTaskOnce(context.Context, string, string, string) (bool, error)
 }
 
+type DeleteTaskService interface {
+	DeleteTask(context.Context, string, int, string, string, string) (bool, error)
+}
+
 type IdempotentNoteByPathService interface {
 	AppendToNoteByPathOnce(context.Context, string, string, string) (bool, error)
 }

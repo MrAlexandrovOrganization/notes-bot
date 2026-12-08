@@ -48,6 +48,7 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected.HandleFunc("PUT /mobile/v1/note/edit", a.mobileNoteEdit)
 	protected.HandleFunc("POST /mobile/v1/append", a.mobileAppend)
 	protected.HandleFunc("POST /mobile/v1/task/add", a.mobileAddTask)
+	protected.HandleFunc("POST /mobile/v1/task/delete", a.mobileDeleteTask)
 	protected.HandleFunc("POST /mobile/v1/rating", a.mobileRating)
 	protected.HandleFunc("POST /mobile/v1/task", a.mobileTask)
 	protected.HandleFunc("GET /mobile/v1/search", a.mobileSearch)
@@ -307,6 +308,38 @@ func (a *App) mobileAppend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mobileJSON(w, http.StatusOK, map[string]any{"id": request.ID, "stored": true})
+}
+
+func (a *App) mobileDeleteTask(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Date  string `json:"date"`
+		Index int    `json:"index"`
+		Text  string `json:"text"`
+		ID    string `json:"id"`
+		Hash  string `json:"content_hash"`
+	}
+	if !mobileDecode(w, r, &request) {
+		return
+	}
+	if request.Date == "" || request.Index < 0 || strings.TrimSpace(request.Text) == "" {
+		mobileError(w, http.StatusBadRequest)
+		return
+	}
+	client, ok := a.Core.(clients.DeleteTaskService)
+	if !ok {
+		mobileError(w, http.StatusServiceUnavailable)
+		return
+	}
+	stored, err := client.DeleteTask(r.Context(), request.Date, request.Index, request.Text, request.ID, request.Hash)
+	if err != nil {
+		mobileFailure(w, err)
+		return
+	}
+	if !stored {
+		mobileError(w, http.StatusServiceUnavailable)
+		return
+	}
+	mobileJSON(w, http.StatusOK, map[string]bool{"stored": true})
 }
 
 func (a *App) mobileRating(w http.ResponseWriter, r *http.Request) {

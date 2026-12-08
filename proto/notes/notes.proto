@@ -17,6 +17,7 @@ service NotesService {
   rpc GetTasks(DateRequest) returns (TasksResponse);
   rpc ToggleTask(ToggleTaskRequest) returns (SuccessResponse);
   rpc SetTaskStatus(SetTaskStatusRequest) returns (SuccessResponse);
+  rpc DeleteTask(DeleteTaskRequest) returns (SuccessResponse);
   rpc TrackTask(TrackTaskRequest) returns (TaskResponse);
   rpc AddTask(AddTaskRequest) returns (SuccessResponse);
   rpc AddTaskOnce(AddTaskOnceRequest) returns (SuccessResponse);
@@ -129,6 +130,14 @@ message SetTaskStatusRequest {
   TaskStatus status = 3;
   // When set, resolves the task by permanent ID, regardless of its index.
   string task_id = 4;
+}
+
+message DeleteTaskRequest {
+  string date = 1;
+  int32 task_index = 2;
+  string expected_text = 3;
+  string task_id = 4;
+  string expected_content_hash = 5;
 }
 
 message AddTaskRequest {

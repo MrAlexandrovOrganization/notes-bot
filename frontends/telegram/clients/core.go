@@ -144,6 +144,14 @@ func (c *CoreClient) AddTask(ctx context.Context, date, taskText string) (bool, 
 	return resp.Success, nil
 }
 
+func (c *CoreClient) DeleteTask(ctx context.Context, date string, index int, text, id, hash string) (bool, error) {
+	resp, err := c.stub.DeleteTask(ctx, &pb.DeleteTaskRequest{Date: date, TaskIndex: int32(index), ExpectedText: text, TaskId: id, ExpectedContentHash: hash})
+	if err != nil {
+		return false, err
+	}
+	return resp.GetSuccess(), nil
+}
+
 func (c *CoreClient) AddTaskOnce(ctx context.Context, date, taskText, operationID string) (bool, error) {
 	resp, err := c.stub.AddTaskOnce(ctx, &pb.AddTaskOnceRequest{Date: date, TaskText: taskText, OperationId: operationID})
 	if err != nil {

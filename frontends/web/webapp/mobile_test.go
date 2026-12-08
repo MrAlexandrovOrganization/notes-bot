@@ -32,6 +32,12 @@ func (f *mobileCore) AppendToNoteByPathOnce(_ context.Context, path, text, id st
 func (f *mobileCore) AddTaskOnce(_ context.Context, date, text, id string) (bool, error) {
 	return f.appendOnce("task:"+date, text, id)
 }
+func (f *mobileCore) DeleteTask(_ context.Context, date string, index int, text, id, hash string) (bool, error) {
+	if date != "08-Dec-2026" || index != 2 || text != "Задача" || id != "identity" || hash != "hash" {
+		return false, status.Error(codes.FailedPrecondition, "changed")
+	}
+	return true, nil
+}
 func (f *mobileCore) appendOnce(target, text, id string) (bool, error) {
 	value := target + "\x00" + text
 	if previous, ok := f.seen[id]; ok {
@@ -155,6 +161,18 @@ func TestMobileAddTaskRetryAndValidation(t *testing.T) {
 	require.Equal(t, 400, mobileRequest(h, "POST", "/mobile/v1/task/add", token, strings.Replace(body, "Задача", " ", 1)).Code)
 	a.Core = newFakeCore()
 	require.Equal(t, 503, mobileRequest(a.NewMobileRouter(), "POST", "/mobile/v1/task/add", token, body).Code)
+}
+
+func TestMobileDeleteTask(t *testing.T) {
+	a := testApp(t)
+	a.Core = &mobileCore{fakeCore: newFakeCore(), seen: map[string]string{}}
+	token := a.signSession("android-"+newSessionID(), time.Now().Add(time.Hour))
+	h := a.NewMobileRouter()
+	const body = `{"date":"08-Dec-2026","index":2,"text":"Задача","id":"identity","content_hash":"hash"}`
+	require.Equal(t, 200, mobileRequest(h, "POST", "/mobile/v1/task/delete", token, body).Code)
+	require.Equal(t, 409, mobileRequest(h, "POST", "/mobile/v1/task/delete", token, strings.Replace(body, "Задача", "changed", 1)).Code)
+	require.Equal(t, 400, mobileRequest(h, "POST", "/mobile/v1/task/delete", token, strings.Replace(body, `"index":2`, `"index":-1`, 1)).Code)
+	require.Equal(t, 401, mobileRequest(h, "POST", "/mobile/v1/task/delete", "", body).Code)
 }
 
 func TestMobileLoginRateLimitAndCrossOrigin(t *testing.T) {
