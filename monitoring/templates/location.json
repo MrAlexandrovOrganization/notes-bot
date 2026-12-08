@@ -840,6 +840,152 @@
       "type": "geomap"
     },
     {
+      "id": 8,
+      "type": "geomap",
+      "title": "Зоны блэклиста GPS",
+      "description": "Круги из «Локации → Блэклист GPS». Подпись показывает, с какой стороны границы скрываются точки. В подсказке видны радиус и состояние правила, включая действующее исключение. Карта показывает все сохранённые зоны независимо от периода и источника.",
+      "gridPos": {
+        "x": 0,
+        "y": 67,
+        "w": 24,
+        "h": 20
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "eftexe5xy5hxca"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "eftexe5xy5hxca"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSqlFile": "blacklist-zone-boundaries.sql"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "eftexe5xy5hxca"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSqlFile": "blacklist-zone-centres.sql"
+        }
+      ],
+      "options": {
+        "basemap": {
+          "type": "osm-standard",
+          "name": "OpenStreetMap",
+          "config": {}
+        },
+        "controls": {
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showScale": true,
+          "showZoom": true
+        },
+        "view": {
+          "id": "fit",
+          "allLayers": true,
+          "padding": 35,
+          "maxZoom": 18,
+          "lat": 0,
+          "lon": 0,
+          "zoom": 18
+        },
+        "tooltip": {
+          "mode": "details"
+        },
+        "layers": [
+          {
+            "type": "markers",
+            "name": "Границы зон",
+            "filterData": {
+              "id": "byRefId",
+              "options": "A"
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "latitude",
+              "longitude": "longitude"
+            },
+            "tooltip": false,
+            "config": {
+              "style": {
+                "color": {
+                  "fixed": "blue"
+                },
+                "opacity": 0.85,
+                "size": {
+                  "fixed": 2,
+                  "min": 2,
+                  "max": 2
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
+              },
+              "showLegend": false
+            }
+          },
+          {
+            "type": "markers",
+            "name": "Названия и режимы",
+            "filterData": {
+              "id": "byRefId",
+              "options": "B"
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "latitude",
+              "longitude": "longitude"
+            },
+            "tooltip": true,
+            "config": {
+              "style": {
+                "color": {
+                  "fixed": "purple"
+                },
+                "opacity": 1,
+                "size": {
+                  "fixed": 7,
+                  "min": 7,
+                  "max": 7
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                },
+                "text": {
+                  "field": "label",
+                  "mode": "field"
+                },
+                "textConfig": {
+                  "fontSize": 12,
+                  "offsetX": 0,
+                  "offsetY": 18,
+                  "textAlign": "center",
+                  "textBaseline": "middle"
+                }
+              },
+              "showLegend": false
+            }
+          }
+        ]
+      }
+    },
+    {
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "eftexe5xy5hxca"
@@ -1045,7 +1191,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 67,
+        "y": 87,
         "w": 24,
         "h": 22
       },
@@ -1301,7 +1447,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 109,
         "w": 24,
         "h": 8
       },

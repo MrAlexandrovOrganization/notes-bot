@@ -1224,6 +1224,152 @@
       "type": "geomap"
     },
     {
+      "id": 8,
+      "type": "geomap",
+      "title": "Зоны блэклиста GPS",
+      "description": "Круги из «Локации → Блэклист GPS». Подпись показывает, с какой стороны границы скрываются точки. В подсказке видны радиус и состояние правила, включая действующее исключение. Карта показывает все сохранённые зоны независимо от периода и источника.",
+      "gridPos": {
+        "x": 0,
+        "y": 67,
+        "w": 24,
+        "h": 20
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "eftexe5xy5hxca"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "eftexe5xy5hxca"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "-- Draw independent geodesic rings using Location's Earth radius.\nWITH zones AS (\n    SELECT id, radians(latitude) AS lat, radians(longitude) AS lon,\n           radius_m / 6371000.0 AS delta\n    FROM public.location_zone_blacklist\n), vertices AS (\n    SELECT z.*, step, radians(step::double precision) AS bearing\n    FROM zones z CROSS JOIN generate_series(0, 360) AS step\n), destinations AS (\n    SELECT *, asin(least(1.0, greatest(-1.0,\n        sin(lat)*cos(delta) + cos(lat)*sin(delta)*cos(bearing)\n    ))) AS dest_lat\n    FROM vertices\n), coordinates AS (\n    SELECT id, step, degrees(dest_lat) AS latitude,\n           degrees(lon + atan2(sin(bearing)*sin(delta)*cos(lat),\n                               cos(delta)-sin(lat)*sin(dest_lat))) AS dest_lon\n    FROM destinations\n)\nSELECT id, step, latitude,\n       dest_lon - 360.0*floor((dest_lon + 180.0)/360.0) AS longitude\nFROM coordinates\nORDER BY id, step;"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "eftexe5xy5hxca"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT z.latitude, z.longitude,\n       z.name || ' · ' || CASE z.mode WHEN 'inside' THEN 'внутри' ELSE 'снаружи' END AS label,\n       z.radius_m AS \"Радиус, м\",\n       CASE\n           WHEN NOT z.enabled THEN 'Выключена'\n           WHEN z.starts_at > CURRENT_TIMESTAMP THEN 'Ожидает начала'\n           WHEN EXISTS (\n               SELECT FROM public.location_zone_blacklist_exceptions e\n               WHERE e.rule_id = z.id\n                 AND e.starts_at <= CURRENT_TIMESTAMP AND CURRENT_TIMESTAMP < e.ends_at\n           ) THEN 'Действует исключение'\n           ELSE 'Включена'\n       END AS \"Состояние\",\n       z.starts_at AS \"Начало действия\"\nFROM public.location_zone_blacklist z\nORDER BY z.name, z.id;"
+        }
+      ],
+      "options": {
+        "basemap": {
+          "type": "osm-standard",
+          "name": "OpenStreetMap",
+          "config": {}
+        },
+        "controls": {
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showScale": true,
+          "showZoom": true
+        },
+        "view": {
+          "id": "fit",
+          "allLayers": true,
+          "padding": 35,
+          "maxZoom": 18,
+          "lat": 0,
+          "lon": 0,
+          "zoom": 18
+        },
+        "tooltip": {
+          "mode": "details"
+        },
+        "layers": [
+          {
+            "type": "markers",
+            "name": "Границы зон",
+            "filterData": {
+              "id": "byRefId",
+              "options": "A"
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "latitude",
+              "longitude": "longitude"
+            },
+            "tooltip": false,
+            "config": {
+              "style": {
+                "color": {
+                  "fixed": "blue"
+                },
+                "opacity": 0.85,
+                "size": {
+                  "fixed": 2,
+                  "min": 2,
+                  "max": 2
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
+              },
+              "showLegend": false
+            }
+          },
+          {
+            "type": "markers",
+            "name": "Названия и режимы",
+            "filterData": {
+              "id": "byRefId",
+              "options": "B"
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "latitude",
+              "longitude": "longitude"
+            },
+            "tooltip": true,
+            "config": {
+              "style": {
+                "color": {
+                  "fixed": "purple"
+                },
+                "opacity": 1,
+                "size": {
+                  "fixed": 7,
+                  "min": 7,
+                  "max": 7
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                },
+                "text": {
+                  "field": "label",
+                  "mode": "field"
+                },
+                "textConfig": {
+                  "fontSize": 12,
+                  "offsetX": 0,
+                  "offsetY": 18,
+                  "textAlign": "center",
+                  "textBaseline": "middle"
+                }
+              },
+              "showLegend": false
+            }
+          }
+        ]
+      }
+    },
+    {
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "eftexe5xy5hxca"
@@ -1429,7 +1575,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 67,
+        "y": 87,
         "w": 24,
         "h": 22
       },
@@ -1685,7 +1831,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 89,
+        "y": 109,
         "w": 24,
         "h": 8
       },
