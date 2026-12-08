@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,7 +58,8 @@ func (a *App) handleWorkflowList(w http.ResponseWriter, r *http.Request) {
 	d := views.WorkflowsPageData{
 		Workflows: workflows.GetWorkflows(), Runs: runs.GetRuns(), ShowLegacy: a.Automations != nil,
 		WorkflowError: workflowsErr != nil, RunsError: runsErr != nil,
-		Timezone: time.FixedZone("", a.Cfg.TimezoneOffsetHours*3600),
+		LocationsInSettings: strings.Contains(r.UserAgent(), "NotesLocationsSettings/1"),
+		Timezone:            time.FixedZone("", a.Cfg.TimezoneOffsetHours*3600),
 	}
 	if workflowsErr != nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

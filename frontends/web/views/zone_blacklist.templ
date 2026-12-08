@@ -1,0 +1,133 @@
+package views
+
+import (
+	"strconv"
+
+	loc "notes-bot/proto/location/v1"
+)
+
+const (
+	ZoneBlacklistInvalid = "Проверьте название, координаты, режим и радиус зоны."
+	ZoneBlacklistExceptionInvalid = "Проверьте начало и конец периода. Конец должен быть позже начала."
+	ZoneBlacklistUnavailable = "Блэклист GPS временно недоступен. Попробуйте ещё раз."
+	ZoneBlacklistMissing = "Зона больше недоступна."
+	ZoneBlacklistConflict = "Не удалось применить изменение. Обновите список зон и повторите."
+)
+
+type ZoneBlacklistData struct {
+	Rules []*loc.ZoneBlacklistRule
+	Form ZoneBlacklistForm
+	Exception ZoneBlacklistExceptionForm
+	Timezone string
+	Error string
+	Saved bool
+	ExceptionSaved bool
+}
+
+type ZoneBlacklistForm struct {
+	PlaceForm
+	Mode string
+	Enabled bool
+}
+
+type ZoneBlacklistExceptionForm struct {
+	RequestID string
+	StartsAt string
+	EndsAt string
+}
+
+func zoneBlacklistRuleURL(id int64) string {
+	return "/automations/places/blacklist/" + strconv.FormatInt(id, 10)
+}
+
+templ ZoneBlacklist(d ZoneBlacklistData) {
+	@Page("Блэклист GPS", "automations") {
+		@placeEditorAssets()
+		<a class="workflow-back notes-accent" href="/automations/places">← Локации</a>
+		<h1 class="notes-title">Блэклист GPS</h1>
+		@ErrorBanner(d.Error)
+		if d.Saved {
+			<p class="place-saved" role="status">Зона сохранена.</p>
+		}
+		if d.ExceptionSaved {
+			<p class="place-saved" role="status">Исключение сохранено. Точки за выбранный период пересчитаны.</p>
+		}
+		if d.Form.ID != "" {
+			@zoneBlacklistEditor(d.Form)
+			@zoneBlacklistException(d.Form.ID, d.Timezone, d.Exception)
+		}
+		<section class="notes-group" aria-labelledby="zone-list-title">
+			<h2 class="notes-label" id="zone-list-title">Сохранённые зоны</h2>
+			<ul class="notes-card">
+				if len(d.Rules) == 0 && d.Error == "" {
+					<li class="notes-row notes-subtle">Пока нет зон.</li>
+				}
+				for _, rule := range d.Rules {
+					<li class="notes-row workflow-list-row">
+						<a class="workflow-name" href={ templ.URL(zoneBlacklistRuleURL(rule.GetId())) }>{ rule.GetName() }</a>
+						<span class="notes-subtle">
+							if !rule.GetEnabled() {
+								Выключена
+							} else if rule.GetMode() == "outside" {
+								Скрывает снаружи
+							} else {
+								Скрывает внутри
+							}
+						</span>
+					</li>
+				}
+			</ul>
+		</section>
+		if d.Form.ID == "" {
+			@zoneBlacklistEditor(d.Form)
+		}
+	}
+}
+
+templ zoneBlacklistEditor(f ZoneBlacklistForm) {
+	<section class="notes-group" aria-labelledby="zone-editor-title">
+		<h2 class="notes-label" id="zone-editor-title">
+			if f.ID == "" {
+				Добавить зону
+			} else {
+				Редактировать зону
+			}
+		</h2>
+		<form class="notes-card notes-form" method="post" action="/automations/places/blacklist" data-place-editor>
+			<input type="hidden" name="id" value={ f.ID }/>
+			<input type="hidden" name="request_id" value={ f.RequestID }/>
+			<label>Название<input type="text" name="name" value={ f.Name } required/></label>
+			@placeMapFields(f.PlaceForm, "0", "100000", "Больше 0 и до 100 000 м")
+			<label>
+				Скрывать точки
+				<select name="mode">
+					<option value="inside" selected?={ f.Mode == "inside" }>Внутри зоны</option>
+					<option value="outside" selected?={ f.Mode == "outside" }>Снаружи зоны</option>
+				</select>
+			</label>
+			<label><input type="checkbox" name="enabled" value="yes" checked?={ f.Enabled }/> Правило включено</label>
+			<div class="workflow-toolbar">
+				<button class="notes-primary" type="submit">Сохранить зону</button>
+				if f.ID != "" {
+					<a class="notes-secondary" href="/automations/places/blacklist">Отмена</a>
+				}
+			</div>
+		</form>
+	</section>
+}
+
+templ zoneBlacklistException(id, timezone string, f ZoneBlacklistExceptionForm) {
+	<section class="notes-group" aria-labelledby="zone-exception-title">
+		<h2 class="notes-label" id="zone-exception-title">Исключение на период</h2>
+		<form class="notes-card notes-form" method="post" action="/automations/places/blacklist/exceptions">
+			<input type="hidden" name="id" value={ id }/>
+			<input type="hidden" name="request_id" value={ f.RequestID }/>
+			<p class="notes-subtle">Укажите период поездки или время точек, которые эта зона скрыла по ошибке. Время { timezone }.</p>
+			<label>Начало<input type="datetime-local" name="starts_at" value={ f.StartsAt } required/></label>
+			<label>Конец<input type="datetime-local" name="ends_at" value={ f.EndsAt } required/></label>
+			<div class="workflow-toolbar">
+				<button class="notes-primary" type="submit">Подтвердить исключение</button>
+			</div>
+		</form>
+	</section>
+}

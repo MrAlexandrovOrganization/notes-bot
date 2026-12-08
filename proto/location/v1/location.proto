@@ -6,7 +6,7 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "location/gen/location/v1;locationv1";
 
-// GeofencesService controls the single authenticated primary Android tracker.
+// GeofencesService manages places and zone blacklist rules for the tracker.
 service GeofencesService {
   rpc CreatePlace(CreatePlaceRequest) returns (CreatePlaceResponse);
   rpc UpdatePlace(UpdatePlaceRequest) returns (UpdatePlaceResponse);
@@ -14,6 +14,9 @@ service GeofencesService {
   rpc DeletePlace(DeletePlaceRequest) returns (DeletePlaceResponse);
   // Durable ordered feed. Persist the cursor together with downstream effects.
   rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+  rpc ListZoneBlacklist(ListZoneBlacklistRequest) returns (ListZoneBlacklistResponse);
+  rpc SaveZoneBlacklistRule(SaveZoneBlacklistRuleRequest) returns (SaveZoneBlacklistRuleResponse);
+  rpc AddZoneBlacklistException(AddZoneBlacklistExceptionRequest) returns (AddZoneBlacklistExceptionResponse);
 }
 
 message Place {
@@ -64,3 +67,33 @@ message ListEventsResponse {
   repeated PlaceEvent events = 1;
   int64 next_sequence = 2;
 }
+message ZoneBlacklistRule {
+  int64 id = 1;
+  string name = 2;
+  double latitude = 3;
+  double longitude = 4;
+  double radius_m = 5;
+  string mode = 6;
+  bool enabled = 7;
+  // Server-assigned activation time.
+  google.protobuf.Timestamp starts_at = 8;
+}
+message ListZoneBlacklistRequest {}
+message ListZoneBlacklistResponse {
+  repeated ZoneBlacklistRule rules = 1;
+}
+message SaveZoneBlacklistRuleRequest {
+  // An ID of zero creates a new rule. A positive ID updates an existing rule.
+  ZoneBlacklistRule rule = 1;
+  string request_id = 2;
+}
+message SaveZoneBlacklistRuleResponse {
+  ZoneBlacklistRule rule = 1;
+}
+message AddZoneBlacklistExceptionRequest {
+  int64 rule_id = 1;
+  google.protobuf.Timestamp starts_at = 2;
+  google.protobuf.Timestamp ends_at = 3;
+  string request_id = 4;
+}
+message AddZoneBlacklistExceptionResponse {}

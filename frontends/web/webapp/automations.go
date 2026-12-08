@@ -32,6 +32,10 @@ func (a *App) registerAutomationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /automations/places", a.handlePlaces)
 	mux.HandleFunc("GET /automations/places/{id}", a.handlePlaces)
 	mux.HandleFunc("POST /automations/places", a.handleSavePlace)
+	mux.HandleFunc("GET "+zoneBlacklistPath, a.handleZoneBlacklist)
+	mux.HandleFunc("GET "+zoneBlacklistPath+"/{id}", a.handleZoneBlacklist)
+	mux.HandleFunc("POST "+zoneBlacklistPath, a.handleSaveZoneBlacklistRule)
+	mux.HandleFunc("POST "+zoneBlacklistPath+"/exceptions", a.handleAddZoneBlacklistException)
 	a.registerPlaceMapRoutes(mux)
 }
 

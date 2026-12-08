@@ -16,7 +16,22 @@ service GeoRemindersService {
   rpc DeleteRule(DeleteRuleRequest) returns (DeleteRuleResponse);
   rpc ClaimDelivery(ClaimDeliveryRequest) returns (ClaimDeliveryResponse);
   rpc CompleteDelivery(CompleteDeliveryRequest) returns (CompleteDeliveryResponse);
+  rpc ListZoneBlacklist(ListZoneBlacklistRequest) returns (location.v1.ListZoneBlacklistResponse);
+  rpc SaveZoneBlacklistRule(SaveZoneBlacklistRuleRequest) returns (location.v1.SaveZoneBlacklistRuleResponse);
+  rpc AddZoneBlacklistException(AddZoneBlacklistExceptionRequest) returns (location.v1.AddZoneBlacklistExceptionResponse);
 }
+message ListZoneBlacklistRequest {
+  int64 user_id = 1;
+}
+message SaveZoneBlacklistRuleRequest {
+  int64 user_id = 1;
+  location.v1.SaveZoneBlacklistRuleRequest change = 2;
+}
+message AddZoneBlacklistExceptionRequest {
+  int64 user_id = 1;
+  location.v1.AddZoneBlacklistExceptionRequest exception = 2;
+}
+
 message ListPlacesRequest {
   int64 user_id = 1;
 }

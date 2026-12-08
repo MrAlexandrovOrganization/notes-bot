@@ -27,6 +27,7 @@ type WorkflowsPageData struct {
 	Workflows     []*pb.Workflow
 	Runs          []*pb.WorkflowRun
 	ShowLegacy    bool
+	LocationsInSettings bool
 	WorkflowError bool
 	RunsError     bool
 	Timezone      *time.Location
@@ -133,7 +134,9 @@ templ WorkflowsPage(d WorkflowsPageData) {
 		<h1 class="notes-title">{ WorkflowTitle }</h1>
 		<div class="workflow-toolbar">
 			<a class="notes-primary" href="/automations/workflows/new">@Icon("plus") Новый сценарий</a>
-			<a class="notes-secondary" href="/automations/places">Места</a>
+			if embeddedAutomations(ctx) && !d.LocationsInSettings {
+				<a class="notes-secondary" href="/automations/places">Места</a>
+			}
 			if d.ShowLegacy {
 				<a class="notes-secondary" href="/automations?legacy=1">Прежние правила</a>
 			}

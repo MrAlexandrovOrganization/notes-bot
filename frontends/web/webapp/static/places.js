@@ -7,6 +7,8 @@
   const prompt = form.querySelector("[data-place-map-prompt]");
   const panel = form.querySelector("[data-place-map-panel]");
   const mapElement = form.querySelector("[data-place-map]");
+  const minRadius = Number(mapElement.dataset.minRadius);
+  const maxRadius = Number(mapElement.dataset.maxRadius);
   const status = form.querySelector("[data-place-map-status]");
   prompt.hidden = false;
 
@@ -53,7 +55,7 @@
       marker.setLatLng(point).addTo(map);
 
       const metres = number(radius);
-      if (!(metres >= 100 && metres <= 10000)) {
+      if (!(metres > 0 && metres >= minRadius && metres <= maxRadius)) {
         circle?.remove();
         return;
       }

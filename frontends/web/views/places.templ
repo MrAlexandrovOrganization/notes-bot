@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	PlacesTitle       = "Места"
+	PlacesTitle       = "Локации"
 	PlacesUnavailable = "Места временно недоступны. Попробуйте ещё раз."
 	PlaceInvalid      = "Проверьте название, координаты и радиус от 100 до 10 000 м."
 	PlaceMissing      = "Место больше недоступно."
@@ -33,13 +33,9 @@ type PlaceForm struct {
 
 templ Places(d PlacesData) {
 	@Page(PlacesTitle, "automations") {
-		<link rel="stylesheet" href="/static/workflows.css?v=task-picker"/>
-		<link rel="stylesheet" href="/static/leaflet/leaflet.css"/>
-		<link rel="stylesheet" href="/static/places.css"/>
-		<script src="/static/leaflet/leaflet.js" defer></script>
-		<script src="/static/places.js" defer></script>
-		<a class="workflow-back notes-accent" href="/automations">← Автоматизации</a>
+		@placeEditorAssets()
 		<h1 class="notes-title">{ PlacesTitle }</h1>
+		<a class="notes-secondary" href="/automations/places/blacklist">Блэклист GPS</a>
 		@ErrorBanner(d.Error)
 		if d.Saved {
 			<p class="place-saved" role="status">Место сохранено. Его можно выбрать в триггере «Вход или выход из места».</p>
@@ -80,32 +76,7 @@ templ placeEditor(f PlaceForm) {
 			<input type="hidden" name="id" value={ f.ID }/>
 			<input type="hidden" name="request_id" value={ f.RequestID }/>
 			<label>Название<input type="text" name="name" value={ f.Name } required/></label>
-			<div data-place-map-prompt hidden>
-				<button class="notes-secondary" type="button" data-place-map-open>Показать карту OpenStreetMap</button>
-			</div>
-			<div data-place-map-panel hidden>
-				<p class="notes-subtle" id="place-map-instructions">Нажмите на карту или перетащите отметку, чтобы задать центр места.</p>
-				<div class="place-map" role="region" aria-label="Выбор точки на карте" aria-describedby="place-map-instructions" data-place-map></div>
-				<div class="place-map-tools">
-					<button class="notes-secondary" type="button" data-place-map-center>Поставить отметку в центре</button>
-					<details class="notes-subtle place-map-attribution">
-						<summary>© Участники OpenStreetMap</summary>
-						<p>Данные карты доступны по лицензии Open Database License (ODbL).</p>
-						if embeddedAutomations(ctx) {
-							<p>openstreetmap.org/copyright</p>
-						} else {
-							<a class="notes-accent" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">Лицензия и источники карты</a>
-						}
-					</details>
-				</div>
-				<p class="notes-subtle place-map-status" role="status" data-place-map-status></p>
-			</div>
-			<div class="place-coordinates">
-				<label>Широта<input type="text" name="latitude" value={ f.Latitude } spellcheck="false" required/></label>
-				<label>Долгота<input type="text" name="longitude" value={ f.Longitude } spellcheck="false" required/></label>
-			</div>
-			<label>Радиус, м<input type="text" inputmode="decimal" name="radius" value={ f.Radius } aria-describedby="place-radius-range" required/></label>
-			<p class="notes-subtle" id="place-radius-range">От 100 до 10 000 м</p>
+			@placeMapFields(f, "100", "10000", "От 100 до 10 000 м")
 			<div class="workflow-toolbar">
 				<button class="notes-primary" type="submit">Сохранить место</button>
 				if f.ID != "" {
@@ -114,4 +85,41 @@ templ placeEditor(f PlaceForm) {
 			</div>
 		</form>
 	</section>
+}
+
+templ placeEditorAssets() {
+	<link rel="stylesheet" href="/static/workflows.css?v=task-picker"/>
+	<link rel="stylesheet" href="/static/leaflet/leaflet.css"/>
+	<link rel="stylesheet" href="/static/places.css"/>
+	<script src="/static/leaflet/leaflet.js" defer></script>
+	<script src="/static/places.js?v=radius" defer></script>
+}
+
+templ placeMapFields(f PlaceForm, minRadius, maxRadius, radiusRange string) {
+	<div data-place-map-prompt hidden>
+		<button class="notes-secondary" type="button" data-place-map-open>Показать карту OpenStreetMap</button>
+	</div>
+	<div data-place-map-panel hidden>
+		<p class="notes-subtle" id="place-map-instructions">Нажмите на карту или перетащите отметку, чтобы выбрать центр.</p>
+		<div class="place-map" role="region" aria-label="Выбор точки на карте" aria-describedby="place-map-instructions" data-place-map data-min-radius={ minRadius } data-max-radius={ maxRadius }></div>
+		<div class="place-map-tools">
+			<button class="notes-secondary" type="button" data-place-map-center>Поставить отметку в центре</button>
+			<details class="notes-subtle place-map-attribution">
+				<summary>© Участники OpenStreetMap</summary>
+				<p>Данные карты доступны по лицензии Open Database License (ODbL).</p>
+				if embeddedAutomations(ctx) {
+					<p>openstreetmap.org/copyright</p>
+				} else {
+					<a class="notes-accent" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">Лицензия и источники карты</a>
+				}
+			</details>
+		</div>
+		<p class="notes-subtle place-map-status" role="status" data-place-map-status></p>
+	</div>
+	<div class="place-coordinates">
+		<label>Широта<input type="text" name="latitude" value={ f.Latitude } spellcheck="false" required/></label>
+		<label>Долгота<input type="text" name="longitude" value={ f.Longitude } spellcheck="false" required/></label>
+	</div>
+	<label>Радиус, м<input type="text" inputmode="decimal" name="radius" value={ f.Radius } aria-describedby="place-radius-range" required/></label>
+	<p class="notes-subtle" id="place-radius-range">{ radiusRange }</p>
 }
