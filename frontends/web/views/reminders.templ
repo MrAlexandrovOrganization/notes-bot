@@ -84,7 +84,7 @@ templ Reminders(d RemindersData) {
 
 func newReminderForm(d RemindersData) ReminderFormData {
 	if d.EditID > 0 {
-		return ReminderFormData{ScheduleType: "daily"}
+		return ReminderFormData{ScheduleType: "daily", CreateTask: true}
 	}
 	return d.Form
 }

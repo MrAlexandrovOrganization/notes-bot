@@ -54,6 +54,17 @@ func TestEditReminderFormAndUpdate(t *testing.T) {
 	require.Equal(t, 1, strings.Count(page.Body.String(), `name="title" value="Morning walk"`))
 	require.Contains(t, page.Body.String(), `name="hour" min="0" max="23" value="8"`)
 	require.Contains(t, page.Body.String(), `name="minute" min="0" max="59" value="15"`)
+	// The existing reminder is unchecked, while the separate new form defaults to checked.
+	require.Equal(t, 1, strings.Count(page.Body.String(), `name="create_task" checked`))
+	require.Equal(t, 2, strings.Count(page.Body.String(), `name="create_task"`))
+
+	newPage := request(http.MethodGet, "/reminders", nil)
+	require.Equal(t, http.StatusOK, newPage.Code)
+	require.Equal(t, 1, strings.Count(newPage.Body.String(), `name="create_task" checked`))
+	invalid := request(http.MethodPost, "/reminders", url.Values{
+		"title": {""}, "schedule_type": {"daily"}, "hour": {"8"}, "minute": {"15"},
+	})
+	require.NotContains(t, invalid.Body.String(), `name="create_task" checked`)
 
 	saved := request(http.MethodPost, "/reminders/42", url.Values{
 		"title": {"Doctor appointment"}, "schedule_type": {"once"}, "hour": {"10"}, "minute": {"45"},

@@ -45,7 +45,7 @@ func scheduleLabel(scheduleType string) string {
 }
 
 func (a *App) handleRemindersList(w http.ResponseWriter, r *http.Request) {
-	a.renderReminders(w, r, "", views.ReminderFormData{ScheduleType: "daily"})
+	a.renderReminders(w, r, "", views.ReminderFormData{ScheduleType: "daily", CreateTask: true})
 }
 
 func (a *App) renderReminders(w http.ResponseWriter, r *http.Request, formError string, form views.ReminderFormData) {
@@ -294,7 +294,7 @@ func (a *App) handleCreateReminderNL(w http.ResponseWriter, r *http.Request) {
 	}
 	text := r.PostFormValue("text")
 	if text == "" {
-		a.renderReminders(w, r, "Введите описание напоминания", views.ReminderFormData{ScheduleType: "daily"})
+		a.renderReminders(w, r, "Введите описание напоминания", views.ReminderFormData{ScheduleType: "daily", CreateTask: true})
 		return
 	}
 
@@ -309,7 +309,7 @@ func (a *App) handleCreateReminderNL(w http.ResponseWriter, r *http.Request) {
 		logical.AddDate(0, 0, 2).Format(iso),
 	)
 	if err != nil {
-		a.renderReminders(w, r, "Не удалось разобрать напоминание, заполните форму вручную", views.ReminderFormData{ScheduleType: "daily"})
+		a.renderReminders(w, r, "Не удалось разобрать напоминание, заполните форму вручную", views.ReminderFormData{ScheduleType: "daily", CreateTask: true})
 		return
 	}
 
