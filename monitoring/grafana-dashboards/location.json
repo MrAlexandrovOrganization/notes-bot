@@ -965,7 +965,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "eftexe5xy5hxca"
       },
-      "description": "Правила за период их создания. При выборе источника карта показывает правила, созданные по его точкам или покрывающие его скрытые точки. В подсказке указаны заметка, происхождение и источники затронутых записей за всю историю. Радиус указан в метрах.",
+      "description": "Красные метки показывают центры действующих правил по координатам за период их создания. Оранжевые метки показывают заблокированные GPS-точки за период измерения, включая срабатывания зон. Обе группы учитывают фильтр источника. Подсказка к центру показывает заметку, происхождение правила и источники затронутых записей за всю историю.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1127,6 +1127,42 @@
         },
         "layers": [
           {
+            "type": "markers",
+            "name": "Заблокированные GPS-точки",
+            "filterData": {
+              "id": "byRefId",
+              "options": "B"
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "latitude",
+              "longitude": "longitude"
+            },
+            "tooltip": true,
+            "config": {
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "fixed": "orange"
+                },
+                "opacity": 0.9,
+                "size": {
+                  "fixed": 5,
+                  "max": 5,
+                  "min": 5
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
+              }
+            }
+          },
+          {
+            "filterData": {
+              "id": "byRefId",
+              "options": "A"
+            },
             "config": {
               "showLegend": false,
               "style": {
@@ -1173,7 +1209,7 @@
               "longitude": "longitude",
               "mode": "coords"
             },
-            "name": "Действующие правила · центры",
+            "name": "Центры правил по координатам",
             "tooltip": true,
             "type": "markers"
           }
@@ -1218,9 +1254,20 @@
             "limit": 50
           },
           "rawSql": "WITH rules AS NOT MATERIALIZED (\n    SELECT id, latitude, longitude, radius_m, note, created_at\n    FROM public.location_blacklist\n    WHERE enabled AND $__timeFilter(created_at)\n),\naffected AS (\n    SELECT id,\n           string_agg(DISTINCT source, ', ' ORDER BY source) AS sources,\n           count(*) FILTER (WHERE source IN (${source:sqlstring})) AS selected_points\n    FROM (\n        SELECT r.id, p.source::text AS source\n        FROM rules r\n        JOIN public.locations p ON p.latitude = r.latitude AND p.longitude = r.longitude\n        WHERE r.radius_m = 0 AND p.hidden\n        UNION ALL\n        SELECT r.id, p.source::text AS source\n        FROM rules r\n        JOIN public.locations p\n          ON public.location_distance_m(r.latitude, r.longitude, p.latitude, p.longitude) <= r.radius_m\n        WHERE r.radius_m > 0 AND p.hidden\n    ) matches\n    GROUP BY id\n)\nSELECT r.id, r.latitude, r.longitude, r.radius_m, r.note, r.created_at,\n       CASE\n           WHEN starts_with(r.note, 'auto_speed_confirmed; source_id=') THEN 'Автоматически: подтверждённый скачок'\n           WHEN origin_id.point_id IS NOT NULL THEN 'В заметке указан ID исходной точки'\n           ELSE 'См. заметку к правилу'\n       END AS rule_origin,\n       origin_id.point_id AS origin_point_id,\n       COALESCE(origin.source::text, 'Не указан') AS origin_source,\n       affected.sources AS affected_sources,\n       COALESCE(affected.selected_points, 0) AS selected_points\nFROM rules r\nCROSS JOIN LATERAL (\n    SELECT substring(r.note FROM '(?:^|[;[:space:]])source_id=([^;[:space:]]+)') AS point_id\n) origin_id\nLEFT JOIN public.locations origin ON origin.id = origin_id.point_id\nLEFT JOIN affected ON affected.id = r.id\nWHERE ARRAY['android','ios','telegram-bot','unknown'] <@ ARRAY[${source:sqlstring}]\n   OR origin.source::text IN (${source:sqlstring})\n   OR affected.selected_points > 0\nORDER BY r.id;"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "eftexe5xy5hxca"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT id AS \"ID точки\", latitude, longitude, recorded_at AS \"Время измерения\",\n       source::text AS \"Источник\",\n       CASE\n           WHEN zone_base_hidden IS NOT NULL THEN 'Правило зоны'\n           ELSE 'Правило координат'\n       END AS \"Тип правила\"\nFROM public.locations\nWHERE hidden\n  AND source::text IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\n  AND (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude))\nORDER BY recorded_at, id;"
         }
       ],
-      "title": "Действующие правила · центры",
+      "title": "Блэклист · центры правил и заблокированные точки",
       "type": "geomap"
     },
     {

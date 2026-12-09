@@ -581,7 +581,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "eftexe5xy5hxca"
       },
-      "description": "Правила за период их создания. При выборе источника карта показывает правила, созданные по его точкам или покрывающие его скрытые точки. В подсказке указаны заметка, происхождение и источники затронутых записей за всю историю. Радиус указан в метрах.",
+      "description": "Красные метки показывают центры действующих правил по координатам за период их создания. Оранжевые метки показывают заблокированные GPS-точки за период измерения, включая срабатывания зон. Обе группы учитывают фильтр источника. Подсказка к центру показывает заметку, происхождение правила и источники затронутых записей за всю историю.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -743,6 +743,42 @@
         },
         "layers": [
           {
+            "type": "markers",
+            "name": "Заблокированные GPS-точки",
+            "filterData": {
+              "id": "byRefId",
+              "options": "B"
+            },
+            "location": {
+              "mode": "coords",
+              "latitude": "latitude",
+              "longitude": "longitude"
+            },
+            "tooltip": true,
+            "config": {
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "fixed": "orange"
+                },
+                "opacity": 0.9,
+                "size": {
+                  "fixed": 5,
+                  "max": 5,
+                  "min": 5
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
+              }
+            }
+          },
+          {
+            "filterData": {
+              "id": "byRefId",
+              "options": "A"
+            },
             "config": {
               "showLegend": false,
               "style": {
@@ -789,7 +825,7 @@
               "longitude": "longitude",
               "mode": "coords"
             },
-            "name": "Действующие правила · центры",
+            "name": "Центры правил по координатам",
             "tooltip": true,
             "type": "markers"
           }
@@ -834,9 +870,20 @@
             "limit": 50
           },
           "rawSqlFile": "blacklist-centres.sql"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "eftexe5xy5hxca"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSqlFile": "blacklist-points.sql"
         }
       ],
-      "title": "Действующие правила · центры",
+      "title": "Блэклист · центры правил и заблокированные точки",
       "type": "geomap"
     },
     {
