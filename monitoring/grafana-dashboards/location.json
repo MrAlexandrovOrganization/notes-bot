@@ -508,7 +508,7 @@
           "format": "table",
           "rawQuery": true,
           "refId": "J",
-          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR public.location_blacklist_matches(latitude, longitude) OR ${show_hidden:sqlstring} = 'yes'))\n  AND source = 'android'\n  AND 'android' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
+          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude)) OR ${show_hidden:sqlstring} = 'yes'))\n  AND source = 'android'\n  AND 'android' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
         },
         {
           "datasource": {
@@ -519,7 +519,7 @@
           "format": "table",
           "rawQuery": true,
           "refId": "K",
-          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR public.location_blacklist_matches(latitude, longitude) OR ${show_hidden:sqlstring} = 'yes'))\n  AND source = 'ios'\n  AND 'ios' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
+          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude)) OR ${show_hidden:sqlstring} = 'yes'))\n  AND source = 'ios'\n  AND 'ios' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
         },
         {
           "datasource": {
@@ -530,7 +530,7 @@
           "format": "table",
           "rawQuery": true,
           "refId": "L",
-          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR public.location_blacklist_matches(latitude, longitude) OR ${show_hidden:sqlstring} = 'yes'))\n  AND source = 'telegram-bot'\n  AND 'telegram-bot' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
+          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude)) OR ${show_hidden:sqlstring} = 'yes'))\n  AND source = 'telegram-bot'\n  AND 'telegram-bot' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
         },
         {
           "datasource": {
@@ -541,7 +541,7 @@
           "format": "table",
           "rawQuery": true,
           "refId": "M",
-          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR public.location_blacklist_matches(latitude, longitude) OR ${show_hidden:sqlstring} = 'yes'))\n  AND source = 'unknown'\n  AND 'unknown' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
+          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude)) OR ${show_hidden:sqlstring} = 'yes'))\n  AND source = 'unknown'\n  AND 'unknown' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
         },
         {
           "datasource": {
@@ -552,7 +552,7 @@
           "format": "table",
           "rawQuery": true,
           "refId": "E",
-          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT public.location_blacklist_matches(latitude, longitude)))\n  AND source = 'android'\n  AND 'android' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
+          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude))))\n  AND source = 'android'\n  AND 'android' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
         },
         {
           "datasource": {
@@ -563,7 +563,7 @@
           "format": "table",
           "rawQuery": true,
           "refId": "F",
-          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT public.location_blacklist_matches(latitude, longitude)))\n  AND source = 'ios'\n  AND 'ios' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
+          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude))))\n  AND source = 'ios'\n  AND 'ios' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
         },
         {
           "datasource": {
@@ -574,7 +574,7 @@
           "format": "table",
           "rawQuery": true,
           "refId": "G",
-          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT public.location_blacklist_matches(latitude, longitude)))\n  AND source = 'telegram-bot'\n  AND 'telegram-bot' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
+          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude))))\n  AND source = 'telegram-bot'\n  AND 'telegram-bot' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
         },
         {
           "datasource": {
@@ -585,7 +585,7 @@
           "format": "table",
           "rawQuery": true,
           "refId": "H",
-          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT public.location_blacklist_matches(latitude, longitude)))\n  AND source = 'unknown'\n  AND 'unknown' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
+          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, hidden, quality_reason\nFROM locations\nWHERE (${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude))))\n  AND source = 'unknown'\n  AND 'unknown' IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\nORDER BY recorded_at, id;"
         },
         {
           "datasource": {
@@ -658,7 +658,7 @@
             "limit": 50
           },
           "table": "locations",
-          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, provider, hidden, quality_reason,\n       public.location_blacklist_matches(latitude, longitude) AS blacklisted\nFROM locations\nWHERE source::text IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\n  AND (\n    NOT hidden\n    OR (${show_blocked:sqlstring} = 'yes' AND public.location_blacklist_matches(latitude, longitude))\n    OR (${show_hidden:sqlstring} = 'yes' AND NOT public.location_blacklist_matches(latitude, longitude))\n  )\nORDER BY recorded_at, id;"
+          "rawSql": "SELECT recorded_at AS \"time\", id, latitude, longitude, accuracy, date,\n       source::text AS source, provider, hidden, quality_reason,\n       (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude)) AS blacklisted\nFROM locations\nWHERE source::text IN (${source:sqlstring})\n  AND $__timeFilter(recorded_at)\n  AND (\n    NOT hidden\n    OR (${show_blocked:sqlstring} = 'yes' AND (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude)))\n    OR (${show_hidden:sqlstring} = 'yes' AND NOT (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude)))\n  )\nORDER BY recorded_at, id;"
         }
       ],
       "title": "Route",
@@ -953,12 +953,12 @@
           "format": "table",
           "rawQuery": true,
           "refId": "A",
-          "rawSql": "SELECT\n    (SELECT count(*) FROM public.location_blacklist WHERE enabled) AS active_rules,\n    (SELECT count(*) FROM public.location_blacklist WHERE NOT enabled) AS disabled_rules,\n    CASE WHEN EXISTS (SELECT FROM public.location_blacklist WHERE enabled)\n         THEN (SELECT count(*) FROM public.locations\n               WHERE hidden AND source::text IN (${source:sqlstring})\n                 AND public.location_blacklist_matches(latitude,longitude))\n         ELSE 0 END AS matched_points;"
+          "rawSql": "WITH rules AS (\n    SELECT enabled FROM public.location_blacklist\n    UNION ALL\n    SELECT enabled FROM public.location_zone_blacklist\n)\nSELECT count(*) FILTER (WHERE enabled) AS active_rules,\n       count(*) FILTER (WHERE NOT enabled) AS disabled_rules,\n    CASE WHEN EXISTS (SELECT FROM rules WHERE enabled)\n         THEN (SELECT count(*) FROM public.locations\n               WHERE hidden AND source::text IN (${source:sqlstring})\n                 AND (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude)))\n         ELSE 0 END AS matched_points\nFROM rules;"
         }
       ],
       "title": "Состояние блэклиста",
       "type": "stat",
-      "description": "Правила считаются целиком, скрытые точки в пределах правил — по выбранным источникам за всю историю."
+      "description": "Учитываются правила координат и зон. Заблокированные точки считаются по выбранным источникам за всю историю."
     },
     {
       "datasource": {
@@ -1374,7 +1374,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "eftexe5xy5hxca"
       },
-      "description": "Скрытые точки выбранных источников и периода вне действующих точных правил и радиусов. Подсказка показывает источник, время, погрешность и сохранённую причину скрытия. Цвета совпадают с маршрутами.",
+      "description": "Скрытые точки выбранных источников и периода, к которым не применяется блэклист координат или зон. Подсказка показывает источник, время, погрешность и сохранённую причину скрытия. Цвета совпадают с маршрутами.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1683,7 +1683,7 @@
             ],
             "limit": 50
           },
-          "rawSql": "-- Every hidden location outside enabled exact/radius rules, without proposal thresholds.\n-- Read-only review: a hidden measurement is not proof of a permanently bad coordinate.\nSELECT l.recorded_at AS \"time\", l.id, l.latitude, l.longitude, l.accuracy,\n       l.source::text AS source, l.provider, l.quality_reason,\n       CASE l.quality_reason\n           WHEN '' THEN 'Причина не записана'\n           WHEN 'speed' THEN 'Превышение скорости'\n           WHEN 'corroborated_jump' THEN 'Подтверждённый скачок'\n           WHEN 'extreme_jump' THEN 'Экстремальный скачок'\n           WHEN 'uncertain_jump' THEN 'Неподтверждённый скачок'\n           WHEN 'poor_accuracy' THEN 'Большая погрешность'\n           WHEN 'stale_measurement' THEN 'Запоздалое измерение'\n           WHEN 'duplicate_measurement' THEN 'Повтор измерения'\n           WHEN 'out_of_order_measurement' THEN 'Нарушен порядок измерений'\n           WHEN 'invalid_measurement' THEN 'Некорректное измерение'\n           ELSE l.quality_reason\n       END AS reason\nFROM public.locations l\nWHERE l.hidden\n  AND $__timeFilter(l.recorded_at)\n  AND l.source::text IN (${source:sqlstring})\n  AND l.latitude BETWEEN -90 AND 90 AND l.longitude BETWEEN -180 AND 180\n  AND NOT public.location_blacklist_matches(l.latitude, l.longitude)\nORDER BY l.recorded_at DESC, l.id;"
+          "rawSql": "-- Hidden points whose effective classification is outside the blacklist.\nSELECT l.recorded_at AS \"time\", l.id, l.latitude, l.longitude, l.accuracy,\n       l.source::text AS source, l.provider, l.quality_reason,\n       CASE l.quality_reason\n           WHEN '' THEN 'Причина не записана'\n           WHEN 'speed' THEN 'Превышение скорости'\n           WHEN 'corroborated_jump' THEN 'Подтверждённый скачок'\n           WHEN 'extreme_jump' THEN 'Экстремальный скачок'\n           WHEN 'uncertain_jump' THEN 'Неподтверждённый скачок'\n           WHEN 'poor_accuracy' THEN 'Большая погрешность'\n           WHEN 'stale_measurement' THEN 'Запоздалое измерение'\n           WHEN 'duplicate_measurement' THEN 'Повтор измерения'\n           WHEN 'out_of_order_measurement' THEN 'Нарушен порядок измерений'\n           WHEN 'invalid_measurement' THEN 'Некорректное измерение'\n           ELSE l.quality_reason\n       END AS reason\nFROM public.locations l\nWHERE l.hidden\n  AND $__timeFilter(l.recorded_at)\n  AND l.source::text IN (${source:sqlstring})\n  AND l.latitude BETWEEN -90 AND 90 AND l.longitude BETWEEN -180 AND 180\n  AND NOT (zone_base_hidden IS NOT NULL OR public.location_blacklist_matches(latitude, longitude))\nORDER BY l.recorded_at DESC, l.id;"
         }
       ],
       "title": "Скрытые точки вне действующего блэклиста",

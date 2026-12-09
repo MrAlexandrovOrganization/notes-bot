@@ -19,6 +19,7 @@ def build(name):
             raise ValueError("SQL source must name a file in the dashboard SQL directory")
         return (sql_dir / filename).read_text(encoding="utf-8").strip()
 
+    blacklist_match = sql("blacklist-match.sql") if name == "location" else ""
     for variable in dashboard.get("templating", {}).get("list", []):
         filename = variable.pop("queryFile", None)
         if filename is not None:
@@ -30,9 +31,9 @@ def build(name):
             layers, targets = [], []
             variants = (
                 ("JKLM", " · с заблокированными точками", 0.05,
-                 "(${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR public.location_blacklist_matches(latitude, longitude) OR ${show_hidden:sqlstring} = 'yes'))"),
+                 "(${show_blocked:sqlstring} = 'yes' AND (NOT hidden OR __BLACKLISTED__ OR ${show_hidden:sqlstring} = 'yes'))"),
                 ("EFGH", " · со скрытыми вне блэклиста", 0.5,
-                 "(${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT public.location_blacklist_matches(latitude, longitude)))"),
+                 "(${show_hidden:sqlstring} = 'yes' AND (NOT hidden OR NOT __BLACKLISTED__))"),
                 ("ABCD", "", 1, "NOT hidden"),
             )
             for refs, suffix, opacity, condition in variants:
@@ -57,6 +58,8 @@ def build(name):
             filename = target.pop("rawSqlFile", None)
             if filename is not None:
                 target["rawSql"] = sql(filename)
+            if blacklist_match and "rawSql" in target:
+                target["rawSql"] = target["rawSql"].replace("__BLACKLISTED__", blacklist_match)
     return json.dumps(dashboard, ensure_ascii=False, indent=2) + "\n"
 
 
