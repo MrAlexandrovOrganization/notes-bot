@@ -1,6 +1,7 @@
 package features
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -125,6 +126,17 @@ func TestSetTaskStatusContent_PreservesOtherTasks(t *testing.T) {
 	require.Len(t, tasks, 3)
 	assert.Equal(t, "Task 3", tasks[2].Text)
 	assert.True(t, tasks[2].Rejected())
+}
+
+func TestSetTaskStatusContent_PreservesNestedTaskIndentation(t *testing.T) {
+	content := "---\ntitle: diary\n---\n## Задачи\n- [ ] Parent\n\t- [ ] Nested\n\t\t- [ ] Another\n---\nDiary\n"
+	completed, err := SetTaskStatusContent(t.Context(), content, 1, TaskStateCompleted)
+	require.NoError(t, err)
+	assert.Contains(t, completed, "\t- [x] Nested  [completion:: ")
+	assert.Contains(t, completed, "\t\t- [ ] Another")
+	opened, err := SetTaskStatusContent(t.Context(), completed, 1, TaskStatePending)
+	require.NoError(t, err)
+	assert.Equal(t, strings.Replace(content, "\t- [ ] Nested", "\t- [?] Nested", 1), opened)
 }
 
 func TestSetTaskStatusContent_InvalidIndex(t *testing.T) {
