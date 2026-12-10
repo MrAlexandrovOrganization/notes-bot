@@ -43,3 +43,12 @@ func TestNoteMarkdownBlocksActiveContent(t *testing.T) {
 	assert.Contains(t, rendered, "<code>![[literal.png]]</code> ![[escaped.png]]")
 	assert.Contains(t, rendered, "![fenced image](local.png)\n![[fenced.png]]")
 }
+
+func TestNoteMarkdownInteractiveNestedTasks(t *testing.T) {
+	content := "- parent\n\t- [ ] nested\n\t- [x] done\n\n```\n- [ ] code\n```"
+	rendered, err := renderNoteMarkdown(content, "notes.md")
+	require.NoError(t, err)
+	assert.Equal(t, 2, strings.Count(rendered, `data-note-task=`))
+	assert.Contains(t, rendered, `data-note-task="CS0gWyBdIG5lc3RlZA"`)
+	assert.Contains(t, rendered, "- [ ] code")
+}

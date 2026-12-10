@@ -4,7 +4,7 @@ import "path"
 
 templ noteMarkdown(content, note string) {
 	if path.Ext(note) == ".md" {
-		<div class="notes-copy notes-markdown">
+		<div class="notes-copy notes-markdown" data-note-path={ note }>
 			// Only the Markdown renderer's HTML crosses the template escaping boundary.
 			@templ.Raw(renderNoteMarkdown(content, note))
 		</div>
