@@ -16,6 +16,9 @@ import (
 // for each fired reminder. The returned func is safe to pass to bot.RunKafkaConsumer.
 func (a *App) MakeReminderHandler(tgBot *telego.Bot) func(context.Context, bot.ReminderEvent) error {
 	return func(ctx context.Context, ev bot.ReminderEvent) error {
+		if a.Cfg.DisableTelegramReminders {
+			return nil
+		}
 		kb := tgkeyboards.ReminderNotification(ev.ReminderID, ev.CreateTask, ev.TodayDate, ev.TaskID)
 		text := tgfmt.Join(
 			tgfmt.Escape(resources.ReminderNoticePrefix),

@@ -7,6 +7,26 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestLoadTelegramReminderDelivery(t *testing.T) {
+	t.Setenv("BOT_TOKEN", "test-token")
+	t.Setenv("ROOT_ID", "1")
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{{"", false}, {"true", true}, {"false", false}} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("DISABLE_TELEGRAM_REMINDERS", tc.value)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.DisableTelegramReminders != tc.want {
+				t.Fatalf("disabled = %v, want %v", cfg.DisableTelegramReminders, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateWebhookSecret(t *testing.T) {
 	tests := []struct {
 		name    string

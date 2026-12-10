@@ -11,35 +11,36 @@ import (
 )
 
 type Config struct {
-	BOTToken              string
-	RootID                int64
-	TimezoneOffsetHours   int
-	DayStartHour          int
-	CoreGRPCHost          string
-	CoreGRPCPort          string
-	EnglishGRPCHost       string
-	EnglishGRPCPort       string
-	NotificationsGRPCHost string
-	NotificationsGRPCPort string
-	WhisperGRPCHost       string
-	WhisperGRPCPort       string
-	SearchGRPCHost        string
-	SearchGRPCPort        string
-	KafkaBootstrapServers string
-	RedisHost             string
-	RedisPort             string
-	LLMHost               string
-	LLMPort               string
-	LLMModel              string
-	LocationHost          string
-	LocationPort          string
-	LocalAPIURL           string
-	MiniAppURL            string
-	DBHost                string
-	DBPort                string
-	DBName                string
-	DBUser                string
-	DBPassword            string
+	BOTToken                 string
+	RootID                   int64
+	TimezoneOffsetHours      int
+	DayStartHour             int
+	CoreGRPCHost             string
+	CoreGRPCPort             string
+	EnglishGRPCHost          string
+	EnglishGRPCPort          string
+	NotificationsGRPCHost    string
+	NotificationsGRPCPort    string
+	WhisperGRPCHost          string
+	WhisperGRPCPort          string
+	SearchGRPCHost           string
+	SearchGRPCPort           string
+	KafkaBootstrapServers    string
+	DisableTelegramReminders bool
+	RedisHost                string
+	RedisPort                string
+	LLMHost                  string
+	LLMPort                  string
+	LLMModel                 string
+	LocationHost             string
+	LocationPort             string
+	LocalAPIURL              string
+	MiniAppURL               string
+	DBHost                   string
+	DBPort                   string
+	DBName                   string
+	DBUser                   string
+	DBPassword               string
 
 	// Webhook mode: if WebhookURL is set, bot runs in webhook mode instead of polling.
 	// WebhookURL must use HTTPS, or HTTP with a configured trusted LocalAPIURL.
@@ -68,38 +69,39 @@ func Load() (*Config, error) {
 	}
 
 	return &Config{
-		BOTToken:              botToken,
-		RootID:                rootID,
-		TimezoneOffsetHours:   env.Int("TIMEZONE_OFFSET_HOURS", 3),
-		DayStartHour:          env.Int("DAY_START_HOUR", 7),
-		CoreGRPCHost:          env.Str("CORE_GRPC_HOST", "localhost"),
-		CoreGRPCPort:          env.Str("CORE_GRPC_PORT", "50051"),
-		EnglishGRPCHost:       env.Str("ENGLISH_GRPC_HOST", "localhost"),
-		EnglishGRPCPort:       env.Str("ENGLISH_GRPC_PORT", "50057"),
-		NotificationsGRPCHost: env.Str("NOTIFICATIONS_GRPC_HOST", "localhost"),
-		NotificationsGRPCPort: env.Str("NOTIFICATIONS_GRPC_PORT", "50052"),
-		WhisperGRPCHost:       env.Str("WHISPER_GRPC_HOST", "localhost"),
-		WhisperGRPCPort:       env.Str("WHISPER_GRPC_PORT", "50053"),
-		SearchGRPCHost:        env.Str("SEARCH_GRPC_HOST", "localhost"),
-		SearchGRPCPort:        env.Str("SEARCH_GRPC_PORT", "50054"),
-		KafkaBootstrapServers: env.Str("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"),
-		RedisHost:             env.Str("REDIS_HOST", "localhost"),
-		RedisPort:             env.Str("REDIS_PORT", "6379"),
-		LLMHost:               env.Str("LLM_HOST", "ollama"),
-		LLMPort:               env.Str("LLM_PORT", "11434"),
-		LLMModel:              env.Str("LLM_MODEL", "qwen2.5:7b"),
-		LocationHost:          env.Str("LOCATION_HOST", "localhost"),
-		LocationPort:          env.Str("LOCATION_PORT", "8080"),
-		LocalAPIURL:           env.Str("TELEGRAM_LOCAL_API_URL", ""),
-		MiniAppURL:            env.Str("NOTES_MINI_APP_URL", ""),
-		DBHost:                env.Str("DB_HOST", "localhost"),
-		DBPort:                env.Str("DB_PORT", "5432"),
-		DBName:                env.Str("DB_NAME", "notifications"),
-		DBUser:                env.Str("DB_USER", "notif"),
-		DBPassword:            os.Getenv("DB_PASSWORD"),
-		WebhookURL:            env.Str("WEBHOOK_URL", ""),
-		WebhookListenAddr:     env.Str("WEBHOOK_LISTEN_ADDR", ":8080"),
-		WebhookSecret:         env.Str("TELEGRAM_WEBHOOK_SECRET", ""),
+		BOTToken:                 botToken,
+		RootID:                   rootID,
+		TimezoneOffsetHours:      env.Int("TIMEZONE_OFFSET_HOURS", 3),
+		DayStartHour:             env.Int("DAY_START_HOUR", 7),
+		CoreGRPCHost:             env.Str("CORE_GRPC_HOST", "localhost"),
+		CoreGRPCPort:             env.Str("CORE_GRPC_PORT", "50051"),
+		EnglishGRPCHost:          env.Str("ENGLISH_GRPC_HOST", "localhost"),
+		EnglishGRPCPort:          env.Str("ENGLISH_GRPC_PORT", "50057"),
+		NotificationsGRPCHost:    env.Str("NOTIFICATIONS_GRPC_HOST", "localhost"),
+		NotificationsGRPCPort:    env.Str("NOTIFICATIONS_GRPC_PORT", "50052"),
+		WhisperGRPCHost:          env.Str("WHISPER_GRPC_HOST", "localhost"),
+		WhisperGRPCPort:          env.Str("WHISPER_GRPC_PORT", "50053"),
+		SearchGRPCHost:           env.Str("SEARCH_GRPC_HOST", "localhost"),
+		SearchGRPCPort:           env.Str("SEARCH_GRPC_PORT", "50054"),
+		KafkaBootstrapServers:    env.Str("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"),
+		DisableTelegramReminders: env.Bool("DISABLE_TELEGRAM_REMINDERS", false),
+		RedisHost:                env.Str("REDIS_HOST", "localhost"),
+		RedisPort:                env.Str("REDIS_PORT", "6379"),
+		LLMHost:                  env.Str("LLM_HOST", "ollama"),
+		LLMPort:                  env.Str("LLM_PORT", "11434"),
+		LLMModel:                 env.Str("LLM_MODEL", "qwen2.5:7b"),
+		LocationHost:             env.Str("LOCATION_HOST", "localhost"),
+		LocationPort:             env.Str("LOCATION_PORT", "8080"),
+		LocalAPIURL:              env.Str("TELEGRAM_LOCAL_API_URL", ""),
+		MiniAppURL:               env.Str("NOTES_MINI_APP_URL", ""),
+		DBHost:                   env.Str("DB_HOST", "localhost"),
+		DBPort:                   env.Str("DB_PORT", "5432"),
+		DBName:                   env.Str("DB_NAME", "notifications"),
+		DBUser:                   env.Str("DB_USER", "notif"),
+		DBPassword:               os.Getenv("DB_PASSWORD"),
+		WebhookURL:               env.Str("WEBHOOK_URL", ""),
+		WebhookListenAddr:        env.Str("WEBHOOK_LISTEN_ADDR", ":8080"),
+		WebhookSecret:            env.Str("TELEGRAM_WEBHOOK_SECRET", ""),
 	}, nil
 }
 
