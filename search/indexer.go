@@ -134,6 +134,12 @@ func (ix *Indexer) syncOnce(ctx context.Context, force bool) (stats SyncStats, r
 		return stats, errors.New("vault listing is empty but index has notes; refusing to purge index")
 	}
 
+	// Legacy task counts use the already indexed text independently of embeddings.
+	if err := backfillCompletedTasks(ctx, ix.pool); err != nil {
+		log.Warn("backfill completed tasks", zap.Error(err))
+		stats.Errors++
+	}
+
 	if force {
 		for _, m := range ix.materializers {
 			if r, ok := m.(forceResetter); ok {
@@ -169,11 +175,6 @@ func (ix *Indexer) syncOnce(ctx context.Context, force bool) (stats SyncStats, r
 			continue
 		}
 		stats.Deleted++
-	}
-
-	if err := backfillCompletedTasks(ctx, ix.pool); err != nil {
-		log.Warn("backfill completed tasks", zap.Error(err))
-		stats.Errors++
 	}
 
 	if ix.metrics != nil {
