@@ -20,6 +20,7 @@ def build(name):
         return (sql_dir / filename).read_text(encoding="utf-8").strip()
 
     blacklist_match = sql("blacklist-match.sql") if name == "location" else ""
+    panels_by_id = {panel["id"]: panel for panel in dashboard["panels"]}
     for variable in dashboard.get("templating", {}).get("list", []):
         filename = variable.pop("queryFile", None)
         if filename is not None:
@@ -52,6 +53,20 @@ def build(name):
                     target.pop("rawSqlFile", None)
                     target["rawSql"] = sql("route-source.sql").replace("__SOURCE__", source).replace("__CONDITION__", condition)
                     targets.append(target)
+            zone_panel = panels_by_id[route_config["zoneOverlayPanelId"]]
+            zone_refs = {"A": "N", "B": "O"}
+            for zone_target in copy.deepcopy(zone_panel["targets"]):
+                zone_target["refId"] = zone_refs[zone_target["refId"]]
+                zone_sql = sql(zone_target.pop("rawSqlFile")).removesuffix(";")
+                zone_target["rawSql"] = (
+                    f"SELECT * FROM (\n{zone_sql}\n) AS zones\n"
+                    "WHERE ${show_blacklist_zones:sqlstring} = 'yes';"
+                )
+                targets.append(zone_target)
+            for zone_layer in copy.deepcopy(zone_panel["options"]["layers"]):
+                ref_filter = zone_layer["filterData"]
+                ref_filter["options"] = zone_refs[ref_filter["options"]]
+                layers.append(zone_layer)
             panel["options"]["layers"] = layers + panel["options"]["layers"]
             panel["targets"] = targets + panel["targets"]
         for target in panel.get("targets", []):

@@ -34,7 +34,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "eftexe5xy5hxca"
       },
-      "description": "Маршруты видимых точек, со скрытыми вне блэклиста и со всеми точками. Наведите на маркер для информации о точке.",
+      "description": "Маршруты видимых точек, со скрытыми вне блэклиста и со всеми точками. Переключатель «Отображать зоны блэклиста GPS» добавляет на маршрут границы и названия сохранённых зон. Наведите на маркер для подробностей.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -220,6 +220,7 @@
       "title": "Route",
       "type": "geomap",
       "routeGeneration": {
+        "zoneOverlayPanelId": 8,
         "profiles": [
           {
             "source": "android",
@@ -1624,6 +1625,30 @@
           {
             "text": "Нет",
             "value": "no",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "show_blacklist_zones",
+        "label": "Отображать зоны блэклиста GPS",
+        "type": "custom",
+        "query": "Нет : no, Да : yes",
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "text": "Нет",
+          "value": "no"
+        },
+        "options": [
+          {
+            "text": "Нет",
+            "value": "no",
+            "selected": true
+          },
+          {
+            "text": "Да",
+            "value": "yes",
             "selected": false
           }
         ]
