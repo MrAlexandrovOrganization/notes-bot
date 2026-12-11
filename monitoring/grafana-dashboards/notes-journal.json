@@ -177,6 +177,60 @@
       }
     },
     {
+      "id": 8,
+      "title": "Выполненные задачи по дням",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-search-task-metrics"
+      },
+      "description": "Чекбоксы из всех индексируемых заметок с датой выполнения. Снятие галочки или удаление заметки меняет итог после индексации.",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notes-search-task-metrics"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "WITH bounds AS (\n    SELECT ($__timeFrom()::timestamptz AT TIME ZONE 'Europe/Moscow')::date AS first_day,\n           LEAST(\n               ($__timeTo()::timestamptz AT TIME ZONE 'Europe/Moscow')::date,\n               (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Moscow')::date\n           ) AS last_day\n),\ndays AS (\n    SELECT first_day + offset_days AS day\n    FROM bounds\n    CROSS JOIN LATERAL generate_series(0, last_day - first_day) AS series(offset_days)\n),\ncounts AS (\n    SELECT completed_tasks_by_day.day, completed\n    FROM public.completed_tasks_by_day\n    CROSS JOIN bounds\n    WHERE completed_tasks_by_day.day BETWEEN first_day AND last_day\n)\nSELECT days.day::timestamp AT TIME ZONE 'Europe/Moscow' AS \"time\",\n       COALESCE(counts.completed, 0) AS \"Выполнено\"\nFROM days\nLEFT JOIN counts USING (day)\nORDER BY days.day;"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "single"
+        },
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 75,
+            "lineWidth": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 2,
       "title": "Календарь активности",
       "type": "marcusolsson-calendar-panel",
@@ -187,7 +241,7 @@
       "description": "Выбери «Оценка», «Текст», «Связи» или «Зал» в фильтре над дашбордом. Оценки 0–4 красные, 5–7 оранжевые, 8–10 зелёные. Для текста и связей цвет меняется от красного к зелёному с ростом объёма. Связи — уникальные заметки со ссылкой из дневной заметки или на неё. Зал отмечен зелёным в дату из имени дневной заметки.",
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 31,
         "w": 24,
         "h": 33
       },
@@ -285,7 +339,7 @@
       "description": "Одна точка — день с оценкой. X — символы, Y — оценка дня.",
       "gridPos": {
         "x": 0,
-        "y": 54,
+        "y": 64,
         "w": 12,
         "h": 10
       },
@@ -393,7 +447,7 @@
       "description": "Одна точка — день с оценкой. X — связи, Y — оценка дня.",
       "gridPos": {
         "x": 12,
-        "y": 54,
+        "y": 64,
         "w": 12,
         "h": 10
       },
@@ -501,7 +555,7 @@
       "description": "Коэффициент r по дням с оценкой за выбранный период. Рядом размер выборки. Пустое значение — недостаточно точек или одна из величин постоянна.",
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 74,
         "w": 24,
         "h": 5
       },
@@ -562,7 +616,7 @@
       "description": "Ребро соединяет людей, на карточки которых есть ссылки в одной дневной заметке. Число на ребре — количество таких дней, число на узле — дни с совместным упоминанием этого человека.",
       "gridPos": {
         "x": 0,
-        "y": 69,
+        "y": 79,
         "w": 24,
         "h": 19
       },
@@ -592,5 +646,5 @@
       ]
     }
   ],
-  "version": 4
+  "version": 5
 }

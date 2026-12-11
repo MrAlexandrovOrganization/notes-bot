@@ -171,6 +171,11 @@ func (ix *Indexer) syncOnce(ctx context.Context, force bool) (stats SyncStats, r
 		stats.Deleted++
 	}
 
+	if err := backfillCompletedTasks(ctx, ix.pool); err != nil {
+		log.Warn("backfill completed tasks", zap.Error(err))
+		stats.Errors++
+	}
+
 	if ix.metrics != nil {
 		ix.metrics.recordSync(ctx, stats, time.Since(start))
 	}

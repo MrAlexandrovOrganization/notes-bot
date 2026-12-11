@@ -305,6 +305,9 @@ func EnsureSchema(ctx context.Context, pool *pgxpool.Pool, features FeatureConfi
 	if _, err := pool.Exec(ctx, notesMigrationSQL); err != nil {
 		return fmt.Errorf("migrate notes schema: %w", err)
 	}
+	if _, err := pool.Exec(ctx, completedTasksSchemaSQL); err != nil {
+		return fmt.Errorf("ensure completed tasks schema: %w", err)
+	}
 	if _, err := pool.Exec(ctx, migrateTSVDictSQL); err != nil {
 		return fmt.Errorf("migrate tsv dictionary: %w", err)
 	}
@@ -350,12 +353,12 @@ func UpsertNote(ctx context.Context, pool *pgxpool.Pool, n NoteFull) (int64, boo
 	err := pool.QueryRow(ctx, `
 		INSERT INTO notes (
 			relpath, name, mtime, size, content_hash, content, body,
-				note_date, title, tags, links, frontmatter,
+				note_date, title, tags, links, frontmatter, completed_tasks, completed_tasks_source_hash,
 				chunk_index_version, chunk_embedding_version, chunk_embedding_model, indexed_at
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
 		        COALESCE($10, '{}'::text[]), COALESCE($11, '{}'::text[]),
-			        $12::jsonb, 0, 0, '', NOW())
+			        $12::jsonb, $13::jsonb, $5, 0, 0, '', NOW())
 		ON CONFLICT (relpath) DO UPDATE SET
 			name = EXCLUDED.name,
 			mtime = EXCLUDED.mtime,
@@ -368,6 +371,8 @@ func UpsertNote(ctx context.Context, pool *pgxpool.Pool, n NoteFull) (int64, boo
 			tags = EXCLUDED.tags,
 			links = EXCLUDED.links,
 				frontmatter = EXCLUDED.frontmatter,
+				completed_tasks = EXCLUDED.completed_tasks,
+				completed_tasks_source_hash = EXCLUDED.completed_tasks_source_hash,
 				chunk_index_version = 0,
 				chunk_embedding_version = 0,
 				chunk_embedding_model = '',
@@ -377,7 +382,7 @@ func UpsertNote(ctx context.Context, pool *pgxpool.Pool, n NoteFull) (int64, boo
 		RETURNING id, (xmax = 0)
 	`, n.Relpath, n.Name, n.Mtime, n.Size, n.ContentHash, n.Content, n.Body,
 		n.Metadata.Date, n.Metadata.Title, n.Metadata.Tags, n.Metadata.Links,
-		string(n.Metadata.FrontmatterJSON)).Scan(&id, &inserted)
+		string(n.Metadata.FrontmatterJSON), completedTasksByDay(n.Content)).Scan(&id, &inserted)
 	if err != nil {
 		return 0, false, fmt.Errorf("upsert note: %w", err)
 	}

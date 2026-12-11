@@ -6,6 +6,8 @@ networks:
     external: true
   jaeger-net:
     external: true
+  grafana-datasources-net:
+    external: true
 volumes:
   search-data: {}
   search-tailnet-state: {}
@@ -20,6 +22,7 @@ services:
       POSTGRES_USER: ${SEARCH_DB_USER:-search}
       POSTGRES_PASSWORD: ${SEARCH_DB_PASSWORD:?Set the existing search database password}
     volumes: [search-data:/var/lib/postgresql/data]
+    networks: [default, grafana-datasources-net]
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 30s

@@ -86,7 +86,7 @@ jobs:
 
       - name: Start isolated search database
         run: make test-search-db-up
-      - name: Verify snapshot failure cannot purge the search index
+      - name: Verify search snapshot protection and incremental task counts
         run: make test-search-db
         env:
           TEST_SEARCH_DATABASE_URL: postgres://search_test:synthetic-search-test@127.0.0.1:55443/search_test?sslmode=disable

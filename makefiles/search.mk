@@ -24,7 +24,7 @@ test-search-db-up:
 test-search-db-down:
 	$(SEARCH_TEST_COMPOSE) down -v
 test-search-db:
-	go test -race ./search -run TestEmptySnapshotCannotDeleteTheExistingIndex -v
+	go test -race ./search -run 'TestEmptySnapshotCannotDeleteTheExistingIndex|TestCompletedTaskIndex' -v
 search-snapshot-test:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_search_snapshot.py'
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_search_backup.py'
