@@ -88,14 +88,17 @@ func main() {
 		Logger:        logger,
 	}
 
-	if os.Getenv("AUTOMATIONS_ENABLED") == "true" {
+	automationsEnabled := os.Getenv("AUTOMATIONS_ENABLED") == "true"
+	if automationsEnabled || cfg.MobileOnly {
 		conn, err := grpcutil.Dial(cfg.NotificationsGRPCHost, cfg.NotificationsGRPCPort)
 		if err != nil {
-			logger.Fatal("failed to create automations client", zap.Error(err))
+			logger.Fatal("failed to create notifications features client", zap.Error(err))
 		}
 		defer conn.Close()
-		app.Automations = automationpb.NewAutomationsServiceClient(conn)
-		app.Workflows = automationpb.NewWorkflowsServiceClient(conn)
+		if automationsEnabled {
+			app.Automations = automationpb.NewAutomationsServiceClient(conn)
+			app.Workflows = automationpb.NewWorkflowsServiceClient(conn)
+		}
 		app.GeoReminders = geopb.NewGeoRemindersServiceClient(conn)
 	}
 	englishConn, err := grpcutil.Dial(cfg.EnglishGRPCHost, cfg.EnglishGRPCPort)

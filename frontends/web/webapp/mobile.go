@@ -57,6 +57,8 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected.HandleFunc("POST /mobile/v1/reminders", a.mobileCreateReminder)
 	protected.HandleFunc("PUT /mobile/v1/reminders/{id}", a.mobileUpdateReminder)
 	protected.HandleFunc("POST /mobile/v1/reminders/action", a.mobileReminderAction)
+	protected.HandleFunc("PUT /mobile/v1/push-device", a.mobileRegisterPushDevice)
+	protected.HandleFunc("DELETE /mobile/v1/push-device", a.mobileDeletePushDevice)
 	protected.HandleFunc("DELETE /mobile/v1/session", a.mobileLogout)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz)
@@ -160,11 +162,18 @@ func (a *App) mobileAuth(next http.Handler) http.Handler {
 		// all private SQLite data and pending operations on the device.
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, mobileSessionKey{}, tok)))
 	})
 }
 
 func (a *App) mobileLogout(w http.ResponseWriter, r *http.Request) {
+	if a.GeoReminders != nil {
+		err := a.revokeMobilePush(r.Context())
+		if err != nil && status.Code(err) != codes.Unimplemented {
+			mobileFailure(w, err)
+			return
+		}
+	}
 	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: mobileToken(r)})
 	a.revokeSession(r)
 	mobileJSON(w, http.StatusOK, map[string]bool{"stored": true})

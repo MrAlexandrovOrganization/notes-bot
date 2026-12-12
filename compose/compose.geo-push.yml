@@ -1,0 +1,16 @@
+services:
+  notifications:
+    environment:
+      GEO_KAFKA_ENABLED: "true"
+      GEO_TELEGRAM_ENABLED: ${GEO_TELEGRAM_ENABLED:-false}
+      APNS_KEY_FILE: /run/notes-apns/AuthKey.p8
+      APNS_KEY_ID: ${APNS_KEY_ID:?Set the APNs key identifier}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:?Set the Apple developer team identifier}
+      APNS_TOPIC: ru.mralexandrov.notes.ios
+    volumes:
+      - type: bind
+        source: ${NOTES_APNS_KEY_PATH:?Set the path to the APNs key file}
+        target: /run/notes-apns/AuthKey.p8
+        read_only: true
+        bind:
+          create_host_path: false

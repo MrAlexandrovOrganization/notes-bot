@@ -342,6 +342,7 @@ compose-layout-check:
 	$(DOCKER_COMPOSE_BASE) --env-file /dev/null -f compose/docker-compose.yml -f compose/compose.mobile.yml --profile '*' config --no-interpolate --no-env-resolution --quiet
 	$(DOCKER_COMPOSE_BASE) --env-file /dev/null -f compose/docker-compose.yml -f compose/compose.russia.yml -f compose/compose.mobile.yml --profile '*' config --no-interpolate --no-env-resolution --quiet
 	$(DOCKER_COMPOSE_BASE) --env-file /dev/null -f compose/docker-compose.yml -f compose/compose.russia.yml -f compose/compose.remote-search.yml --profile '*' config --no-interpolate --no-env-resolution --quiet
+	$(DOCKER_COMPOSE_BASE) --env-file /dev/null -f compose/docker-compose.yml -f compose/compose.russia.yml -f compose/compose.geo-push.yml --profile '*' config --no-interpolate --no-env-resolution --quiet
 	$(DOCKER_COMPOSE_BASE) --env-file /dev/null -f compose/compose.search-worker.yml --profile '*' config --no-interpolate --no-env-resolution --quiet
 	$(DOCKER_COMPOSE_BASE) --env-file /dev/null -f compose/compose.search-worker.yml -f compose/compose.search-models.yml --profile '*' config --no-interpolate --no-env-resolution --quiet
 

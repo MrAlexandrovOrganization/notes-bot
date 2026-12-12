@@ -16,6 +16,8 @@ service GeoRemindersService {
   rpc DeleteRule(DeleteRuleRequest) returns (DeleteRuleResponse);
   rpc ClaimDelivery(ClaimDeliveryRequest) returns (ClaimDeliveryResponse);
   rpc CompleteDelivery(CompleteDeliveryRequest) returns (CompleteDeliveryResponse);
+  rpc RegisterPushDevice(RegisterPushDeviceRequest) returns (RegisterPushDeviceResponse);
+  rpc DeletePushDevice(DeletePushDeviceRequest) returns (DeletePushDeviceResponse);
   rpc ListZoneBlacklist(ListZoneBlacklistRequest) returns (location.v1.ListZoneBlacklistResponse);
   rpc SaveZoneBlacklistRule(SaveZoneBlacklistRuleRequest) returns (location.v1.SaveZoneBlacklistRuleResponse);
   rpc AddZoneBlacklistException(AddZoneBlacklistExceptionRequest) returns (location.v1.AddZoneBlacklistExceptionResponse);
@@ -129,3 +131,18 @@ message CompleteDeliveryRequest {
   bool success = 4;
 }
 message CompleteDeliveryResponse {}
+
+message RegisterPushDeviceRequest {
+  int64 user_id = 1;
+  string session_id = 2;
+  string token = 3;
+  string environment = 4;
+  google.protobuf.Timestamp expires_at = 5;
+}
+message RegisterPushDeviceResponse {}
+message DeletePushDeviceRequest {
+  int64 user_id = 1;
+  string session_id = 2;
+  google.protobuf.Timestamp revoked_until = 3;
+}
+message DeletePushDeviceResponse {}

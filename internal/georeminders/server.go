@@ -42,10 +42,13 @@ func LoadConfig() (Config, error) {
 
 type Server struct {
 	pb.UnimplementedGeoRemindersServiceServer
-	Store    *Store
-	Location loc.GeofencesServiceClient
-	Owner    int64
-	Token    string
+	Store            *Store
+	Location         loc.GeofencesServiceClient
+	Owner            int64
+	Token            string
+	KafkaDelivery    bool
+	TelegramDelivery bool
+	PushEnabled      bool
 }
 
 func New(store *Store, c Config) (*Server, *grpc.ClientConn, error) {
@@ -219,6 +222,13 @@ func (s *Server) ClaimDelivery(ctx context.Context, r *pb.ClaimDeliveryRequest) 
 	if err := s.authorize(r.GetUserId()); err != nil {
 		return nil, err
 	}
+	if s.KafkaDelivery {
+		if !s.TelegramDelivery {
+			return &pb.ClaimDeliveryResponse{}, nil
+		}
+		out, err := s.Store.claimDelivery(ctx, r.UserId, "telegram")
+		return &pb.ClaimDeliveryResponse{Delivery: out}, safeError(err)
+	}
 	out, err := s.Store.Claim(ctx, r.UserId)
 	return &pb.ClaimDeliveryResponse{Delivery: out}, safeError(err)
 }
@@ -228,6 +238,13 @@ func (s *Server) CompleteDelivery(ctx context.Context, r *pb.CompleteDeliveryReq
 	}
 	if _, err := uuid.Parse(r.GetLeaseToken()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid lease")
+	}
+	if s.KafkaDelivery {
+		err := s.Store.completeDelivery(ctx, r.UserId, r.DeliveryId, r.LeaseToken, r.Success, "telegram")
+		// During the cutover an older Telegram process can hold an original lease.
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return &pb.CompleteDeliveryResponse{}, safeError(err)
+		}
 	}
 	return &pb.CompleteDeliveryResponse{}, safeError(s.Store.Complete(ctx, r.UserId, r.DeliveryId, r.LeaseToken, r.Success))
 }

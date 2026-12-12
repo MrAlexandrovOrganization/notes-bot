@@ -212,3 +212,51 @@ func TestGeofenceCreatesTaskAndDeliveryFromOneTransition(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, next)
 }
+
+func TestKafkaTelegramProjectionDoesNotConsumeOutbox(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	place := &loc.Place{Id: uuid.NewString(), Name: "Synthetic home", Version: 1}
+	rule := &pb.Rule{PlaceId: place.Id, Title: "Test", Transition: "entered", Repeat: "always"}
+	require.NoError(t, validateRule(rule))
+	require.NoError(t, s.Create(ctx, 101, rule, uuid.NewString()))
+	_, err := s.Pool.Exec(ctx, "UPDATE geo_rules SET created_at=now()-interval '5 minutes'")
+	require.NoError(t, err)
+	now := time.Now()
+	feed := &loc.ListEventsResponse{NextSequence: 1, Events: []*loc.PlaceEvent{{
+		Sequence: 1, PlaceId: place.Id, PlaceVersion: 1, Transition: "entered",
+		OccurredAt: timestamppb.New(now.Add(-time.Minute)), ConfirmedAt: timestamppb.New(now),
+	}}}
+	require.NoError(t, s.Apply(ctx, 0, feed, map[string]*loc.Place{place.Id: place}, now))
+
+	server := &Server{Store: s, Owner: 101, KafkaDelivery: true}
+	request := &pb.ClaimDeliveryRequest{UserId: 101}
+	noTelegram, err := server.ClaimDelivery(ctx, request)
+	require.NoError(t, err)
+	require.Nil(t, noTelegram.GetDelivery())
+	outbox, err := s.Claim(ctx, 101)
+	require.NoError(t, err)
+	require.NotNil(t, outbox)
+
+	// A repeated Kafka record materializes one Telegram job without changing
+	// the original lease, including when a consumer beats the relay's ack.
+	for range 2 {
+		_, err := s.Pool.Exec(ctx, query("telegram_enqueue"), outbox.Id, 101)
+		require.NoError(t, err)
+	}
+	server.TelegramDelivery = true
+	telegram, err := server.ClaimDelivery(ctx, request)
+	require.NoError(t, err)
+	require.Equal(t, outbox.Id, telegram.GetDelivery().GetId())
+	require.NotEqual(t, outbox.LeaseToken, telegram.GetDelivery().GetLeaseToken())
+	require.NoError(t, s.Complete(ctx, 101, outbox.Id, outbox.LeaseToken, true))
+	_, err = server.CompleteDelivery(ctx, &pb.CompleteDeliveryRequest{
+		UserId: 101, DeliveryId: outbox.Id, LeaseToken: telegram.GetDelivery().GetLeaseToken(), Success: true,
+	})
+	require.NoError(t, err)
+	_, err = s.Pool.Exec(ctx, query("telegram_enqueue"), outbox.Id, 101)
+	require.NoError(t, err)
+	empty, err := server.ClaimDelivery(ctx, request)
+	require.NoError(t, err)
+	require.Nil(t, empty.GetDelivery())
+}

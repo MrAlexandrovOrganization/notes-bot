@@ -191,12 +191,16 @@ func (s *Store) Apply(ctx context.Context, expected int64, feed *loc.ListEventsR
 	return tx.Commit(ctx)
 }
 func (s *Store) Claim(ctx context.Context, user int64) (*pb.Delivery, error) {
-	if _, err := s.Pool.Exec(ctx, query("expire")); err != nil {
+	return s.claimDelivery(ctx, user, "outbox")
+}
+
+func (s *Store) claimDelivery(ctx context.Context, user int64, queue string) (*pb.Delivery, error) {
+	if _, err := s.Pool.Exec(ctx, query(queue+"_expire")); err != nil {
 		return nil, err
 	}
 	d := new(pb.Delivery)
 	var expiry time.Time
-	err := s.Pool.QueryRow(ctx, query("claim"), user, uuid.NewString()).Scan(&d.Id, &d.LeaseToken, &d.Title, &d.PlaceName, &d.Transition, &expiry)
+	err := s.Pool.QueryRow(ctx, query(queue+"_claim"), user, uuid.NewString()).Scan(&d.Id, &d.LeaseToken, &d.Title, &d.PlaceName, &d.Transition, &expiry)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -207,7 +211,11 @@ func (s *Store) Claim(ctx context.Context, user int64) (*pb.Delivery, error) {
 	return d, nil
 }
 func (s *Store) Complete(ctx context.Context, user, id int64, token string, success bool) error {
-	tag, err := s.Pool.Exec(ctx, query("complete"), id, user, token, success)
+	return s.completeDelivery(ctx, user, id, token, success, "outbox")
+}
+
+func (s *Store) completeDelivery(ctx context.Context, user, id int64, token string, success bool, queue string) error {
+	tag, err := s.Pool.Exec(ctx, query(queue+"_complete"), id, user, token, success)
 	if err != nil {
 		return err
 	}

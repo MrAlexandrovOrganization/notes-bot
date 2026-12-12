@@ -18,6 +18,7 @@ import (
 	"notes-bot/internal/applog"
 	"notes-bot/internal/automationevents"
 	"notes-bot/internal/automations"
+	"notes-bot/internal/env"
 	"notes-bot/internal/georeminders"
 	"notes-bot/internal/grpcutil"
 	"notes-bot/internal/taskactions"
@@ -104,6 +105,22 @@ func main() {
 			logger.Fatal("geofence migration failed")
 		}
 		return
+	}
+
+	kafkaGeo := env.Bool("GEO_KAFKA_ENABLED", false)
+	telegramGeo := env.Bool("GEO_TELEGRAM_ENABLED", false)
+	var apns *georeminders.APNS
+	if kafkaGeo {
+		if geoConfig.Address == "" || cfg.KafkaBootstrapServers == "" {
+			logger.Fatal("geofence Kafka delivery requires Location and a Kafka broker")
+		}
+		apns, err = georeminders.NewAPNSFromEnv()
+		if err != nil {
+			logger.Fatal("invalid APNs configuration")
+		}
+		if apns == nil {
+			logger.Fatal("geofence Kafka delivery requires APNs configuration")
+		}
 	}
 
 	if err := notifications.CheckReminderSchedules(ctx, pool); err != nil {
@@ -198,6 +215,17 @@ func main() {
 		if workflowServer != nil {
 			workflowServer.Location = geoServer.Location
 			workflowServer.LocationToken = geoConfig.Token
+		}
+
+		geoServer.KafkaDelivery = kafkaGeo
+		geoServer.TelegramDelivery = telegramGeo
+		geoServer.PushEnabled = apns != nil
+		if kafkaGeo {
+			actionWorkers.Go(func() { geoStore.PublishNotifications(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, logger) })
+			actionWorkers.Go(func() { geoStore.ConsumeAPNS(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, apns, logger) })
+			if telegramGeo {
+				actionWorkers.Go(func() { geoStore.ConsumeTelegram(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, logger) })
+			}
 		}
 		geopb.RegisterGeoRemindersServiceServer(grpcServer, geoServer)
 		actionWorkers.Go(func() {
