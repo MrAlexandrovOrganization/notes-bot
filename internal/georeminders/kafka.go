@@ -3,9 +3,12 @@ package georeminders
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/segmentio/kafka-go"
 	"go.uber.org/zap"
 )
@@ -19,12 +22,28 @@ type notificationEvent struct {
 	PlaceName  string    `json:"place_name"`
 	Transition string    `json:"transition"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	FeedOnly   bool      `json:"feed_only,omitempty"`
 }
 
 // PublishNotifications relays the same rows that were committed with the rule
 // and Location cursor. A crash between publishing and acknowledging can replay
 // the same ID. Each channel uses that ID to deduplicate independently.
 func (s *Store) PublishNotifications(ctx context.Context, brokers string, user int64, log *zap.Logger) {
+	runNotificationPublisher(ctx, brokers, log, func(ctx context.Context, writer *kafka.Writer) (bool, error) {
+		return s.publishNotification(ctx, writer, user)
+	})
+}
+
+// PublishMobileFeed makes events observable in the native API while the old
+// Telegram worker still owns the delivery lease. This lease cannot acknowledge
+// a Telegram send or compete with Telegram for retries.
+func (s *Store) PublishMobileFeed(ctx context.Context, brokers string, user int64, log *zap.Logger) {
+	runNotificationPublisher(ctx, brokers, log, func(ctx context.Context, writer *kafka.Writer) (bool, error) {
+		return s.publishFeedRecord(ctx, writer, user)
+	})
+}
+
+func runNotificationPublisher(ctx context.Context, brokers string, log *zap.Logger, publish func(context.Context, *kafka.Writer) (bool, error)) {
 	writer := &kafka.Writer{
 		Addr: kafka.TCP(brokers), Topic: notificationTopic, RequiredAcks: kafka.RequireAll,
 		AllowAutoTopicCreation: true, BatchSize: 1, MaxAttempts: 1, WriteTimeout: 8 * time.Second,
@@ -38,7 +57,7 @@ func (s *Store) PublishNotifications(ctx context.Context, brokers string, user i
 				return
 			}
 			call, cancel := context.WithTimeout(ctx, 10*time.Second)
-			found, err := s.publishNotification(call, writer, user)
+			found, err := publish(call, writer)
 			cancel()
 			if err != nil {
 				if ctx.Err() == nil {
@@ -67,10 +86,7 @@ func (s *Store) publishNotification(ctx context.Context, writer *kafka.Writer, u
 		ID: delivery.Id, UserID: user, Title: delivery.Title, PlaceName: delivery.PlaceName,
 		Transition: delivery.Transition, ExpiresAt: delivery.ExpiresAt.AsTime(),
 	}
-	payload, err := json.Marshal(event)
-	if err == nil {
-		err = writer.WriteMessages(ctx, kafka.Message{Key: strconv.AppendInt(nil, event.ID, 10), Value: payload})
-	}
+	err = writeNotification(ctx, writer, event)
 	if err != nil {
 		// Release promptly on publish failure if the operation still has time.
 		// The lease provides recovery even if this acknowledgement fails.
@@ -80,8 +96,39 @@ func (s *Store) publishNotification(ctx context.Context, writer *kafka.Writer, u
 	return true, s.Complete(ctx, user, event.ID, delivery.LeaseToken, true)
 }
 
+func (s *Store) publishFeedRecord(ctx context.Context, writer *kafka.Writer, user int64) (bool, error) {
+	token := uuid.NewString()
+	event := notificationEvent{UserID: user, FeedOnly: true}
+	err := s.Pool.QueryRow(ctx, query("feed_publish_claim"), user, token).
+		Scan(&event.ID, &event.Title, &event.PlaceName, &event.Transition, &event.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	err = writeNotification(ctx, writer, event)
+	_, ackErr := s.Pool.Exec(ctx, query("feed_publish_complete"), event.ID, token, err == nil)
+	return true, errors.Join(err, ackErr)
+}
+
+func writeNotification(ctx context.Context, writer *kafka.Writer, event notificationEvent) error {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	return writer.WriteMessages(ctx, kafka.Message{Key: strconv.AppendInt(nil, event.ID, 10), Value: payload})
+}
+
+func (s *Store) ConsumeMobileFeed(ctx context.Context, brokers string, owner int64, log *zap.Logger) {
+	consumeNotifications(ctx, brokers, "notes-geo-mobile", owner, log, s.observeMobileEvent)
+}
+
 func (s *Store) ConsumeTelegram(ctx context.Context, brokers string, owner int64, log *zap.Logger) {
 	consumeNotifications(ctx, brokers, "notes-geo-telegram", owner, log, func(ctx context.Context, event notificationEvent) error {
+		if event.FeedOnly {
+			return nil
+		}
 		_, err := s.Pool.Exec(ctx, query("telegram_enqueue"), event.ID, event.UserID)
 		return err
 	})
@@ -89,6 +136,9 @@ func (s *Store) ConsumeTelegram(ctx context.Context, brokers string, owner int64
 
 func (s *Store) ConsumeAPNS(ctx context.Context, brokers string, owner int64, sender *APNS, log *zap.Logger) {
 	consumeNotifications(ctx, brokers, "notes-geo-apns", owner, log, func(ctx context.Context, event notificationEvent) error {
+		if event.FeedOnly {
+			return nil
+		}
 		var active bool
 		err := s.Pool.QueryRow(ctx, query("notification_active"), event.ID, event.UserID).Scan(&active)
 		if err != nil || !active {

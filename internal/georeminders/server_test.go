@@ -45,7 +45,9 @@ func TestPollingOverGRPCAndIdempotentRuleCreation(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
-	place := &loc.Place{Id: uuid.NewString(), Name: "Synthetic office", Version: 1}
+	place := &loc.Place{
+		Id: uuid.NewString(), Name: "Synthetic office", Version: 1, Latitude: 45.125, Longitude: -24.25, RadiusM: 275,
+	}
 	feed := &feedServer{place: place, event: &loc.PlaceEvent{Sequence: 1, PlaceId: place.Id, PlaceVersion: 1, Transition: "entered", OccurredAt: timestamppb.New(now), ConfirmedAt: timestamppb.New(now)}}
 	listener := bufconn.Listen(1 << 20)
 	g := grpc.NewServer()
@@ -62,21 +64,52 @@ func TestPollingOverGRPCAndIdempotentRuleCreation(t *testing.T) {
 	second, err := s.CreateRule(ctx, request)
 	require.NoError(t, err)
 	require.Equal(t, first.Rule.Id, second.Rule.Id)
+	_, err = s.ListMobileRules(ctx, &pb.ListMobileRulesRequest{UserId: 102})
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
+	snapshot, err := s.ListMobileRules(ctx, &pb.ListMobileRulesRequest{UserId: 101})
+	require.NoError(t, err)
+	require.Len(t, snapshot.GetRules(), 1)
+	require.Equal(t, first.Rule.Id, snapshot.Rules[0].Id)
+	require.Equal(t, place.RadiusM, snapshot.Rules[0].RadiusM)
+	require.Equal(t, place.Longitude, snapshot.Rules[0].Longitude)
+	require.Equal(t, "once", snapshot.Rules[0].Repeat)
 	_, err = store.Pool.Exec(ctx, "UPDATE geo_rules SET created_at=$1", now.Add(-time.Minute))
 	require.NoError(t, err)
 	require.NoError(t, s.Poll(ctx))
 	require.NoError(t, s.Poll(ctx))
+	snapshot, err = s.ListMobileRules(ctx, &pb.ListMobileRulesRequest{UserId: 101})
+	require.NoError(t, err)
+	require.Empty(t, snapshot.GetRules())
 	cursor, err := store.Cursor(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, cursor)
 	delivery, err := s.ClaimDelivery(ctx, &pb.ClaimDeliveryRequest{UserId: 101})
 	require.NoError(t, err)
 	require.NotNil(t, delivery.Delivery)
+	feedRequest := &pb.ListMobileEventsRequest{UserId: 101}
+	event := notificationEvent{ID: delivery.Delivery.Id, UserID: 101, ExpiresAt: delivery.Delivery.ExpiresAt.AsTime()}
+	mismatch := event
+	mismatch.ExpiresAt = event.ExpiresAt.Add(time.Second)
+	require.NoError(t, store.observeMobileEvent(ctx, mismatch))
+	snapshotEvents, err := s.ListMobileEvents(ctx, feedRequest)
+	require.NoError(t, err)
+	require.Empty(t, snapshotEvents.GetEvents())
+	require.NoError(t, store.observeMobileEvent(ctx, event))
+	require.NoError(t, store.observeMobileEvent(ctx, event))
+	snapshotEvents, err = s.ListMobileEvents(ctx, feedRequest)
+	require.NoError(t, err)
+	require.Len(t, snapshotEvents.GetEvents(), 1)
+	require.WithinDuration(t, now, snapshotEvents.Events[0].FiredAt.AsTime(), time.Microsecond)
 	_, err = s.CompleteDelivery(ctx, &pb.CompleteDeliveryRequest{UserId: 101, DeliveryId: delivery.Delivery.Id, LeaseToken: delivery.Delivery.LeaseToken, Success: true})
 	require.NoError(t, err)
 	empty, err := s.ClaimDelivery(ctx, &pb.ClaimDeliveryRequest{UserId: 101})
 	require.NoError(t, err)
 	require.Nil(t, empty.Delivery)
+	_, err = s.DeleteRule(ctx, &pb.DeleteRuleRequest{UserId: 101, RuleId: first.Rule.Id})
+	require.NoError(t, err)
+	snapshotEvents, err = s.ListMobileEvents(ctx, feedRequest)
+	require.NoError(t, err)
+	require.Empty(t, snapshotEvents.GetEvents())
 }
 func TestFeatureConfiguration(t *testing.T) {
 	t.Setenv("GEO_LOCATION_ADDR", "")

@@ -13,6 +13,8 @@ service GeoRemindersService {
   rpc DeletePlace(DeletePlaceRequest) returns (DeletePlaceResponse);
   rpc CreateRule(CreateRuleRequest) returns (CreateRuleResponse);
   rpc ListRules(ListRulesRequest) returns (ListRulesResponse);
+  rpc ListMobileRules(ListMobileRulesRequest) returns (ListMobileRulesResponse);
+  rpc ListMobileEvents(ListMobileEventsRequest) returns (ListMobileEventsResponse);
   rpc DeleteRule(DeleteRuleRequest) returns (DeleteRuleResponse);
   rpc ClaimDelivery(ClaimDeliveryRequest) returns (ClaimDeliveryResponse);
   rpc CompleteDelivery(CompleteDeliveryRequest) returns (CompleteDeliveryResponse);
@@ -104,6 +106,36 @@ message ListRulesRequest {
 }
 message ListRulesResponse {
   repeated Rule rules = 1;
+}
+message ListMobileRulesRequest {
+  int64 user_id = 1;
+}
+message ListMobileRulesResponse {
+  repeated MobileRule rules = 1;
+}
+message MobileRule {
+  int64 id = 1;
+  string title = 2;
+  string place_name = 3;
+  double latitude = 4;
+  double longitude = 5;
+  double radius_m = 6;
+  string transition = 7;
+  string repeat = 8;
+}
+message ListMobileEventsRequest {
+  int64 user_id = 1;
+}
+message ListMobileEventsResponse {
+  repeated MobileEvent events = 1;
+}
+message MobileEvent {
+  int64 id = 1;
+  string title = 2;
+  string place_name = 3;
+  string transition = 4;
+  google.protobuf.Timestamp fired_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
 }
 message DeleteRuleRequest {
   int64 user_id = 1;

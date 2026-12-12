@@ -57,6 +57,8 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected.HandleFunc("POST /mobile/v1/reminders", a.mobileCreateReminder)
 	protected.HandleFunc("PUT /mobile/v1/reminders/{id}", a.mobileUpdateReminder)
 	protected.HandleFunc("POST /mobile/v1/reminders/action", a.mobileReminderAction)
+	protected.HandleFunc("GET /mobile/v1/geo-reminders/rules", a.mobileGeoRules)
+	protected.HandleFunc("GET /mobile/v1/geo-reminders/events", a.mobileGeoEvents)
 	protected.HandleFunc("PUT /mobile/v1/push-device", a.mobileRegisterPushDevice)
 	protected.HandleFunc("DELETE /mobile/v1/push-device", a.mobileDeletePushDevice)
 	protected.HandleFunc("DELETE /mobile/v1/session", a.mobileLogout)

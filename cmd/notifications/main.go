@@ -220,12 +220,15 @@ func main() {
 		geoServer.KafkaDelivery = kafkaGeo
 		geoServer.TelegramDelivery = telegramGeo
 		geoServer.PushEnabled = apns != nil
+		actionWorkers.Go(func() { geoStore.ConsumeMobileFeed(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, logger) })
 		if kafkaGeo {
 			actionWorkers.Go(func() { geoStore.PublishNotifications(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, logger) })
 			actionWorkers.Go(func() { geoStore.ConsumeAPNS(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, apns, logger) })
 			if telegramGeo {
 				actionWorkers.Go(func() { geoStore.ConsumeTelegram(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, logger) })
 			}
+		} else {
+			actionWorkers.Go(func() { geoStore.PublishMobileFeed(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, logger) })
 		}
 		geopb.RegisterGeoRemindersServiceServer(grpcServer, geoServer)
 		actionWorkers.Go(func() {

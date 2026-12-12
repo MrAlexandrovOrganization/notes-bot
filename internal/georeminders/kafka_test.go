@@ -63,8 +63,15 @@ func TestKafkaGeoNotifications(t *testing.T) {
 		wg.Wait()
 	})
 	log := zap.NewNop()
-	wg.Go(func() { store.PublishNotifications(workers, broker, owner, log) })
+	modernPublisher, stopModernPublisher := context.WithCancel(workers)
+	defer stopModernPublisher()
+	modernDone := make(chan struct{})
+	wg.Go(func() {
+		defer close(modernDone)
+		store.PublishNotifications(modernPublisher, broker, owner, log)
+	})
 	wg.Go(func() { store.ConsumeAPNS(workers, broker, owner, sender, log) })
+	wg.Go(func() { store.ConsumeMobileFeed(workers, broker, owner, log) })
 
 	server := &Server{Store: store, Owner: owner, KafkaDelivery: true}
 	request := &pb.ClaimDeliveryRequest{UserId: owner}
@@ -82,10 +89,49 @@ func TestKafkaGeoNotifications(t *testing.T) {
 
 	wg.Go(func() { store.ConsumeTelegram(workers, broker, owner, log) })
 	server.TelegramDelivery = true
+	var moved *pb.Delivery
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		result, err := server.ClaimDelivery(ctx, request)
 		require.NoError(c, err)
 		require.NotNil(c, result.GetDelivery())
 		require.Equal(c, "Прогулка", result.GetDelivery().GetTitle())
+		moved = result.GetDelivery()
 	}, 45*time.Second, 300*time.Millisecond)
+	_, err = server.CompleteDelivery(ctx, &pb.CompleteDeliveryRequest{
+		UserId: owner, DeliveryId: moved.Id, LeaseToken: moved.LeaseToken, Success: true,
+	})
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		events, err := store.mobileEvents(ctx, owner)
+		require.NoError(c, err)
+		require.Len(c, events, 1)
+		require.Equal(c, moved.Id, events[0].Id)
+	}, 15*time.Second, 200*time.Millisecond)
+
+	stopModernPublisher()
+	<-modernDone
+	transition := feed.Events[0]
+	transition.Sequence = 2
+	feed.NextSequence = 2
+	require.NoError(t, store.Apply(ctx, 1, feed, map[string]*loc.Place{place.Id: place}, now))
+	wg.Go(func() { store.PublishMobileFeed(workers, broker, owner, log) })
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		events, err := store.mobileEvents(ctx, owner)
+		require.NoError(c, err)
+		require.Len(c, events, 2)
+		require.Equal(c, moved.Id, events[1].Id)
+	}, 15*time.Second, 200*time.Millisecond)
+
+	// Legacy Telegram still owns its original delivery lease. The Kafka
+	// feed-only record must not produce either of the push channel jobs.
+	server.KafkaDelivery = false
+	legacy, err := server.ClaimDelivery(ctx, request)
+	require.NoError(t, err)
+	require.NotNil(t, legacy.GetDelivery())
+	require.Greater(t, legacy.GetDelivery().GetId(), moved.GetId())
+	server.KafkaDelivery = true
+	require.Never(t, func() bool {
+		result, err := server.ClaimDelivery(ctx, request)
+		return err != nil || result.GetDelivery() != nil || len(pushes) != 0
+	}, 2*time.Second, 100*time.Millisecond)
 }
