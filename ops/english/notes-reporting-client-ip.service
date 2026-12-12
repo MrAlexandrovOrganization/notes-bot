@@ -1,0 +1,21 @@
+[Unit]
+Description=Preserve approved VPN client addresses for Notes PostgreSQL reporting
+After=network-online.target docker.service tailscaled.service
+Wants=network-online.target
+PartOf=tailscaled.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# tailscaled reports systemd readiness before its netfilter chains are installed.
+ExecStartPre=/usr/bin/timeout 120 /bin/sh -c 'until /usr/bin/tailscale status --json 2>/dev/null | /usr/bin/grep -q BackendState.*Running; do /bin/sleep 2; done'
+# Docker has already applied DNAT here. Match the original endpoint so the
+# exception is independent of the container IP and leaves all other SNAT intact.
+ExecStart=/bin/sh -eu -c 'for client in 100.64.0.10/32 100.64.0.3/32; do /usr/sbin/iptables -w 5 -t nat -C POSTROUTING -s "$$client" -p tcp -m conntrack --ctdir ORIGINAL --ctorigdst 100.64.0.5 --ctorigdstport 15435 -m comment --comment notes-reporting-client-ip -j RETURN || /usr/sbin/iptables -w 5 -t nat -I POSTROUTING 1 -s "$$client" -p tcp -m conntrack --ctdir ORIGINAL --ctorigdst 100.64.0.5 --ctorigdstport 15435 -m comment --comment notes-reporting-client-ip -j RETURN; done'
+ExecStop=/bin/sh -c 'for client in 100.64.0.10/32 100.64.0.3/32; do /usr/sbin/iptables -w 5 -t nat -D POSTROUTING -s "$$client" -p tcp -m conntrack --ctdir ORIGINAL --ctorigdst 100.64.0.5 --ctorigdstport 15435 -m comment --comment notes-reporting-client-ip -j RETURN || :; done'
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target tailscaled.service

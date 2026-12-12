@@ -157,6 +157,13 @@ Android. Текущий круг сохраняет исходные позиц�
 tailnet. HAProxy принимает подключения от узла Grafana `100.64.0.10`
 и от хоста WSL `100.64.0.3`.
 
+На Russia установите `ops/english/notes-reporting-client-ip.service` в
+`/etc/systemd/system`, выполните `sudo systemctl daemon-reload` и
+`sudo systemctl enable --now notes-reporting-client-ip.service`.
+Правила сохраняют исходные адреса этих двух клиентов на порту 15435 до
+проверки HAProxy. Иначе Tailscale может подставить адрес шлюза Docker, и
+HAProxy сбросит подключения к источникам «Английский» и «Дневник».
+
 Когда контейнер Grafana теряет доступ к tailnet, источник данных может
 использовать Unix-сокет в уже смонтированной папке provisioning. На WSL
 установите `ops/english/notes-english-grafana@.socket` и одноимённый `.service`
