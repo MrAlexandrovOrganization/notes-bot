@@ -147,6 +147,18 @@ func NewVoiceArchiveServer(root string, timezoneOffset int, tokenHash [sha256.Si
 
 func (s *VoiceArchiveServer) StoreVoiceRecording(stream pb.VoiceArchiveService_StoreVoiceRecordingServer) error {
 	ctx := stream.Context()
+	if err := s.authorize(ctx); err != nil {
+		return err
+	}
+	release, err := acquireRecordingSlot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return serveVaultRecording(stream, &s.config)
+}
+
+func (s *VoiceArchiveServer) authorize(ctx context.Context) error {
 	values := metadata.ValueFromIncomingContext(ctx, "authorization")
 	if len(values) != 1 {
 		return status.Error(codes.Unauthenticated, "voice archive authorization required")
@@ -156,10 +168,18 @@ func (s *VoiceArchiveServer) StoreVoiceRecording(stream pb.VoiceArchiveService_S
 	if !ok || subtle.ConstantTimeCompare(digest[:], s.tokenHash[:]) != 1 {
 		return status.Error(codes.Unauthenticated, "voice archive authorization rejected")
 	}
+	return nil
+}
+
+func (s *VoiceArchiveServer) ReadVoiceRecording(recording *pb.VoiceRecording, stream pb.VoiceArchiveService_ReadVoiceRecordingServer) error {
+	ctx := stream.Context()
+	if err := s.authorize(ctx); err != nil {
+		return err
+	}
 	release, err := acquireRecordingSlot(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return serveVaultRecording(stream, &s.config)
+	return readVaultRecording(ctx, &s.config, recording, stream.Send)
 }

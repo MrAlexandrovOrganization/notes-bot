@@ -14,12 +14,27 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"notes-bot/internal/mobilevoice"
+	notespb "notes-bot/proto/notes"
 )
 
 type mobileVoiceStore interface {
 	Enqueue(context.Context, mobilevoice.Upload) (mobilevoice.Status, bool, error)
 	Get(context.Context, string) (mobilevoice.Status, error)
+}
+
+type mobileVoiceRetryStore interface {
+	Retry(context.Context, string, string, []byte) (mobilevoice.Status, error)
+}
+
+type voiceArchiveMetadataStore interface {
+	RetryArchiveMetadata(context.Context, string) (*notespb.VoiceRecording, error)
+}
+
+type voiceArchiveReader interface {
+	ReadVoiceRecording(context.Context, *notespb.VoiceRecording, int) ([]byte, error)
 }
 
 var errInvalidVoice = errors.New("invalid voice upload")
@@ -52,6 +67,103 @@ func (a *App) registerVoice(mux *http.ServeMux, pattern string, web bool) {
 		a.uploadVoice(w, r, id, web)
 	})
 	mux.HandleFunc("GET "+pattern, a.voiceStatus)
+	if !web {
+		mux.HandleFunc("POST "+pattern+"/retry", func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case uploadSlot <- struct{}{}:
+				defer func() { <-uploadSlot }()
+			default:
+				w.Header().Set("Retry-After", "5")
+				mobileError(w, http.StatusTooManyRequests)
+				return
+			}
+			a.retryVoice(w, r)
+		})
+	}
+}
+
+func (a *App) retryVoice(w http.ResponseWriter, r *http.Request) {
+	store, ok := a.Voice.(mobileVoiceRetryStore)
+	if !ok || store == nil {
+		mobileError(w, http.StatusServiceUnavailable)
+		return
+	}
+	id, retryID := r.PathValue("id"), r.Header.Get("X-Voice-Retry-ID")
+	parsedID, err := uuid.Parse(retryID)
+	if !mobileOperationID.MatchString(id) || err != nil || parsedID == uuid.Nil || parsedID.String() != retryID {
+		mobileError(w, http.StatusBadRequest)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, mobilevoice.MaxAudioBytes+(16<<10))
+	var audio []byte
+	if r.ContentLength != 0 {
+		reader, err := r.MultipartReader()
+		if err != nil {
+			mobileError(w, http.StatusBadRequest)
+			return
+		}
+		part, err := reader.NextPart()
+		if err != nil || part.FormName() != "audio" {
+			mobileError(w, http.StatusBadRequest)
+			return
+		}
+		mediaType, _, err := mime.ParseMediaType(part.Header.Get("Content-Type"))
+		if err != nil || mediaType != "audio/mp4" {
+			mobileError(w, http.StatusBadRequest)
+			return
+		}
+		audio, err = readVoicePart(part, mobilevoice.MaxAudioBytes)
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				mobileError(w, http.StatusRequestEntityTooLarge)
+			} else {
+				mobileError(w, http.StatusBadRequest)
+			}
+			return
+		}
+		if !validVoiceAudio(audio, false) {
+			mobileError(w, http.StatusBadRequest)
+			return
+		}
+		if _, err = reader.NextPart(); !errors.Is(err, io.EOF) {
+			mobileError(w, http.StatusBadRequest)
+			return
+		}
+	}
+	result, err := store.Retry(r.Context(), id, retryID, audio)
+	if errors.Is(err, mobilevoice.ErrAudioMissing) && len(audio) == 0 {
+		metadataStore, metadataOK := a.Voice.(voiceArchiveMetadataStore)
+		reader, readerOK := a.Core.(voiceArchiveReader)
+		if metadataOK && readerOK {
+			ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+			defer cancel()
+			var recording *notespb.VoiceRecording
+			recording, err = metadataStore.RetryArchiveMetadata(ctx, id)
+			if err == nil {
+				audio, err = reader.ReadVoiceRecording(ctx, recording, mobilevoice.MaxAudioBytes)
+			}
+			if err == nil && !validVoiceAudio(audio, false) {
+				err = mobilevoice.ErrConflict
+			}
+			if err == nil {
+				result, err = store.Retry(ctx, id, retryID, audio)
+			}
+		}
+	}
+	switch {
+	case errors.Is(err, mobilevoice.ErrNotFound):
+		mobileError(w, http.StatusNotFound)
+	case errors.Is(err, mobilevoice.ErrConflict), errors.Is(err, mobilevoice.ErrAudioMissing):
+		mobileError(w, http.StatusConflict)
+	case errors.Is(err, mobilevoice.ErrQueueFull):
+		w.Header().Set("Retry-After", "30")
+		mobileError(w, http.StatusTooManyRequests)
+	case err != nil:
+		mobileError(w, http.StatusServiceUnavailable)
+	default:
+		mobileJSON(w, http.StatusOK, result)
+	}
 }
 
 func (a *App) uploadVoice(w http.ResponseWriter, r *http.Request, id string, web bool) {

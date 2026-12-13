@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -139,6 +140,9 @@ func (w *Worker) submit(ctx context.Context, job *Job) time.Duration {
 		return 0
 	}
 	identity := "notes-" + source + ":" + job.ID
+	if job.RetryGeneration > 0 {
+		identity += ":retry:" + strconv.FormatInt(job.RetryGeneration, 10)
+	}
 	remoteID, _, err := w.whisper.SubmitOnce(ctx, bytes.NewReader(job.Audio), format, "voice", identity)
 	switch {
 	case status.Code(err) == codes.InvalidArgument:

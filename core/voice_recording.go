@@ -55,6 +55,84 @@ func (s *NotesServer) StoreVoiceRecording(stream pb.NotesService_StoreVoiceRecor
 	return serveVaultRecording(stream, GetConfig(ctx))
 }
 
+// ReadVoiceRecording recovers a previously archived original using immutable
+// recording metadata. It never accepts a caller-provided filesystem path.
+func (s *NotesServer) ReadVoiceRecording(recording *pb.VoiceRecording, stream pb.NotesService_ReadVoiceRecordingServer) error {
+	ctx := stream.Context()
+	release, err := acquireRecordingSlot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if s.voiceArchiveRelay != nil {
+		upstream, err := s.voiceArchiveRelay.client.ReadVoiceRecording(ctx, recording)
+		if err != nil {
+			return voiceArchiveRelayError(ctx, err)
+		}
+		for {
+			chunk, err := upstream.Recv()
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return voiceArchiveRelayError(ctx, err)
+			}
+			if err := stream.Send(chunk); err != nil {
+				return err
+			}
+		}
+	}
+	return readVaultRecording(ctx, GetConfig(ctx), recording, stream.Send)
+}
+
+func readVaultRecording(ctx context.Context, cfg *Config, recording *pb.VoiceRecording, send func(*pb.VoiceRecordingChunk) error) error {
+	date, name, err := recordingPath(recording, cfg.TimezoneOffsetHours)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(cfg.NotesDir)
+	if err != nil {
+		return status.Error(codes.Unavailable, "vault unavailable")
+	}
+	defer root.Close()
+	f, err := root.Open(path.Join(voiceArchiveDir, date, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return status.Error(codes.NotFound, "recording not found")
+	}
+	if err != nil {
+		return status.Error(codes.Unavailable, "recording unavailable")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxRecordingSize {
+		return status.Error(codes.FailedPrecondition, "recording is invalid")
+	}
+	buffer := make([]byte, 64<<10)
+	reader := io.LimitReader(f, maxRecordingSize+1)
+	var total int64
+	for {
+		if ctx.Err() != nil {
+			return status.FromContextError(ctx.Err()).Err()
+		}
+		n, err := reader.Read(buffer)
+		if n > 0 {
+			total += int64(n)
+			if total > maxRecordingSize {
+				return status.Error(codes.ResourceExhausted, "recording exceeds limit")
+			}
+			if err := send(&pb.VoiceRecordingChunk{Payload: &pb.VoiceRecordingChunk_Audio{Audio: buffer[:n]}}); err != nil {
+				return err
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return status.Error(codes.Unavailable, "could not read recording")
+		}
+	}
+}
+
 func acquireRecordingSlot(ctx context.Context) (func(), error) {
 	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > maxRecordingUpload {
 		return nil, status.Error(codes.InvalidArgument, "voice upload requires a deadline of at most three minutes")

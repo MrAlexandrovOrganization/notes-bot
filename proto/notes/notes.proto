@@ -36,11 +36,13 @@ service NotesService {
   rpc SaveNoteEdit(SaveNoteEditRequest) returns (ReadMarkdownResponse);
   // Internal recording intake. The first chunk identifies the immutable recording.
   rpc StoreVoiceRecording(stream VoiceRecordingChunk) returns (VoiceRecordingReceipt);
+  rpc ReadVoiceRecording(VoiceRecording) returns (stream VoiceRecordingChunk);
 }
 
 // Private receiver for installations that archive recordings on a separate host.
 service VoiceArchiveService {
   rpc StoreVoiceRecording(stream VoiceRecordingChunk) returns (VoiceRecordingReceipt);
+  rpc ReadVoiceRecording(VoiceRecording) returns (stream VoiceRecordingChunk);
 }
 
 message VoiceRecording {

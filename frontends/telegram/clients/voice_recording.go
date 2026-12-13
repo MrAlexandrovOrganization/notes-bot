@@ -1,6 +1,7 @@
 package clients
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -11,6 +12,29 @@ import (
 
 	pb "notes-bot/proto/notes"
 )
+
+// ReadVoiceRecording bounds recovery even if an archive sends excess data.
+func (c *CoreClient) ReadVoiceRecording(ctx context.Context, recording *pb.VoiceRecording, limit int) ([]byte, error) {
+	stream, err := c.stub.ReadVoiceRecording(ctx, recording)
+	if err != nil {
+		return nil, err
+	}
+	var result bytes.Buffer
+	for {
+		chunk, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return result.Bytes(), nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		data := chunk.GetAudio()
+		if len(data) == 0 || result.Len()+len(data) > limit {
+			return nil, status.Error(codes.ResourceExhausted, "recording exceeds limit")
+		}
+		_, _ = result.Write(data)
+	}
+}
 
 func (c *CoreClient) StoreVoiceRecording(ctx context.Context, recording *pb.VoiceRecording, audio io.Reader) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)

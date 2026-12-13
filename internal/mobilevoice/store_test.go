@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -202,7 +203,7 @@ func TestDurableVoiceCheckpointsAndReplays(t *testing.T) {
 		err := store.Pool.QueryRow(ctx, "SELECT transcript, audio IS NOT NULL FROM mobile_voice_jobs WHERE id = $1", upload.ID).Scan(&persisted, &hasAudio)
 		require.NoError(t, err)
 		require.Equal(t, "Synthetic transcript", persisted)
-		require.False(t, hasAudio)
+		require.True(t, hasAudio)
 	}}
 	notes := &testNotes{testArchive: archive, t: t, upload: upload, opID: "mobile-voice:" + upload.ID, written: make(map[string]string)}
 	step := func(want string) {
@@ -229,6 +230,8 @@ func TestDurableVoiceCheckpointsAndReplays(t *testing.T) {
 	step(Transcribing)
 	step(Transcribing)
 	step(Saved)
+	require.NoError(t, store.Pool.QueryRow(ctx, "SELECT audio IS NOT NULL FROM mobile_voice_jobs WHERE id = $1", upload.ID).Scan(&hasAudio))
+	require.False(t, hasAudio)
 	require.Equal(t, 2, archive.attempts, "retrying transcription must not repeat archive writes")
 	require.Equal(t, 2, whisper.submits)
 	require.Equal(t, 2, notes.calls)
@@ -237,6 +240,96 @@ func TestDurableVoiceCheckpointsAndReplays(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, created)
 	require.Equal(t, Saved, s.State)
+}
+
+func TestRetryPreservesAudioAndIdempotency(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	require.NoError(t, store.Migrate(ctx))
+	upload := Upload{ID: uuid.NewString(), Date: "12-Dec-2026", Audio: []byte("original audio")}
+	_, _, err := store.Enqueue(ctx, upload)
+	require.NoError(t, err)
+	_, err = store.Pool.Exec(ctx, "UPDATE mobile_voice_jobs SET status='failed', result_ready=true, error_message='failed', remote_id='old' WHERE id=$1", upload.ID)
+	require.NoError(t, err)
+	key := uuid.NewString()
+	_, err = store.Retry(ctx, upload.ID, key, []byte("wrong audio"))
+	require.ErrorIs(t, err, ErrConflict)
+	got, err := store.Retry(ctx, upload.ID, key, nil)
+	require.NoError(t, err)
+	require.Equal(t, Queued, got.State)
+	job, err := store.Claim(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), job.RetryGeneration)
+	require.Equal(t, upload.Audio, job.Audio)
+	require.Equal(t, upload.Date, job.UploadDate)
+	require.NoError(t, store.Release(ctx, job, 0))
+	_, err = store.Pool.Exec(ctx, "UPDATE mobile_voice_jobs SET status='failed', result_ready=true, error_message='failed' WHERE id=$1", upload.ID)
+	require.NoError(t, err)
+	got, err = store.Retry(ctx, upload.ID, key, nil)
+	require.NoError(t, err)
+	require.Equal(t, Failed, got.State, "replayed key must not initiate a second generation")
+	got, err = store.Retry(ctx, upload.ID, uuid.NewString(), nil)
+	require.NoError(t, err)
+	require.Equal(t, Queued, got.State)
+	job, err = store.Claim(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), job.RetryGeneration)
+}
+
+func TestRetryLegacyOriginalAndConcurrentRequests(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	require.NoError(t, store.Migrate(ctx))
+	upload := Upload{ID: uuid.NewString(), Date: "12-Dec-2026", Audio: []byte("original audio")}
+	_, _, err := store.Enqueue(ctx, upload)
+	require.NoError(t, err)
+	_, err = store.Pool.Exec(ctx, "UPDATE mobile_voice_jobs SET status='failed', audio=NULL, archived=true, result_ready=true, error_message='failed', remote_id='old' WHERE id=$1", upload.ID)
+	require.NoError(t, err)
+	key := uuid.NewString()
+	_, err = store.Retry(ctx, upload.ID, key, nil)
+	require.ErrorIs(t, err, ErrAudioMissing)
+	_, err = store.Retry(ctx, upload.ID, key, []byte("modified audio"))
+	require.ErrorIs(t, err, ErrConflict)
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < cap(errs); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := store.Retry(ctx, upload.ID, key, upload.Audio)
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	job, err := store.Claim(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), job.RetryGeneration)
+	require.Equal(t, upload.Audio, job.Audio)
+	require.Equal(t, upload.Date, job.UploadDate)
+}
+
+func TestRetryDeliveryReusesPreparedTranscript(t *testing.T) {
+	store := testStore(t)
+	ctx := t.Context()
+	require.NoError(t, store.Migrate(ctx))
+	upload := Upload{ID: uuid.NewString(), Path: "Daily/test.md", Audio: []byte("original audio")}
+	_, _, err := store.Enqueue(ctx, upload)
+	require.NoError(t, err)
+	_, err = store.Pool.Exec(ctx, "UPDATE mobile_voice_jobs SET status='failed', audio=NULL, result_ready=true, transcript='prepared', error_message='delivery failed', remote_id='old' WHERE id=$1", upload.ID)
+	require.NoError(t, err)
+	result, err := store.Retry(ctx, upload.ID, uuid.NewString(), nil)
+	require.NoError(t, err)
+	require.Equal(t, Transcribing, result.State)
+	job, err := store.Claim(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "prepared", job.Transcript)
+	require.True(t, job.ResultReady)
+	require.Equal(t, "old", job.RemoteID)
+	require.Zero(t, job.RetryGeneration)
 }
 
 func TestWebVoiceMigrationLeavesLegacyMobileQueueRunning(t *testing.T) {

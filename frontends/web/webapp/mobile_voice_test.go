@@ -11,14 +11,104 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"notes-bot/internal/mobilevoice"
+	notespb "notes-bot/proto/notes"
 )
 
 type voiceFixtureStore struct {
 	received mobilevoice.Upload
 	status   mobilevoice.Status
+}
+
+type retryFixtureStore struct {
+	voiceFixtureStore
+	retryID string
+	audio   []byte
+}
+
+type archiveRetryFixtureStore struct{ retryFixtureStore }
+
+func (s *archiveRetryFixtureStore) Retry(_ context.Context, id, key string, audio []byte) (mobilevoice.Status, error) {
+	if len(audio) == 0 {
+		return mobilevoice.Status{}, mobilevoice.ErrAudioMissing
+	}
+	s.audio = append([]byte(nil), audio...)
+	return mobilevoice.Status{ID: id, State: mobilevoice.Queued}, nil
+}
+
+func (*archiveRetryFixtureStore) RetryArchiveMetadata(_ context.Context, id string) (*notespb.VoiceRecording, error) {
+	return &notespb.VoiceRecording{Id: id, Source: "mobile", Format: "mp4"}, nil
+}
+
+type archiveRetryCore struct {
+	*fakeCore
+	audio []byte
+	err   error
+}
+
+func (c *archiveRetryCore) ReadVoiceRecording(_ context.Context, _ *notespb.VoiceRecording, _ int) ([]byte, error) {
+	return c.audio, c.err
+}
+
+func TestMobileVoiceRetryRestoresArchivedRecording(t *testing.T) {
+	a := testApp(t)
+	fixture := &archiveRetryFixtureStore{}
+	a.Voice = fixture
+	audio := []byte("\x00\x00\x00\x1cftypM4A \x00\x00\x00\x00")
+	a.Core = &archiveRetryCore{fakeCore: &fakeCore{}, audio: audio}
+	token := a.signSession("android-"+newSessionID(), time.Now().Add(time.Hour))
+	r := httptest.NewRequest(http.MethodPost, "/mobile/v1/voice/1682698c-07c7-4b07-ae93-0cb7c130e5cd/retry", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("X-Voice-Retry-ID", "77e31476-5802-4c72-9610-65aad5ba049a")
+	w := httptest.NewRecorder()
+	a.NewMobileRouter().ServeHTTP(w, r)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, audio, fixture.audio)
+}
+
+func (s *retryFixtureStore) Retry(_ context.Context, id, key string, audio []byte) (mobilevoice.Status, error) {
+	s.retryID, s.audio = key, append([]byte(nil), audio...)
+	return mobilevoice.Status{ID: id, State: mobilevoice.Queued}, nil
+}
+
+func TestMobileVoiceRetryRequiresAuthenticationAndDurableKey(t *testing.T) {
+	a := testApp(t)
+	fixture := &retryFixtureStore{}
+	a.Voice = fixture
+	token := a.signSession("android-"+newSessionID(), time.Now().Add(time.Hour))
+	router := a.NewMobileRouter()
+	id := "1682698c-07c7-4b07-ae93-0cb7c130e5cd"
+	key := uuid.NewString()
+	request := func(auth, retryKey string, body *bytes.Buffer, contentType string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/mobile/v1/voice/"+id+"/retry", body)
+		r.Header.Set("Authorization", "Bearer "+auth)
+		r.Header.Set("X-Voice-Retry-ID", retryKey)
+		if contentType != "" {
+			r.Header.Set("Content-Type", contentType)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	require.Equal(t, http.StatusUnauthorized, request("", key, &bytes.Buffer{}, "").Code)
+	require.Equal(t, http.StatusBadRequest, request(token, "bad", &bytes.Buffer{}, "").Code)
+	require.Equal(t, http.StatusOK, request(token, key, &bytes.Buffer{}, "").Code)
+	require.Equal(t, key, fixture.retryID)
+	require.Empty(t, fixture.audio)
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreatePart(textproto.MIMEHeader{"Content-Disposition": {`form-data; name="audio"; filename="voice.m4a"`}, "Content-Type": {"audio/mp4"}})
+	require.NoError(t, err)
+	audio := []byte("\x00\x00\x00\x1cftypM4A \x00\x00\x00\x00")
+	_, err = part.Write(audio)
+	require.NoError(t, err)
+	require.NoError(t, form.Close())
+	require.Equal(t, http.StatusOK, request(token, key, &body, form.FormDataContentType()).Code)
+	require.Equal(t, audio, fixture.audio)
 }
 
 func (s *voiceFixtureStore) Enqueue(_ context.Context, upload mobilevoice.Upload) (mobilevoice.Status, bool, error) {
