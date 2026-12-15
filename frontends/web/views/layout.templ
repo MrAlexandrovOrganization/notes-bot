@@ -25,6 +25,8 @@ templ Page(title string, active string) {
 			if !embedded {
 				<script src="/static/htmx.min.js" defer></script>
 				<script src="/static/notes.js" defer></script>
+				<link rel="stylesheet" href="/static/pomodoro.css"/>
+				<script type="module" src="/static/pomodoro.js"></script>
 				<script src="/static/note-tasks.js" defer></script>
 				<script src="/static/note-drafts.js" defer></script>
 				<script src="/static/web-voice.js" defer></script>
@@ -34,6 +36,10 @@ templ Page(title string, active string) {
 			<div class="notes-shell">
 				if !embedded {
 					<header class="notes-toolbar">
+						<button type="button" class="notes-pill" data-pomodoro-open id="pomodoro-chip" aria-haspopup="dialog" hidden>
+							@Icon("timer")
+							<span></span>
+						</button>
 						<a class="notes-tool" href="/search" aria-label="Поиск">@Icon("search")
 </a>
 						<details class="notes-tools">
@@ -44,6 +50,7 @@ templ Page(title string, active string) {
 								<a href="/calendar">Дневник по датам</a>
 								<a href="/ask">Спросить по заметкам</a>
 								<a href="/smart">Быстрый ввод</a>
+								<button type="button" id="pomodoro-menu" data-pomodoro-open aria-haspopup="dialog" hidden>Помодоро</button>
 								<a href="/automations/places">Локации</a>
 								<a href="/logout">Выйти</a>
 							</nav>
@@ -56,6 +63,7 @@ templ Page(title string, active string) {
 				<div id="form-error" class="notes-error" aria-live="polite"></div>
 			</div>
 			if !embedded {
+				@pomodoro()
 				<nav class="notes-tabs" aria-label="Разделы Notes">
 					@tab("/day", "Заметки", "notes", active != "english" && active != "reminders" && active != "automations")
 					@tab("/english", "Английский", "english", active == "english")
@@ -93,6 +101,8 @@ templ Icon(name string) {
 				<path d="m13 2-9 12h7l-1 8 10-12h-7z"></path>
 			case "search":
 				<circle cx="10.5" cy="10.5" r="5.5"></circle><path d="m15 15 5 5"></path>
+			case "timer":
+				<circle cx="12" cy="14" r="8"></circle><path d="M10 2h4m-2 0v4m0 8V9m6-1 2-2"></path>
 			case "menu":
 				<circle cx="12" cy="12" r="9"></circle><path d="M7.5 12h.01m4.5 0h.01m4.5 0h.01" stroke-width="2.6"></path>
 			case "folder":
