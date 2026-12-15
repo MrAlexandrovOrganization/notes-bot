@@ -9,6 +9,7 @@ const find = (selector) => dialog.querySelector(selector);
 const primary = find("[data-primary]");
 const details = find("details");
 const form = find("form");
+const segments = find(".pomodoro-cycle");
 const notifications = find("[data-notifications] input");
 const canNotify = "Notification" in window && typeof Notification.requestPermission === "function";
 let state = initial();
@@ -27,7 +28,8 @@ function read() {
 }
 
 function completion() {
-  return state.phase === "focus" ? "Перерыв окончен. Пора за работу." : "Фокус завершён. " + names[state.phase] + ".";
+  if (state.phase === "focus") return "Перерыв окончен. Пора за работу.";
+  return "Рабочих интервалов · " + state.count + " из " + state.cycle + ". " + names[state.phase] + ".";
 }
 
 function notify() {
@@ -56,7 +58,9 @@ function tick() {
   }
   const time = formatTime(ms);
   find("[data-time]").textContent = time;
-  find("[data-ring]").setAttribute("stroke-dashoffset", 100 * Math.max(0, 1 - ms / duration(state)));
+  const ring = find("[data-ring]");
+  ring.setAttribute("stroke-dashoffset", 100 * ms / duration(state));
+  ring.setAttribute("visibility", ms === duration(state) ? "hidden" : "visible");
   chip.querySelector("span").textContent = (state.paused ? "Пауза " : "") + time;
   chip.setAttribute("aria-label", "Помодоро · " + names[state.phase] + " · " + chip.textContent.trim());
   if (state.deadline) timer = setTimeout(tick, ms % 1000 || 1000);
@@ -70,8 +74,11 @@ function render() {
   find("[data-skip]").hidden = state.phase === "focus";
   find("[data-phase]").textContent = names[state.phase];
   find("[data-status]").textContent = state.paused ? "На паузе" : state.deadline ? "Идёт отсчёт" : "До старта";
-  find("[data-cycle]").textContent = "Рабочих интервалов · " + state.count + " из 4";
-  dialog.querySelectorAll(".pomodoro-cycle span").forEach((segment, i) => segment.classList.toggle("complete", i < state.count));
+  find("[data-cycle]").textContent = "Рабочих интервалов · " + state.count + " из " + state.cycle;
+  if (segments.childElementCount !== state.cycle) {
+    segments.replaceChildren(...Array.from({ length: state.cycle }, () => document.createElement("span")));
+  }
+  Array.from(segments.children).forEach((segment, i) => segment.classList.toggle("complete", i < state.count));
   notice.hidden = !state.notice || dialog.open;
   notice.querySelector("[data-pomodoro-open]").textContent = state.notice ? completion() : "";
   find("[data-completion]").hidden = !state.notice;
@@ -81,8 +88,9 @@ function render() {
   if (started) details.open = false;
   if (!details.open) {
     for (const key of Object.keys(names)) form.elements[key].value = state.minutes[key];
+    form.elements.cycle.value = state.cycle;
   }
-  find("[data-durations]").textContent = Object.keys(names).map((key) => state.minutes[key]).join(" / ");
+  find("[data-durations]").textContent = Object.keys(names).map((key) => state.minutes[key]).join(" / ") + " мин";
   const denied = canNotify && Notification.permission === "denied";
   find("[data-notifications]").hidden = !canNotify || denied;
   find("[data-denied]").hidden = !denied;
@@ -119,12 +127,11 @@ function openTimer() {
   update();
 }
 
-function saveMinutes() {
-  if (!form.reportValidity()) return false;
-  const minutes = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, Number(value)]));
+function configure(start) {
+  if (!form.reportValidity()) return;
+  const { cycle, ...minutes } = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, Number(value)]));
   details.open = false;
-  update("minutes", minutes);
-  return true;
+  update("configure", { cycle, minutes, start });
 }
 
 document.getElementById("pomodoro-menu").hidden = false;
@@ -135,7 +142,7 @@ dialog.onclose = () => {
   update(state.notice ? "dismiss" : undefined);
 };
 primary.onclick = () => {
-  if (details.open && !saveMinutes()) return;
+  if (details.open) return configure(true);
   update(state.deadline ? "pause" : "start");
 };
 find("[data-reset]").onclick = () => update("reset");
@@ -143,7 +150,7 @@ find("[data-skip]").onclick = () => update("skip");
 notice.querySelector("[data-dismiss]").onclick = () => update("dismiss");
 form.onsubmit = (event) => {
   event.preventDefault();
-  saveMinutes();
+  configure(false);
 };
 notifications.onchange = async () => {
   let enabled = notifications.checked;

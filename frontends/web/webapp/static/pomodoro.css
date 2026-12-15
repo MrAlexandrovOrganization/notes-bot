@@ -68,13 +68,16 @@
   line-height: 1.25;
   letter-spacing: -.035em;
 }
-.pomodoro-cycle { display: flex; gap: 5px; width: 9rem; margin: 0 auto 6px; }
+.pomodoro-cycle { display: flex; gap: 5px; width: min(100%, 12rem); margin: 0 auto 6px; }
 .pomodoro-cycle span { flex: 1; background: var(--line); height: 6px; border-radius: 6px; }
 .pomodoro-cycle .complete { background: var(--accent); }
 #pomodoro [data-completion] { margin-top: 6px; font-weight: 600; }
 .pomodoro-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
-.pomodoro-controls button { flex: 1 auto; min-height: 46px; }
+.pomodoro-controls button { flex: 1 1 0; min-height: 46px; padding-inline: 8px; }
 .pomodoro-controls [data-skip] { flex-basis: 100%; text-align: center; }
+@media (max-width: 22rem) {
+  .pomodoro-controls button { flex-basis: 100%; }
+}
 #pomodoro details, #pomodoro [data-notifications] { border-top: 1px solid var(--line); }
 #pomodoro summary { min-height: 48px; color: var(--accent); font-weight: 600; }
 #pomodoro summary::after { content: "›"; font-size: 1.4rem; }
@@ -82,7 +85,11 @@
 #pomodoro [data-durations] { margin-left: auto; font-weight: 450; }
 #pomodoro form { display: grid; gap: 10px; padding: 6px 0 16px; }
 #pomodoro input[type=number] {
-  width: 5rem;
+  flex: 0 0 5rem;
+  min-width: 0;
+  min-height: 44px;
+  color: var(--ink);
+  border: 1px solid var(--line);
   padding: 7px;
   border-radius: 10px;
   background: var(--canvas);

@@ -51,16 +51,75 @@ test("durations are integer minutes and cannot change while running or paused", 
   const state = initial();
   for (const focus of [0, -1, 1.5, 121, "5", NaN]) {
     const minutes = { ...state.minutes, focus };
-    assert.equal(transition(state, 1, "minutes", minutes), state);
+    assert.equal(transition(state, 1, "configure", { cycle: 4, minutes }), state);
     assert.deepEqual(restore({ ...state, minutes }), initial());
   }
-  const custom = transition(state, 1, "minutes", { focus: 120, short: 1, long: 8 });
+  const custom = transition(state, 1, "configure", { cycle: 4, minutes: { focus: 120, short: 1, long: 8 } });
   assert.equal(formatTime(duration(custom)), "120:00");
   const running = transition(custom, 1, "start");
   for (const active of [running, transition(running, 2, "pause")]) {
-    assert.equal(transition(active, 3, "minutes", state.minutes), active);
+    assert.equal(transition(active, 3, "configure", { cycle: 2, minutes: state.minutes }), active);
   }
   assert.equal(duration(transition(running, running.deadline)), 60_000);
   assert.deepEqual(restore(null), initial());
   assert.deepEqual(restore({ ...custom, deadline: -1 }), initial());
+});
+
+test("old snapshots retain deadlines, pauses, settings and progress in four-interval cycles", () => {
+  const running = transition({ ...initial(), count: 2, notifications: true }, 12, "start");
+  const paused = transition(running, 12_000, "pause");
+  const rest = { ...initial(), count: 4, phase: "long", paused: 15_000 };
+  for (const snapshot of [running, paused, rest]) {
+    const { cycle, ...old } = snapshot;
+    assert.equal(cycle, 4);
+    assert.deepEqual(restore(old), snapshot);
+  }
+});
+
+test("cycle boundaries, restoration and reset after taking or skipping the long break", () => {
+  for (const cycle of [1, 3, 12]) {
+    let state = transition(initial(), 0, "configure", { cycle, minutes: initial().minutes });
+    const ready = state;
+    let now = 100;
+    for (let count = 1; count <= cycle; count++) {
+      state = transition(state, now, "start");
+      now = state.deadline;
+      state = transition(restore(state), now);
+      assert.equal(state.count, count);
+      assert.equal(state.phase, count === cycle ? "long" : "short");
+      assert.deepEqual(restore(state), state);
+      const skipped = transition(state, now, "skip");
+      state = transition(state, now, "start");
+      now = state.deadline;
+      state = transition(state, now);
+      assert.deepEqual({ ...state, notice: false }, skipped);
+    }
+    assert.deepEqual({ ...state, notice: false }, ready);
+  }
+});
+
+test("changing cycle size preserves credit and recalculates the next break before starting", () => {
+  const minutes = initial().minutes;
+  const ready = { ...initial(), count: 3 };
+  const reached = transition(ready, 0, "configure", { cycle: 3, minutes });
+  assert.equal(reached.phase, "long");
+  assert.equal(reached.count, 3);
+  const extended = transition(reached, 0, "configure", { cycle: 6, minutes });
+  assert.equal(extended.phase, "short");
+  assert.equal(extended.count, 3);
+  const shortened = transition(extended, 10, "configure", { cycle: 2, minutes, start: true });
+  assert.equal(shortened.phase, "long");
+  assert.equal(shortened.count, 2);
+  assert.equal(shortened.deadline, 10 + 15 * 60_000);
+  assert.deepEqual(restore(shortened), shortened);
+});
+
+test("rejects invalid cycle settings and inconsistent snapshots", () => {
+  const state = { ...initial(), count: 1 };
+  for (const cycle of [0, -1, 1.5, 13, "4", null, NaN]) {
+    assert.equal(transition(state, 1, "configure", { cycle, minutes: state.minutes, start: true }), state);
+    assert.deepEqual(restore({ ...state, cycle }), initial());
+  }
+  assert.deepEqual(restore({ ...state, cycle: 1 }), initial());
+  assert.deepEqual(restore({ ...state, cycle: 5, phase: "long" }), initial());
 });
