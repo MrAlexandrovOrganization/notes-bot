@@ -261,6 +261,12 @@ func (a *App) voiceStep(ctx context.Context, b *telego.Bot, j *voicejobs.Job) (b
 		j.Acked = true
 		return false, 0, a.VoiceJobs.Save(ctx, j)
 	}
+	// A completed transcription can still be cancelled while waiting for delivery.
+	if j.CancelRequested && !j.NoteSaved {
+		j.Error = "cancelled"
+		j.Prepared = nil
+		return true, 0, a.editDurableResult(ctx, b, j, tgfmt.Escape(resources.VoiceCancelled), nil)
+	}
 	front, err := a.VoiceJobs.IsFront(ctx, j)
 	if err != nil || !front {
 		return false, retry, err
@@ -292,11 +298,25 @@ func (a *App) voiceStep(ctx context.Context, b *telego.Bot, j *voicejobs.Job) (b
 	if strings.HasPrefix(j.Mode, "english:") && !validEnglishInput(j.Text) {
 		return true, 0, a.showDurableVoicePage(ctx, b, j, 0)
 	}
+	if j.TranscriptOnly {
+		return true, 0, a.showDurableVoicePage(ctx, b, j, 0)
+	}
 	if len(j.Prepared) == 0 {
 		if strings.HasPrefix(j.Mode, "english:") {
 			a.updateDurableVoiceStatus(ctx, b, j, resources.EnglishPreparing)
 		}
-		prepared, err := a.prepareVoiceIntent(ctx, j)
+		prepareCtx := ctx
+		if j.Mode == "smart" || j.Mode == "reminder" {
+			var cancel context.CancelFunc
+			prepareCtx, cancel = context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+		}
+		prepared, err := a.prepareVoiceIntent(prepareCtx, j)
+		if err != nil && ctx.Err() == nil && (j.Mode == "smart" || j.Mode == "reminder") {
+			a.Logger.Warn("voice intent unavailable, delivering transcript", zap.String("operation_id", j.ID), zap.String("code", status.Code(err).String()))
+			j.TranscriptOnly = true
+			return false, 0, a.VoiceJobs.Save(ctx, j)
+		}
 		if err != nil {
 			return false, retry, err
 		}
@@ -420,6 +440,9 @@ func (a *App) showDurableVoicePage(ctx context.Context, b *telego.Bot, j *voicej
 	header := resources.VoiceSaved
 	if j.Mode != "note" {
 		header = resources.VoiceResult
+	}
+	if j.TranscriptOnly {
+		header = resources.VoiceUnprocessed
 	}
 	if strings.HasPrefix(j.Mode, "english:") {
 		header = resources.EnglishVoiceTooLong

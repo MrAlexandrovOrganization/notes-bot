@@ -854,3 +854,54 @@ func TestDurableVoicePreparedIntentUsesOriginalTimestampAndRestoresExpiredDraft(
 		})
 	}
 }
+
+type unavailableVoiceLLM struct{ clients.LLMService }
+
+func (unavailableVoiceLLM) ClassifyIntent(context.Context, string, string) (*clients.LLMIntentResult, error) {
+	return nil, status.Error(codes.Unavailable, "offline")
+}
+func (unavailableVoiceLLM) ParseReminder(context.Context, string, string, string, string, string) (*clients.LLMReminderResult, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestDurableVoiceUnavailableIntentReleasesQueue(t *testing.T) {
+	for _, mode := range []string{"smart", "reminder"} {
+		t.Run(mode, func(t *testing.T) {
+			r, w, c, api, bot := durableVoiceFixture(t)
+			j := durableVoiceJob("first", 1)
+			j.Mode = mode
+			next := durableVoiceJob("second", 2)
+			for _, job := range []*voicejobs.Job{j, next} {
+				job.ResultReady, job.Acked, job.Text = true, true, "<voice>"
+				require.NoError(t, r.Enqueue(t.Context(), job))
+			}
+			app := durableVoiceApp(r, w, c)
+			app.LLM = unavailableVoiceLLM{}
+			done, delay, err := app.voiceStep(t.Context(), bot, j)
+			require.NoError(t, err)
+			require.False(t, done)
+			require.NoError(t, r.Release(t.Context(), j, done, delay))
+			done, _, err = durableVoiceStep(t, r, w, c, bot, j.ID)
+			require.NoError(t, err)
+			require.True(t, done)
+			require.Contains(t, api.texts[len(api.texts)-1], "&lt;voice&gt;")
+			_, _, err = durableVoiceStep(t, r, w, c, bot, next.ID)
+			require.NoError(t, err)
+			require.Equal(t, []string{"voice:second"}, c.calls)
+		})
+	}
+}
+
+func TestDurableVoiceCancelReadyBehindBlockedJob(t *testing.T) {
+	r, w, c, _, bot := durableVoiceFixture(t)
+	require.NoError(t, r.Enqueue(t.Context(), durableVoiceJob("blocked", 1)))
+	j := durableVoiceJob("cancel", 2)
+	j.ResultReady, j.Acked, j.Text = true, true, "ready"
+	require.NoError(t, r.Enqueue(t.Context(), j))
+	require.NoError(t, r.Cancel(t.Context(), j.ID, 42))
+	done, _, err := durableVoiceStep(t, r, w, c, bot, j.ID)
+	require.NoError(t, err)
+	require.True(t, done)
+	require.Equal(t, "cancelled", r.jobs[j.ID].Error)
+	require.Empty(t, c.calls)
+}

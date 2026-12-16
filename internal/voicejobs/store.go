@@ -52,6 +52,7 @@ type Job struct {
 	ResultReady     bool            `json:"result_ready"`
 	Acked           bool            `json:"acked"`
 	NoteSaved       bool            `json:"note_saved"`
+	TranscriptOnly  bool            `json:"transcript_only,omitempty"`
 	Prepared        json.RawMessage `json:"prepared,omitempty"`
 	LastStatus      string          `json:"last_status,omitempty"`
 	CancelRequested bool            `json:"-"`
