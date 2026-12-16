@@ -6,28 +6,43 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/web/webapp"
 	"notes-bot/internal/env"
 	"notes-bot/internal/mobilevoice"
+	"notes-bot/internal/pomodoro"
 	"notes-bot/internal/voicejobs"
 )
 
-func startVoice(ctx context.Context, app *webapp.App, core *clients.CoreClient, mobileOnly bool) (func(), <-chan struct{}, error) {
+func openDatabase(ctx context.Context) (*pgxpool.Pool, error) {
 	if os.Getenv("DB_PASSWORD") == "" {
-		return nil, nil, errors.New("DB_PASSWORD is required for voice jobs")
+		return nil, errors.New("DB_PASSWORD is required")
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	pool, err := voicejobs.NewPool(dbCtx,
+	return voicejobs.NewPool(dbCtx,
 		env.Str("DB_HOST", "localhost"), env.Str("DB_PORT", "5432"),
 		env.Str("DB_NAME", "notifications"), env.Str("DB_USER", "notif"), os.Getenv("DB_PASSWORD"))
+}
+
+func startVoice(ctx context.Context, app *webapp.App, core *clients.CoreClient, mobileOnly bool) (func(), <-chan struct{}, error) {
+	dbCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	pool, err := openDatabase(dbCtx)
 	if err != nil {
 		return nil, nil, err
 	}
 	store := &mobilevoice.Store{Pool: pool}
 	if !mobileOnly {
 		store = mobilevoice.NewWebStore(pool)
+	} else {
+		timer := pomodoro.Store{Pool: pool}
+		if err := timer.CheckSchema(dbCtx); err != nil {
+			pool.Close()
+			return nil, nil, err
+		}
+		app.Pomodoro = timer
 	}
 	if err := store.CheckSchema(dbCtx); err != nil {
 		pool.Close()

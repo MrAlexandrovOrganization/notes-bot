@@ -17,6 +17,7 @@ import (
 	"notes-bot/frontends/web/webapp"
 	"notes-bot/internal/applog"
 	"notes-bot/internal/grpcutil"
+	"notes-bot/internal/pomodoro"
 	"notes-bot/internal/telemetry"
 	automationpb "notes-bot/proto/automation/v1"
 	englishpb "notes-bot/proto/english/v1"
@@ -40,6 +41,21 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if len(os.Args) == 2 && os.Args[1] == "migrate-pomodoro" {
+		dbCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		pool, err := openDatabase(dbCtx)
+		if err != nil {
+			logger.Fatal("cannot connect for Pomodoro migration")
+		}
+		defer pool.Close()
+		store := pomodoro.Store{Pool: pool}
+		if err := store.Migrate(dbCtx); err != nil {
+			logger.Fatal("Pomodoro migration failed")
+		}
+		return
+	}
 
 	shutdown, err := telemetry.InitTracer(ctx, "web")
 	if err != nil {

@@ -27,6 +27,7 @@ type App struct {
 	Search        clients.SearchService
 	LLM           clients.LLMService
 	Voice         mobileVoiceStore
+	Pomodoro      pomodoroStore
 	Logger        *zap.Logger
 
 	// revokedSessions tracks logged-out session IDs until their natural

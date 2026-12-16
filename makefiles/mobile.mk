@@ -2,7 +2,10 @@ MOBILE_COMPOSE = $(DOCKER_COMPOSE_BASE) $(COMPOSE_FLAGS) -f compose/compose.mobi
 .PHONY: mobile-config-check mobile-up mobile-status mobile-stop
 mobile-config-check:
 	$(MOBILE_COMPOSE) config --quiet
-mobile-up: assert-active mobile-config-check
+.PHONY: migrate-pomodoro
+migrate-pomodoro: assert-active mobile-config-check
+	$(MOBILE_COMPOSE) run --rm --no-deps --pull missing mobile /web migrate-pomodoro
+mobile-up: migrate-pomodoro
 	$(MOBILE_COMPOSE) up -d --no-deps --no-build --pull missing --wait --wait-timeout 180 mobile
 mobile-status:
 	$(MOBILE_COMPOSE) ps mobile

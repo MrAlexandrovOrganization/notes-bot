@@ -32,6 +32,8 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected := http.NewServeMux()
 	a.registerAppUpdates(protected)
 	a.registerMobileVoice(protected)
+	protected.HandleFunc("GET /mobile/v1/pomodoro", a.mobilePomodoro)
+	protected.HandleFunc("POST /mobile/v1/pomodoro", a.mobilePomodoro)
 	protected.HandleFunc("POST /mobile/v1/automations/session", a.createAutomationSession)
 	protected.HandleFunc("GET /mobile/v1/english/dictionary", a.mobileEnglishDictionary)
 	protected.HandleFunc("GET /mobile/v1/english/round", a.mobileEnglishRound)
