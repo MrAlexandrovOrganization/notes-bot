@@ -2,8 +2,80 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { initial, restore, transition, duration, remaining, formatTime } from "../webapp/static/pomodoro-state.mjs";
 
+test("one start keeps focus and both breaks anchored to the original schedule", () => {
+  const plan = { minutes: { focus: 1, short: 1, long: 2 }, cycle: 2, start: true };
+  const epoch = 12_345;
+  const started = transition(initial(), epoch, "configure", plan);
+  assert.equal(started.auto, true);
+  let live = started;
+  for (const [seconds, phase, count, left] of [
+    [60, "short", 1, 60], [120, "focus", 1, 60], [180, "long", 2, 120],
+    [300, "focus", 0, 60], [315, "focus", 0, 45], [360, "short", 1, 60],
+  ]) {
+    const now = epoch + seconds * 1000;
+    live = transition(live, now);
+    const restored = transition(restore(started), now);
+    assert.deepEqual(restored, live);
+    assert.equal(live.phase, phase);
+    assert.equal(live.count, count);
+    assert.equal(live.notice, true);
+    assert.equal(remaining(live, now), left * 1000);
+    assert.equal(transition(live, now), live);
+  }
+});
+
+test("jumping millions of cycles from a resumed break preserves the fractional deadline", () => {
+  const started = transition(initial(), 100, "configure", {
+    minutes: { focus: 3, short: 2, long: 5 }, cycle: 1, start: true,
+  });
+  const rest = transition(started, started.deadline + 123);
+  const paused = transition(rest, rest.deadline - 4567, "pause");
+  assert.equal(transition(restore(paused), 1e9).paused, 4567);
+  const resumed = transition(paused, 1e9, "start");
+  const now = resumed.deadline + 8 * 60_000 * 10_000_000 + 765;
+  const current = transition(restore(resumed), now);
+  assert.equal(current.phase, "focus");
+  assert.equal(current.count, 0);
+  assert.equal(remaining(current, now), 180_000 - 765);
+  const stopped = transition(current, now, "reset");
+  assert.equal(transition(stopped, now + 1e9), stopped);
+  assert.equal(stopped.deadline, 0);
+});
+
+test("skipping starts focus only when an automatic break is running", () => {
+  for (const cycle of [1, 12]) {
+    const started = transition({ ...initial(), cycle }, 1, "start");
+    const now = started.deadline + 500;
+    const rest = transition(started, now);
+    const skipped = transition(rest, now, "skip");
+    assert.equal(skipped.deadline, now + duration(started));
+    assert.equal(skipped.count, 1 % cycle);
+    assert.equal(skipped.phase, "focus");
+    assert.equal(skipped.notice, false);
+    for (const action of ["pause", "reset"]) {
+      const idle = transition(transition(rest, now, action), now, "skip");
+      assert.equal(idle.deadline, 0);
+      assert.equal(idle.paused, 0);
+      assert.equal(idle.phase, "focus");
+    }
+  }
+});
+
+test("legacy timers stay manual if already started, new timers default to automatic", () => {
+  const { auto, ...ready } = initial();
+  assert.equal(auto, true);
+  assert.equal(restore(ready).auto, true);
+  for (const saved of [{ deadline: 15000 }, { paused: 3000 }]) {
+    const old = restore({ ...ready, ...saved });
+    assert.equal(old.auto, false);
+    const running = transition(old, 1, "start");
+    assert.equal(transition(running, 1e9).deadline, 0);
+  }
+  assert.deepEqual(restore({ ...ready, auto: "false", count: 2 }), initial());
+});
+
 test("four completed focus intervals, with manual starts and one long break", () => {
-  let state = initial();
+  let state = restore(transition(initial(), 0, "configure", { cycle: 4, minutes: initial().minutes, auto: false }));
   let time = 1;
   for (let i = 1; i <= 4; i++) {
     assert.equal(state.phase, "focus");
@@ -38,13 +110,14 @@ test("pause retains milliseconds across reload and reset gives no credit", () =>
 });
 
 test("late reload credits one focus, skipping breaks never credits a focus", () => {
-  const running = transition(initial(), 100, "start");
+  const manual = { ...initial(), auto: false };
+  const running = transition(manual, 100, "start");
   const done = transition(restore(running), 1e9);
   assert.equal(transition(restore(done), 2e9).count, 1);
   const skipped = transition(transition(done, 1e9, "start"), 1e9 + 1, "skip");
-  assert.deepEqual(skipped, { ...initial(), count: 1 });
+  assert.deepEqual(skipped, { ...manual, count: 1 });
   assert.equal(transition(skipped, 2e9, "skip"), skipped);
-  assert.deepEqual(transition({ ...done, count: 4, phase: "long" }, 2e9, "skip"), initial());
+  assert.deepEqual(transition({ ...done, count: 4, phase: "long" }, 2e9, "skip"), manual);
 });
 
 test("durations are integer minutes and cannot change while running or paused", () => {
@@ -78,7 +151,7 @@ test("old snapshots retain deadlines, pauses, settings and progress in four-inte
 
 test("cycle boundaries, restoration and reset after taking or skipping the long break", () => {
   for (const cycle of [1, 3, 12]) {
-    let state = transition(initial(), 0, "configure", { cycle, minutes: initial().minutes });
+    let state = transition(initial(), 0, "configure", { cycle, minutes: initial().minutes, auto: false });
     const ready = state;
     let now = 100;
     for (let count = 1; count <= cycle; count++) {

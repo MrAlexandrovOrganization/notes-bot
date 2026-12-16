@@ -7,6 +7,7 @@ export function initial() {
     phase: "focus",
     count: 0,
     cycle: defaultCycle,
+    auto: true,
     deadline: 0,
     paused: 0,
     notice: false,
@@ -32,7 +33,10 @@ export function restore(value) {
       !Number.isSafeInteger(value.paused) || value.paused < 0 || value.paused > duration(value) ||
       (value.deadline && value.paused) || typeof value.notice !== "boolean" ||
       typeof value.notifications !== "boolean") return initial();
-  return { ...value, cycle };
+  // Do not turn a running or paused pre-update timer into a repeating one.
+  const auto = value.auto === undefined ? !value.deadline && !value.paused : value.auto;
+  if (typeof auto !== "boolean") return initial();
+  return { ...value, cycle, auto };
 }
 
 export function duration(state) {
@@ -52,31 +56,53 @@ function afterBreak(state) {
   return { ...state, deadline: 0, paused: 0, phase: "focus", count: state.count % state.cycle };
 }
 
-// Expiration wins over late clicks. A new phase always waits for an explicit start.
-export function transition(state, now, action, value) {
-  if (state.deadline && now >= state.deadline) {
-    if (state.phase !== "focus") return { ...afterBreak(state), notice: true };
-    const count = state.count + 1;
-    return { ...state, count, deadline: 0, phase: count === state.cycle ? "long" : "short", notice: true };
+function nextPhase(state) {
+  if (state.phase !== "focus") return afterBreak(state);
+  const count = state.count + 1;
+  return { ...state, count, deadline: 0, phase: count === state.cycle ? "long" : "short" };
+}
+
+function advance(state, now) {
+  let next = nextPhase(state);
+  if (state.auto) {
+    // Every phase boundary recurs once per cycle. Skip whole cycles after sleep,
+    // then walk at most one cycle from the original deadline, without drift.
+    const { focus, short, long } = state.minutes;
+    const period = (state.cycle * focus + (state.cycle - 1) * short + long) * 60_000;
+    let start = now - (now - state.deadline) % period;
+    while (start + duration(next) <= now) {
+      start += duration(next);
+      next = nextPhase(next);
+    }
+    next.deadline = start + duration(next);
   }
+  return { ...next, notice: true };
+}
+
+// Expiration wins over late clicks aimed at the previous phase.
+export function transition(state, now, action, value) {
+  if (state.deadline && now >= state.deadline) return advance(state, now);
   switch (action) {
     case "start":
       if (state.deadline) return state;
       return { ...state, deadline: now + remaining(state, now), paused: 0, notice: false };
     case "pause":
       if (!state.deadline) return state;
-      return { ...state, paused: remaining(state, now), deadline: 0 };
+      return { ...state, paused: remaining(state, now), deadline: 0, notice: false };
     case "reset":
       return { ...state, deadline: 0, paused: 0, notice: false };
-    case "skip":
+    case "skip": {
       if (state.phase === "focus") return state;
-      return { ...afterBreak(state), notice: false };
+      const focus = { ...afterBreak(state), notice: false };
+      return state.auto && state.deadline ? transition(focus, now, "start") : focus;
+    }
     case "configure": {
       if (state.deadline || state.paused || !validMinutes(value?.minutes) || !validCycle(value.cycle)) return state;
-      const { minutes, cycle } = value;
+      const { minutes, cycle, auto = state.auto } = value;
+      if (typeof auto !== "boolean") return state;
       const count = Math.min(state.count, cycle);
       const phase = count === cycle ? "long" : state.phase === "focus" ? "focus" : "short";
-      const configured = { ...state, minutes, cycle, count, phase, notice: false };
+      const configured = { ...state, minutes, cycle, auto, count, phase, notice: false };
       return value.start ? transition(configured, now, "start") : configured;
     }
     case "notifications":

@@ -28,6 +28,7 @@ function read() {
 }
 
 function completion() {
+  if (state.auto && state.deadline) return names[state.phase] + " · " + state.minutes[state.phase] + " мин";
   if (state.phase === "focus") return "Перерыв окончен. Пора за работу.";
   return "Рабочих интервалов · " + state.count + " из " + state.cycle + ". " + names[state.phase] + ".";
 }
@@ -73,7 +74,7 @@ function render() {
   find("[data-reset]").hidden = !started;
   find("[data-skip]").hidden = state.phase === "focus";
   find("[data-phase]").textContent = names[state.phase];
-  find("[data-status]").textContent = state.paused ? "На паузе" : state.deadline ? "Идёт отсчёт" : "До старта";
+  find("[data-status]").textContent = state.paused ? "На паузе" : state.auto ? "Автопереход" : state.deadline ? "Идёт отсчёт" : "До старта";
   find("[data-cycle]").textContent = "Рабочих интервалов · " + state.count + " из " + state.cycle;
   if (segments.childElementCount !== state.cycle) {
     segments.replaceChildren(...Array.from({ length: state.cycle }, () => document.createElement("span")));
@@ -89,6 +90,7 @@ function render() {
   if (!details.open) {
     for (const key of Object.keys(names)) form.elements[key].value = state.minutes[key];
     form.elements.cycle.value = state.cycle;
+    form.elements.auto.checked = state.auto;
   }
   find("[data-durations]").textContent = Object.keys(names).map((key) => state.minutes[key]).join(" / ") + " мин";
   const denied = canNotify && Notification.permission === "denied";
@@ -129,9 +131,11 @@ function openTimer() {
 
 function configure(start) {
   if (!form.reportValidity()) return;
-  const { cycle, ...minutes } = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, Number(value)]));
+  const minutes = Object.fromEntries(Object.keys(names).map((key) => [key, form.elements[key].valueAsNumber]));
+  const cycle = form.elements.cycle.valueAsNumber;
+  const auto = form.elements.auto.checked;
   details.open = false;
-  update("configure", { cycle, minutes, start });
+  update("configure", { cycle, minutes, auto, start });
 }
 
 document.getElementById("pomodoro-menu").hidden = false;
