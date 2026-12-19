@@ -1,6 +1,8 @@
 package tgkeyboards
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 
 	"github.com/mymmrac/telego"
@@ -12,13 +14,22 @@ import (
 
 const tasksPerPage = 5
 
-func Tasks(tasks []*clients.Task, currentPage int) telego.InlineKeyboardMarkup {
+// TaskCallback binds a button to the displayed snapshot without putting note
+// text in Telegram callback data or traces. The encoded value fits in 64 bytes.
+func TaskCallback(date string, task *clients.Task) string {
+	snapshot := fmt.Sprintf("%q:%d:%q:%q:%d:%q", date, task.Index, task.ID, task.Text, task.State, task.Revision)
+	digest := sha256.Sum256([]byte(snapshot))
+	return "task:set:" + base64.RawURLEncoding.EncodeToString(digest[:])
+}
+
+func Tasks(date string, tasks []*clients.Task, currentPage int) telego.InlineKeyboardMarkup {
 	var rows [][]telego.InlineKeyboardButton
 
 	totalPages := (len(tasks) + tasksPerPage - 1) / tasksPerPage
 	if totalPages == 0 {
 		totalPages = 1
 	}
+	currentPage = max(0, min(currentPage, totalPages-1))
 	startIdx := currentPage * tasksPerPage
 	endIdx := startIdx + tasksPerPage
 	if endIdx > len(tasks) {
@@ -37,7 +48,7 @@ func Tasks(tasks []*clients.Task, currentPage int) telego.InlineKeyboardMarkup {
 		}
 		label := fmt.Sprintf("%s %s", icon, task.Text)
 		rows = append(rows, tu.InlineKeyboardRow(
-			tu.InlineKeyboardButton(label).WithCallbackData(fmt.Sprintf("task:toggle:%d", task.Index)),
+			tu.InlineKeyboardButton(label).WithCallbackData(TaskCallback(date, task)),
 		))
 	}
 

@@ -16,6 +16,8 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
+	grpccodes "google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/telegram/resources"
@@ -213,56 +215,22 @@ func (a *App) handleTaskAction(ctx context.Context, tgBot *telego.Bot, query *te
 	defer span.End()
 
 	switch parts[1] {
-	case "toggle":
-		if len(parts) < 3 {
-			return nil
-		}
-		idx, err := strconv.Atoi(parts[2])
-		if err != nil {
-			return fmt.Errorf("parse task index: %w", err)
-		}
+	case "toggle", "accept", "reject":
+		// Legacy callbacks contain only a mutable index.
+		return a.showTaskList(ctx, tgBot, query, userID, resources.TasksChanged)
+	case "set":
 		uc, err := a.State.GetContext(ctx, userID)
 		if err != nil {
 			return fmt.Errorf("get context: %w", err)
 		}
-		if ok, _ := a.Core.ToggleTask(ctx, uc.ActiveDate, idx); ok {
-			return a.showTasks(ctx, tgBot, query, userID)
-		}
-		go tgBot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: "❌ Ошибка при переключении задачи", ShowAlert: true})
-
-	case "accept":
-		if len(parts) < 3 {
-			return nil
-		}
-		idx, err := strconv.Atoi(parts[2])
+		changed, err := a.applyTaskButton(ctx, uc.ActiveDate, query.Data)
 		if err != nil {
-			return fmt.Errorf("parse task index: %w", err)
+			return fmt.Errorf("apply task button: %w", err)
 		}
-		uc, err := a.State.GetContext(ctx, userID)
-		if err != nil {
-			return fmt.Errorf("get context: %w", err)
+		if !changed {
+			return a.showTaskList(ctx, tgBot, query, userID, resources.TasksChanged)
 		}
-		if ok, _ := a.Core.SetTaskStatus(ctx, uc.ActiveDate, idx, pb.TaskState_TASK_STATE_COMPLETED); ok {
-			return a.showTasks(ctx, tgBot, query, userID)
-		}
-		go tgBot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: "❌ Ошибка при принятии задачи", ShowAlert: true})
-
-	case "reject":
-		if len(parts) < 3 {
-			return nil
-		}
-		idx, err := strconv.Atoi(parts[2])
-		if err != nil {
-			return fmt.Errorf("parse task index: %w", err)
-		}
-		uc, err := a.State.GetContext(ctx, userID)
-		if err != nil {
-			return fmt.Errorf("get context: %w", err)
-		}
-		if ok, _ := a.Core.SetTaskStatus(ctx, uc.ActiveDate, idx, pb.TaskState_TASK_STATE_INCOMPLETE); ok {
-			return a.showTasks(ctx, tgBot, query, userID)
-		}
-		go tgBot.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: "❌ Ошибка при отклонении задачи", ShowAlert: true})
+		return a.showTasks(ctx, tgBot, query, userID)
 
 	case "add":
 		a.updateState(ctx, userID, func(u *tgstates.UserContext) { u.State = tgstates.StateWaitingNewTask })
@@ -524,7 +492,48 @@ func (a *App) showMainMenu(ctx context.Context, tgBot *telego.Bot, query *telego
 	return replyToCallback(ctx, tgBot, query, resources.MainMenuPrompt(uc.ActiveDate), &kb)
 }
 
+func (a *App) applyTaskButton(ctx context.Context, date, callback string) (bool, error) {
+	service, ok := a.Core.(clients.CheckedTaskService)
+	if !ok {
+		return false, errors.New("checked task writes unavailable")
+	}
+	tasks, err := a.Core.GetTasks(ctx, date)
+	if err != nil {
+		return false, err
+	}
+	for _, task := range tasks {
+		if tgkeyboards.TaskCallback(date, task) != callback {
+			continue
+		}
+		if task.ID == "" && task.Revision == "" {
+			return false, nil
+		}
+		var next pb.TaskState
+		switch task.State {
+		case pb.TaskState_TASK_STATE_PENDING:
+			next = pb.TaskState_TASK_STATE_COMPLETED
+		case pb.TaskState_TASK_STATE_COMPLETED:
+			next = pb.TaskState_TASK_STATE_INCOMPLETE
+		case pb.TaskState_TASK_STATE_INCOMPLETE:
+			next = pb.TaskState_TASK_STATE_PENDING
+		default:
+			return false, nil
+		}
+		changed, err := service.SetCheckedTask(ctx, date, task.Index, task.Text, task.ID, task.Revision, next)
+		switch status.Code(err) {
+		case grpccodes.Aborted, grpccodes.FailedPrecondition, grpccodes.NotFound:
+			return false, nil
+		}
+		return changed, err
+	}
+	return false, nil
+}
+
 func (a *App) showTasks(ctx context.Context, tgBot *telego.Bot, query *telego.CallbackQuery, userID int64) error {
+	return a.showTaskList(ctx, tgBot, query, userID, "")
+}
+
+func (a *App) showTaskList(ctx context.Context, tgBot *telego.Bot, query *telego.CallbackQuery, userID int64, notice string) error {
 	ctx, span := telemetry.StartSpan(ctx)
 	defer span.End()
 
@@ -536,10 +545,11 @@ func (a *App) showTasks(ctx context.Context, tgBot *telego.Bot, query *telego.Ca
 	if err != nil {
 		return fmt.Errorf("get tasks: %w", err)
 	}
-	kb := tgkeyboards.Tasks(tasks, uc.TaskPage)
+	kb := tgkeyboards.Tasks(uc.ActiveDate, tasks, uc.TaskPage)
 	var text tgfmt.HTML
 
 	header := tgfmt.Join(
+		tgfmt.Escape(notice),
 		tgfmt.Escape("✅ Задачи на "),
 		tgfmt.Code(tgfmt.Escape(uc.ActiveDate)),
 		tgfmt.Escape(":\n\n"),

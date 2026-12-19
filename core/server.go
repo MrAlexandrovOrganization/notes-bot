@@ -260,7 +260,7 @@ func (s *NotesServer) GetTasks(ctx context.Context, req *pb.DateRequest) (resp *
 	for i, t := range rawTasks {
 		tasks[i] = taskProto(t)
 	}
-	return &pb.TasksResponse{Tasks: tasks}, nil
+	return &pb.TasksResponse{Tasks: tasks, ContentHash: taskContentHash([]byte(taskidentity.Visible(content)))}, nil
 }
 
 func taskProto(task features.Task) *pb.Task {

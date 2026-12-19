@@ -3,6 +3,8 @@ package views
 import "strconv"
 
 type TaskData struct {
+	ID string
+	Revision string
 	Index  int
 	Text   string
 	Status string
@@ -87,6 +89,8 @@ templ taskRow(date string, task TaskData) {
 		<form method="post" action={ templ.URL(taskURL(task.Index, taskToggleAction(task))) } hx-post={ taskURL(task.Index, taskToggleAction(task)) } hx-select="main" hx-target="main" hx-swap="outerHTML">
 			<input type="hidden" name="date" value={ date }/>
 			<input type="hidden" name="task_text" value={ task.Text }/>
+			<input type="hidden" name="task_id" value={ task.ID }/>
+			<input type="hidden" name="content_hash" value={ task.Revision }/>
 			<button type="submit" class="notes-task-toggle" aria-label={ taskButtonLabel(task) }>
 				<span class="notes-task-mark" aria-hidden="true">
 					if task.Status == "completed" {
@@ -119,6 +123,8 @@ templ taskAction(date string, task TaskData, action, label string) {
 	<form method="post" action={ templ.URL(taskURL(task.Index, action)) } hx-post={ taskURL(task.Index, action) } hx-select="main" hx-target="main" hx-swap="outerHTML">
 		<input type="hidden" name="date" value={ date }/>
 		<input type="hidden" name="task_text" value={ task.Text }/>
+		<input type="hidden" name="task_id" value={ task.ID }/>
+		<input type="hidden" name="content_hash" value={ task.Revision }/>
 		<button class="notes-secondary" type="submit">{ label }</button>
 	</form>
 }

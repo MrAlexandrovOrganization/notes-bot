@@ -192,6 +192,10 @@ func markTask(content string, t features.Task, id string, revision uint64, event
 	return strings.Join(lines, "\n")
 }
 func (r *realTaskStore) changeTrackedTask(ctx context.Context, date string, index int, taskID string, target *features.TaskState) error {
+	return r.changeSelectedTask(ctx, date, index, taskID, target, nil)
+}
+
+func (r *realTaskStore) changeSelectedTask(ctx context.Context, date string, index int, taskID string, target *features.TaskState, selection *taskSelection) error {
 	path, err := dailyNotePath(ctx, date)
 	if err != nil {
 		return err
@@ -228,6 +232,13 @@ func (r *realTaskStore) changeTrackedTask(ctx context.Context, date string, inde
 		return errTaskIndex
 	}
 	task := tasks[index]
+	// Compare the same snapshot used for the write, under the diary lock.
+	if selection != nil && taskID == "" && (task.ID != "" || task.Text != selection.text) {
+		return status.Error(codes.FailedPrecondition, "task changed")
+	}
+	if selection != nil && selection.hash != "" && taskContentHash([]byte(taskidentity.Visible(string(content)))) != selection.hash {
+		return status.Error(codes.FailedPrecondition, "task changed")
+	}
 	next := features.TaskStatePending
 	if target != nil {
 		next = *target

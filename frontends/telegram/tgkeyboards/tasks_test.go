@@ -20,7 +20,7 @@ func makeTasks(n int) []*clients.Task {
 }
 
 func TestTasks_Empty(t *testing.T) {
-	kb := Tasks(nil, 0)
+	kb := Tasks("15-Dec-2026", nil, 0)
 	rows := kb.InlineKeyboard
 	require.GreaterOrEqual(t, len(rows), 2)
 	found := false
@@ -35,7 +35,7 @@ func TestTasks_Empty(t *testing.T) {
 }
 
 func TestTasks_FewTasks_NoPagination(t *testing.T) {
-	kb := Tasks(makeTasks(3), 0)
+	kb := Tasks("15-Dec-2026", makeTasks(3), 0)
 	rows := kb.InlineKeyboard
 	// 3 task rows + add row + back row = 5 rows
 	assert.Equal(t, 5, len(rows))
@@ -45,10 +45,10 @@ func TestTasks_PendingTask_ShowsQuestionMark(t *testing.T) {
 	tasks := []*clients.Task{
 		{Text: "Buy milk", Index: 2, State: pb.TaskState_TASK_STATE_PENDING},
 	}
-	kb := Tasks(tasks, 0)
+	kb := Tasks("15-Dec-2026", tasks, 0)
 	btn := kb.InlineKeyboard[0][0]
 	require.NotEmpty(t, btn.CallbackData)
-	assert.Equal(t, "task:toggle:2", btn.CallbackData)
+	assert.Equal(t, TaskCallback("15-Dec-2026", tasks[0]), btn.CallbackData)
 	assert.Contains(t, btn.Text, "Buy milk")
 	assert.Contains(t, btn.Text, "❓")
 }
@@ -57,7 +57,7 @@ func TestTasks_CompletedTask_ShowsCheckmark(t *testing.T) {
 	tasks := []*clients.Task{
 		{Text: "Done task", Index: 0, State: pb.TaskState_TASK_STATE_COMPLETED},
 	}
-	kb := Tasks(tasks, 0)
+	kb := Tasks("15-Dec-2026", tasks, 0)
 	btn := kb.InlineKeyboard[0][0]
 	assert.Contains(t, btn.Text, "✅")
 }
@@ -66,13 +66,13 @@ func TestTasks_RejectedTask_ShowsX(t *testing.T) {
 	tasks := []*clients.Task{
 		{Text: "Rejected task", Index: 0, State: pb.TaskState_TASK_STATE_INCOMPLETE},
 	}
-	kb := Tasks(tasks, 0)
+	kb := Tasks("15-Dec-2026", tasks, 0)
 	btn := kb.InlineKeyboard[0][0]
 	assert.Contains(t, btn.Text, "❌")
 }
 
 func TestTasks_Pagination_FirstPage(t *testing.T) {
-	kb := Tasks(makeTasks(7), 0)
+	kb := Tasks("15-Dec-2026", makeTasks(7), 0)
 	rows := kb.InlineKeyboard
 	// 5 task rows + add row + pagination row + back row = 8 rows
 	assert.Equal(t, 8, len(rows))
@@ -94,7 +94,7 @@ func TestTasks_Pagination_FirstPage(t *testing.T) {
 }
 
 func TestTasks_Pagination_LastPage(t *testing.T) {
-	kb := Tasks(makeTasks(7), 1)
+	kb := Tasks("15-Dec-2026", makeTasks(7), 1)
 	rows := kb.InlineKeyboard
 	// 2 task rows + add row + pagination row + back row = 5 rows
 	assert.Equal(t, 5, len(rows))
@@ -109,7 +109,7 @@ func TestTasks_Pagination_LastPage(t *testing.T) {
 }
 
 func TestTasks_BackButtonCallback(t *testing.T) {
-	kb := Tasks(nil, 0)
+	kb := Tasks("15-Dec-2026", nil, 0)
 	lastRow := kb.InlineKeyboard[len(kb.InlineKeyboard)-1]
 	require.Len(t, lastRow, 1)
 	require.NotEmpty(t, lastRow[0].CallbackData)
@@ -123,4 +123,17 @@ func TestTaskAdd_CancelButton(t *testing.T) {
 	require.NotEmpty(t, kb.InlineKeyboard[0][0].CallbackData)
 	assert.Equal(t, "task:cancel", kb.InlineKeyboard[0][0].CallbackData)
 	assert.Equal(t, "task:cancel", kb.InlineKeyboard[1][0].CallbackData)
+}
+
+func TestTasksStalePage(t *testing.T) {
+	for _, n := range []int{0, 4, 5, 6} {
+		tasks := makeTasks(n)
+		for _, page := range []int{-1, 1, 10000000} {
+			expected := 0
+			if n > 5 && page > 0 {
+				expected = 1
+			}
+			require.Equal(t, Tasks("15-Dec-2026", tasks, expected), Tasks("15-Dec-2026", tasks, page))
+		}
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.uber.org/zap"
+	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/web/views"
 	"notes-bot/internal/applog"
 	pb "notes-bot/proto/notes"
@@ -39,9 +40,10 @@ type dayViewData struct {
 }
 
 type taskView struct {
-	Index int
-	Text  string
-	State pb.TaskState
+	ID, Revision string
+	Index        int
+	Text         string
+	State        pb.TaskState
 }
 
 func (a *App) loadDayView(ctx context.Context, date string) (*dayViewData, error) {
@@ -73,7 +75,7 @@ func (a *App) loadDayView(ctx context.Context, date string) (*dayViewData, error
 			return err
 		}
 		for _, t := range tasks {
-			data.Tasks = append(data.Tasks, &taskView{Index: t.Index, Text: t.Text, State: t.State})
+			data.Tasks = append(data.Tasks, &taskView{ID: t.ID, Revision: t.Revision, Index: t.Index, Text: t.Text, State: t.State})
 		}
 		return nil
 	})
@@ -117,7 +119,7 @@ func viewDayData(d *dayViewData) views.DayData {
 		default:
 			status = "pending"
 		}
-		tasks[i] = views.TaskData{Index: t.Index, Text: t.Text, Status: status}
+		tasks[i] = views.TaskData{ID: t.ID, Revision: t.Revision, Index: t.Index, Text: t.Text, Status: status}
 	}
 	day, _ := parseAutomationDate(d.Date)
 	return views.DayData{
@@ -283,25 +285,11 @@ func (a *App) handleDayTaskState(w http.ResponseWriter, r *http.Request, state p
 	}
 	ctx := r.Context()
 	date := r.PostFormValue("date")
-	if r.PostForm.Has("task_text") {
-		tasks, err := a.Core.GetTasks(ctx, date)
-		if err != nil {
-			a.serverError(w, r, err)
-			return
-		}
-		found := false
-		for _, task := range tasks {
-			if task.Index == index && task.Text == r.PostForm.Get("task_text") {
-				found = true
-				break
-			}
-		}
-		if !found {
+	if _, err := a.setSelectedTask(ctx, date, index, r.PostFormValue("task_text"), r.PostFormValue("task_id"), r.PostFormValue("content_hash"), state); err != nil {
+		if status.Code(err) == codes.FailedPrecondition {
 			a.formError(w, r, "Задача изменилась. Обновите страницу и попробуйте снова.")
 			return
 		}
-	}
-	if _, err := a.Core.SetTaskStatus(ctx, date, index, state); err != nil {
 		a.serverError(w, r, err)
 		return
 	}
@@ -374,4 +362,32 @@ func (a *App) formError(w http.ResponseWriter, r *http.Request, message string) 
 		return
 	}
 	http.Error(w, message, http.StatusUnprocessableEntity)
+}
+
+// Older clients send only a position and text. Reject ambiguous matches and
+// bind the write to the snapshot even if another device edits the day meanwhile.
+func (a *App) setSelectedTask(ctx context.Context, date string, index int, text, id, hash string, state pb.TaskState) (bool, error) {
+	if id == "" && hash == "" {
+		tasks, err := a.Core.GetTasks(ctx, date)
+		if err != nil {
+			return false, err
+		}
+		matches := 0
+		for _, task := range tasks {
+			if task.Text == text {
+				matches++
+				if task.Index == index {
+					id, hash = task.ID, task.Revision
+				}
+			}
+		}
+		if matches != 1 || (id == "" && hash == "") {
+			return false, status.Error(codes.FailedPrecondition, "task changed")
+		}
+	}
+	service, ok := a.Core.(clients.CheckedTaskService)
+	if !ok {
+		return false, status.Error(codes.Unimplemented, "checked updates unavailable")
+	}
+	return service.SetCheckedTask(ctx, date, index, text, id, hash, state)
 }

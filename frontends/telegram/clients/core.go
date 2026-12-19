@@ -14,6 +14,7 @@ import (
 )
 
 type Task struct {
+	Revision          string `json:"-"`
 	ID                string
 	Text              string
 	State             pb.TaskState
@@ -100,6 +101,7 @@ func (c *CoreClient) GetTasks(ctx context.Context, date string) ([]*Task, error)
 	tasks := make([]*Task, len(resp.Tasks))
 	for i, t := range resp.Tasks {
 		tasks[i] = taskFromProto(t)
+		tasks[i].Revision = resp.GetContentHash()
 	}
 	return tasks, nil
 }

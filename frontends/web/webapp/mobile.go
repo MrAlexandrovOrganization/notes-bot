@@ -382,6 +382,8 @@ func (a *App) mobileRating(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) mobileTask(w http.ResponseWriter, r *http.Request) {
 	var request struct {
+		ID    string `json:"task_id"`
+		Hash  string `json:"content_hash"`
 		Date  string `json:"date"`
 		Index int    `json:"index"`
 		State int    `json:"state"`
@@ -394,24 +396,7 @@ func (a *App) mobileTask(w http.ResponseWriter, r *http.Request) {
 		mobileError(w, 400)
 		return
 	}
-	// Task indices are positional: refuse an outdated selection. This endpoint
-	// is online-only; durable additions use the idempotent append endpoint.
-	tasks, err := a.Core.GetTasks(r.Context(), request.Date)
-	if err != nil {
-		mobileFailure(w, err)
-		return
-	}
-	found := false
-	for _, task := range tasks {
-		if task.Index == request.Index && task.Text == request.Text {
-			found = true
-		}
-	}
-	if !found {
-		mobileError(w, http.StatusConflict)
-		return
-	}
-	stored, err := a.Core.SetTaskStatus(r.Context(), request.Date, request.Index, notespb.TaskState(request.State))
+	stored, err := a.setSelectedTask(r.Context(), request.Date, request.Index, request.Text, request.ID, request.Hash, notespb.TaskState(request.State))
 	if err != nil {
 		mobileFailure(w, err)
 		return

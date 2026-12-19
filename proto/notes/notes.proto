@@ -14,6 +14,8 @@ service NotesService {
   rpc GetNote(DateRequest) returns (NoteResponse);
   rpc GetRating(DateRequest) returns (RatingResponse);
   rpc UpdateRating(UpdateRatingRequest) returns (SuccessResponse);
+  // Separate method so an older server cannot ignore the selection guard.
+  rpc SetCheckedTask(SetTaskStatusRequest) returns (SuccessResponse);
   rpc GetTasks(DateRequest) returns (TasksResponse);
   rpc ToggleTask(ToggleTaskRequest) returns (SuccessResponse);
   rpc SetTaskStatus(SetTaskStatusRequest) returns (SuccessResponse);
@@ -119,6 +121,7 @@ message Task {
 
 message TasksResponse {
   repeated Task tasks = 1;
+  string content_hash = 2;
 }
 
 message ToggleTaskRequest {
@@ -132,6 +135,8 @@ message SetTaskStatusRequest {
   TaskStatus status = 3;
   // When set, resolves the task by permanent ID, regardless of its index.
   string task_id = 4;
+  string expected_text = 5;
+  string expected_content_hash = 6;
 }
 
 message DeleteTaskRequest {
