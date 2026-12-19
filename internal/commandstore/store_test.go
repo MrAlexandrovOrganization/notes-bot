@@ -57,6 +57,12 @@ func TestPostgresCommandDecisions(t *testing.T) {
 	require.Error(t, s.CheckSchema(ctx))
 	require.NoError(t, s.Migrate(ctx))
 	require.NoError(t, s.CheckSchema(ctx))
+	preview := uuid.NewString()
+	candidate := commanddraft.Draft{Kind: "complete_task", Date: "2027-01-01", Selection: "key", Candidates: []commanddraft.Candidate{{Key: "key", Title: "Купить хлеб", Index: 3, Revision: "original"}}}
+	require.NoError(t, s.Create(ctx, preview, "закрой задачу про хлеб", nil, candidate))
+	saved, err := s.Proposal(ctx, preview)
+	require.NoError(t, err)
+	require.Equal(t, candidate, saved)
 	id := uuid.NewString()
 	proposed := commanddraft.Draft{Kind: "task", Date: "2027-01-01", Title: "хлеб"}
 	final := proposed

@@ -94,3 +94,16 @@ func (s Store) Finish(ctx context.Context, id string, ok bool) error {
 	}
 	return err
 }
+
+//go:embed sql/proposal.sql
+var proposal string
+
+// Proposal is immutable. A decision can only select a task shown in this preview.
+func (s Store) Proposal(ctx context.Context, id string) (commanddraft.Draft, error) {
+	var d commanddraft.Draft
+	err := s.Pool.QueryRow(ctx, proposal, id).Scan(&d)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, ErrNotFound
+	}
+	return d, err
+}

@@ -17,6 +17,7 @@ import (
 )
 
 type commandStore interface {
+	Proposal(context.Context, string) (commanddraft.Draft, error)
 	Create(context.Context, string, string, []byte, commanddraft.Draft) error
 	Decide(context.Context, string, bool, commanddraft.Draft) (string, error)
 	Finish(context.Context, string, bool) error
@@ -66,7 +67,13 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 		}
 		now := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours)
 		draft := commanddraft.Parse(input.Text, now)
-		if draft.Kind == "unknown" && a.CommandModel != nil {
+		if draft.Kind == "complete_task" {
+			if err := a.findCommandTasks(r.Context(), &draft, now); err != nil {
+				mobileFailure(w, err)
+				return
+			}
+		}
+		if draft.Kind == "unknown" && draft.Recognizer == "" && a.CommandModel != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 			suggestion, err := a.CommandModel.Command(ctx, input.Text, now)
 			cancel()
@@ -103,10 +110,27 @@ func (a *App) commandDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	d := decision.Draft
 	accept := *decision.Accept
-	var apply func(context.Context) bool
+	var apply func(context.Context) (bool, error)
 	if accept {
-		d.Title = strings.TrimSpace(d.Title)
-		apply = a.prepareCommand(id, d)
+		if d.Candidates != nil {
+			mobileError(w, 400)
+			return
+		}
+		if d.Kind == "complete_task" {
+			var err error
+			apply, err = a.prepareCompletion(r.Context(), id, d)
+			if errors.Is(err, commandstore.ErrNotFound) {
+				mobileError(w, 404)
+				return
+			}
+			if err != nil {
+				mobileFailure(w, err)
+				return
+			}
+		} else if d.Selection == "" {
+			d.Title = strings.TrimSpace(d.Title)
+			apply = a.prepareCommand(id, d)
+		}
 		if apply == nil {
 			mobileError(w, 400)
 			return
@@ -125,12 +149,17 @@ func (a *App) commandDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	if state == "claimed" && accept {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
-		ok := apply(ctx)
+		ok, applyErr := apply(ctx)
+		ok = ok && applyErr == nil
 		cancel()
 		finish, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer stop()
-		if err := a.Commands.Finish(finish, id, ok); err != nil || !ok {
+		if err := a.Commands.Finish(finish, id, ok); err != nil {
 			mobileError(w, 503)
+			return
+		}
+		if !ok {
+			mobileFailure(w, applyErr)
 			return
 		}
 		state = "applied"
@@ -143,7 +172,7 @@ func (a *App) commandDecision(w http.ResponseWriter, r *http.Request) {
 }
 
 // Validate all edits before claiming the preview. Only the claim winner runs the closure.
-func (a *App) prepareCommand(id string, d commanddraft.Draft) func(context.Context) bool {
+func (a *App) prepareCommand(id string, d commanddraft.Draft) func(context.Context) (bool, error) {
 	if d.Title == "" || strings.ContainsAny(d.Title, "\r\n\x00") || utf8.RuneCountInString(d.Title) > 500 {
 		return nil
 	}
@@ -158,12 +187,11 @@ func (a *App) prepareCommand(id string, d commanddraft.Draft) func(context.Conte
 			return nil
 		}
 		date := day.Format("02-Jan-2006")
-		return func(ctx context.Context) bool {
+		return func(ctx context.Context) (bool, error) {
 			if _, err := a.Core.EnsureNote(ctx, date); err != nil {
-				return false
+				return false, err
 			}
-			saved, err := core.AddTaskOnce(ctx, date, d.Title, "mobile-task:"+id)
-			return err == nil && saved
+			return core.AddTaskOnce(ctx, date, d.Title, "mobile-task:"+id)
 		}
 	case "reminder":
 		now := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours)
@@ -175,9 +203,9 @@ func (a *App) prepareCommand(id string, d commanddraft.Draft) func(context.Conte
 		if err != nil {
 			return nil
 		}
-		return func(ctx context.Context) bool {
+		return func(ctx context.Context) (bool, error) {
 			_, err := a.Notifications.CreateReminder(ctx, a.Cfg.RootID, d.Title, "once", params, false)
-			return err == nil
+			return err == nil, err
 		}
 	}
 	return nil

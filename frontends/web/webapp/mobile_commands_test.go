@@ -159,3 +159,10 @@ func TestMobileCommandVoicePreview(t *testing.T) {
 	require.Equal(t, "reminder", store.proposed.Kind)
 	require.Equal(t, "09:30", store.proposed.Time)
 }
+
+func (s *fakeCommandStore) Proposal(_ context.Context, id string) (commanddraft.Draft, error) {
+	if s.id != id {
+		return commanddraft.Draft{}, commandstore.ErrNotFound
+	}
+	return s.proposed, nil
+}
