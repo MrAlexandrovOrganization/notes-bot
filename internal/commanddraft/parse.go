@@ -23,8 +23,6 @@ var (
 	reminderPrefix = regexp.MustCompile(`(?i)^(напомни( мне)?|(создай|добавь|поставь) (напоминание|уведомление))([ ,:–—]|$)`)
 	taskPrefix     = regexp.MustCompile(`(?i)^((создай|добавь|поставь) (мне )?задачу|запиши в дела|задача)([ ,:–—]|$)`)
 	dayToken       = regexp.MustCompile(`(?i)(^|[ ,])(на )?(завтра|сегодня)([ ,]|$)`)
-	spokenClock    = regexp.MustCompile(`(?i)(^|[ ,])(в|на) ([0-9]{1,2})\.([0-9]{2})([ ,.]|$)`)
-	clockToken     = regexp.MustCompile(`(?i)(^|[ ,])(в |на )?([0-9]{1,2}:[0-9]{2})([ ,.]|$)`)
 	offsetToken    = regexp.MustCompile(`(?i)(^|[ ,])через ([0-9]{1,5}) минут(у|ы)?([ ,]|$)`)
 	unsupported    = regexp.MustCompile(`(?i)(^|[^\pL\pN])(не|через|послезавтра|напомни|создай|добавь|поставь|ежедневно)([^\pL\pN]|$)`)
 )
@@ -61,33 +59,28 @@ func Parse(text string, now time.Time) Draft {
 		rest = clean(rest[:loc[0]] + " " + rest[loc[1]:])
 		return match
 	}
-	if draft.Kind == "reminder" {
-		// Whisper can render a spoken clock as "в 9.30". Keep bare decimal numbers intact.
-		rest = spokenClock.ReplaceAllString(rest, "${1}${2} ${3}:${4}${5}")
-	}
 	day := take(dayToken)
 	if strings.Contains(strings.ToLower(day), "завтра") {
 		draft.Date = now.AddDate(0, 0, 1).Format(time.DateOnly)
 	}
+	if draft.Kind == "reminder" {
+		var ok bool
+		rest, draft.Time, ok = reminderClock(rest, day != "")
+		if !ok {
+			return unknown
+		}
+	}
 	if offset := take(offsetToken); offset != "" {
 		minutes, err := strconv.Atoi(offsetToken.FindStringSubmatch(offset)[2])
-		if err != nil || minutes < 1 || day != "" || draft.Kind != "reminder" {
+		if err != nil || minutes < 1 || draft.Time != "" || day != "" || draft.Kind != "reminder" {
 			return unknown
 		}
 		target := now.Add(time.Duration(minutes) * time.Minute)
 		draft.Date = target.Format(time.DateOnly)
 		draft.Time = target.Format("15:04")
-	} else if draft.Kind == "reminder" {
-		if clock := take(clockToken); clock != "" {
-			value, err := time.Parse("15:04", clockToken.FindStringSubmatch(clock)[3])
-			if err != nil {
-				return unknown
-			}
-			draft.Time = value.Format("15:04")
-		}
 	}
 	// Tasks have no separate time field. Keep a clock in their title.
-	if unsupported.MatchString(rest) || dayToken.MatchString(rest) || (draft.Kind == "reminder" && clockToken.MatchString(rest)) {
+	if unsupported.MatchString(rest) || dayToken.MatchString(rest) {
 		return unknown
 	}
 	draft.Title = rest
