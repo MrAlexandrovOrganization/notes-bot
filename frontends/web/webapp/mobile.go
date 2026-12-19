@@ -52,6 +52,8 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected.HandleFunc("POST /mobile/v1/append", a.mobileAppend)
 	protected.HandleFunc("POST /mobile/v1/task/add", a.mobileAddTask)
 	protected.HandleFunc("POST /mobile/v1/task/delete", a.mobileDeleteTask)
+	protected.HandleFunc("POST /mobile/v1/task/edit", a.mobileModifyTask)
+	protected.HandleFunc("POST /mobile/v1/task/move", a.mobileModifyTask)
 	protected.HandleFunc("POST /mobile/v1/rating", a.mobileRating)
 	protected.HandleFunc("POST /mobile/v1/task", a.mobileTask)
 	protected.HandleFunc("GET /mobile/v1/search", a.mobileSearch)

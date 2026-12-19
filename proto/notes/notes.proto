@@ -19,6 +19,7 @@ service NotesService {
   rpc GetTasks(DateRequest) returns (TasksResponse);
   rpc ToggleTask(ToggleTaskRequest) returns (SuccessResponse);
   rpc SetTaskStatus(SetTaskStatusRequest) returns (SuccessResponse);
+  rpc ModifyTask(ModifyTaskRequest) returns (SuccessResponse);
   rpc DeleteTask(DeleteTaskRequest) returns (SuccessResponse);
   rpc TrackTask(TrackTaskRequest) returns (TaskResponse);
   rpc AddTask(AddTaskRequest) returns (SuccessResponse);
@@ -137,6 +138,15 @@ message SetTaskStatusRequest {
   string task_id = 4;
   string expected_text = 5;
   string expected_content_hash = 6;
+}
+
+message ModifyTaskRequest {
+  DeleteTaskRequest selection = 1;
+  oneof change {
+    string new_text = 2;
+    // Final zero-based task index in the flattened list, including descendants.
+    int32 destination = 3;
+  }
 }
 
 message DeleteTaskRequest {

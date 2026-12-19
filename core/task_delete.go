@@ -29,6 +29,17 @@ func (s *NotesServer) DeleteTask(ctx context.Context, req *pb.DeleteTaskRequest)
 }
 
 func (r *realTaskStore) DeleteTask(ctx context.Context, date string, index int, expected, id, hash string) error {
+	return r.rewriteTask(ctx, &pb.DeleteTaskRequest{Date: date, TaskIndex: int32(index), ExpectedText: expected, TaskId: id, ExpectedContentHash: hash}, func(lines []string, tasks []features.Task, index int) error {
+		lines[tasks[index].LineNumber-1] = ""
+		return nil
+	})
+}
+
+type taskRewrite func([]string, []features.Task, int) error
+
+func (r *realTaskStore) rewriteTask(ctx context.Context, selection *pb.DeleteTaskRequest, rewrite taskRewrite) error {
+	date, index := selection.Date, int(selection.TaskIndex)
+	hash, expected, id := selection.ExpectedContentHash, selection.ExpectedText, selection.TaskId
 	path, err := dailyNotePath(ctx, date)
 	if err != nil {
 		return status.Error(codes.InvalidArgument, "invalid date")
@@ -63,9 +74,18 @@ func (r *realTaskStore) DeleteTask(ctx context.Context, date string, index int, 
 	if task.LineNumber < 1 || task.LineNumber > len(lines) {
 		return status.Error(codes.FailedPrecondition, "task changed")
 	}
-	updated := strings.Join(append(lines[:task.LineNumber-1], lines[task.LineNumber:]...), "")
+	if err := rewrite(lines, tasks, index); err != nil {
+		return err
+	}
+	updated := strings.Join(lines, "")
+	if len(updated) > markdownLimit {
+		return status.Error(codes.InvalidArgument, "note too large")
+	}
+	if updated == content.Content {
+		return nil
+	}
 	if err := writeFileAtomic(path, []byte(updated), mode.Perm()); err != nil {
-		return status.Error(codes.Internal, "unable to delete task")
+		return status.Error(codes.Internal, "unable to save task")
 	}
 	return nil
 }
