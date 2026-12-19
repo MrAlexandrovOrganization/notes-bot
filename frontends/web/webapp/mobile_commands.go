@@ -13,6 +13,7 @@ import (
 	"notes-bot/frontends/web/views"
 	"notes-bot/internal/commanddraft"
 	"notes-bot/internal/commandstore"
+	"notes-bot/internal/taskidentity"
 	"notes-bot/internal/timeutil"
 )
 
@@ -83,6 +84,11 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 			cancel()
 			if err == nil {
 				draft = suggestion
+				if draft.Kind == "reminder" {
+					_, linked := commanddraft.ReminderInput(input.Text)
+					draft.Title, _ = commanddraft.ReminderInput(draft.Title)
+					draft.CreateTask = &linked
+				}
 			}
 		}
 		id := uuid.NewString()
@@ -90,7 +96,7 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 			mobileError(w, 503)
 			return
 		}
-		mobileJSON(w, 200, map[string]any{"id": id, "text": input.Text, "draft": draft, "offset": a.Cfg.TimezoneOffsetHours})
+		mobileJSON(w, 200, map[string]any{"supports_create_task": true, "id": id, "text": input.Text, "draft": draft, "offset": a.Cfg.TimezoneOffsetHours})
 	})
 	mux.HandleFunc("POST /mobile/v1/commands/{id}/decision", a.commandDecision)
 }
@@ -116,7 +122,7 @@ func (a *App) commandDecision(w http.ResponseWriter, r *http.Request) {
 	accept := *decision.Accept
 	var apply func(context.Context) (bool, error)
 	if accept {
-		if d.Candidates != nil {
+		if d.Candidates != nil || (d.Kind != "reminder" && d.CreateTask != nil) {
 			mobileError(w, 400)
 			return
 		}
@@ -198,6 +204,11 @@ func (a *App) prepareCommand(id string, d commanddraft.Draft) func(context.Conte
 			return core.AddTaskOnce(ctx, date, d.Title, "mobile-task:"+id)
 		}
 	case "reminder":
+		// Older clients explicitly promise a reminder without a task.
+		linked := d.CreateTask != nil && *d.CreateTask
+		if linked && !taskidentity.ValidTitle(d.Title) {
+			return nil
+		}
 		now := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours)
 		at, err := time.ParseInLocation("2006-01-02 15:04", d.Date+" "+d.Time, now.Location())
 		if err != nil || !at.After(now) || a.Notifications == nil {
@@ -208,8 +219,8 @@ func (a *App) prepareCommand(id string, d commanddraft.Draft) func(context.Conte
 			return nil
 		}
 		return func(ctx context.Context) (bool, error) {
-			_, err := a.Notifications.CreateReminder(ctx, a.Cfg.RootID, d.Title, "once", params, false)
-			return err == nil, err
+			created, err := a.Notifications.CreateReminder(ctx, a.Cfg.RootID, d.Title, "once", params, linked)
+			return created != nil && err == nil, err
 		}
 	}
 	return nil

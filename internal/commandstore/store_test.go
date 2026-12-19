@@ -112,4 +112,17 @@ func TestPostgresCommandDecisions(t *testing.T) {
 	check(failed, true, final, "claimed")
 	require.NoError(t, s.Finish(ctx, failed, false))
 	check(failed, true, final, "failed")
+	reminder := uuid.NewString()
+	on, off := true, false
+	suggestion := commanddraft.Draft{Kind: "reminder", Date: "2099-01-01", Time: "12:00", Title: "хлеб", CreateTask: &on}
+	require.NoError(t, s.Create(ctx, reminder, "напомни про хлеб", nil, suggestion))
+	changed := suggestion
+	changed.CreateTask = &off
+	check(reminder, true, changed, "claimed")
+	require.NoError(t, s.Finish(ctx, reminder, true))
+	check(reminder, true, changed, "applied")
+	check(reminder, true, suggestion, "conflict")
+	original, err := s.Proposal(ctx, reminder)
+	require.NoError(t, err)
+	require.Equal(t, suggestion, original)
 }

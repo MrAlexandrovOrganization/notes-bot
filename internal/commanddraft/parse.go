@@ -10,6 +10,7 @@ import (
 
 // Draft contains local calendar values. An empty Time requires manual selection for reminders.
 type Draft struct {
+	CreateTask *bool       `json:"create_task,omitempty"`
 	Candidates []Candidate `json:"candidates,omitempty"`
 	Selection  string      `json:"selection,omitempty"`
 	Recognizer string      `json:"-"`
@@ -40,10 +41,12 @@ func Parse(text string, now time.Time) Draft {
 	}
 	draft := unknown
 	rest := source
+	reminder, linked := ReminderInput(source)
 	switch {
-	case reminderPrefix.MatchString(source):
+	case reminderPrefix.MatchString(reminder):
+		draft.CreateTask = &linked
 		draft.Kind = "reminder"
-		rest = clean(reminderPrefix.ReplaceAllString(source, ""))
+		rest = clean(reminderPrefix.ReplaceAllString(reminder, ""))
 	case taskPrefix.MatchString(source):
 		draft.Kind = "task"
 		rest = clean(taskPrefix.ReplaceAllString(source, ""))

@@ -158,6 +158,8 @@ func TestMobileCommandVoicePreview(t *testing.T) {
 	require.Equal(t, "pending", store.state)
 	require.Equal(t, "reminder", store.proposed.Kind)
 	require.Equal(t, "09:30", store.proposed.Time)
+	require.NotNil(t, store.proposed.CreateTask)
+	require.True(t, *store.proposed.CreateTask)
 }
 
 func (s *fakeCommandStore) Proposal(_ context.Context, id string) (commanddraft.Draft, error) {
@@ -165,4 +167,49 @@ func (s *fakeCommandStore) Proposal(_ context.Context, id string) (commanddraft.
 		return commanddraft.Draft{}, commandstore.ErrNotFound
 	}
 	return s.proposed, nil
+}
+
+func TestReminderTaskChoice(t *testing.T) {
+	for _, tc := range []struct {
+		text             string
+		proposed, chosen bool
+	}{
+		{"Напомни завтра в 09:30 забрать заказ", true, true},
+		{"Создай уведомление на завтра в 09:30 забрать заказ", true, false},
+		{"Напомни завтра в 09:30 забрать заказ, без задачи", false, true},
+		{"Создай только уведомление завтра в 09:30 забрать заказ", false, false},
+		{"Только уведомление завтра в 09:30 забрать заказ", false, false},
+		{"Просто напомни завтра в 09:30 забрать заказ", false, false},
+		{"Напомни завтра в 09:30 забрать заказ и не создавай задачу", false, false},
+		{"Создай напоминание с задачей завтра в 09:30 забрать заказ", true, true},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			a := testApp(t)
+			store := new(fakeCommandStore)
+			n := &commandNotifications{fakeNotifications: &fakeNotifications{}}
+			a.Commands, a.Notifications = store, n
+			h := a.NewMobileRouter()
+			token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+			b, _ := json.Marshal(map[string]string{"text": tc.text})
+			r := mobileRequest(h, "POST", "/mobile/v1/commands/preview", token, string(b))
+			require.Equal(t, 200, r.Code)
+			require.Contains(t, r.Body.String(), `"supports_create_task":true`)
+			require.Equal(t, tc.text, store.text)
+			require.Equal(t, "reminder", store.proposed.Kind)
+			require.Equal(t, "забрать заказ", store.proposed.Title)
+			require.Equal(t, &tc.proposed, store.proposed.CreateTask)
+			require.Zero(t, n.calls)
+			path := "/mobile/v1/commands/" + store.id + "/decision"
+			require.Equal(t, 400, mobileRequest(h, "POST", path, token, `{"accept":true,"draft":{"kind":"task","date":"2099-01-08","title":"хлеб","create_task":true}}`).Code)
+			d := store.proposed
+			d.CreateTask = &tc.chosen
+			b, _ = json.Marshal(map[string]any{"accept": true, "draft": d})
+			for range 2 {
+				require.Equal(t, 200, mobileRequest(h, "POST", path, token, string(b)).Code)
+			}
+			require.Equal(t, 1, n.calls)
+			require.Equal(t, tc.chosen, n.task)
+			require.Equal(t, &tc.chosen, store.final.CreateTask)
+		})
+	}
 }

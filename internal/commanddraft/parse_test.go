@@ -8,15 +8,16 @@ import (
 
 func TestParse(t *testing.T) {
 	now := time.Date(2026, 12, 31, 20, 55, 0, 0, time.UTC).In(time.FixedZone("MSK", 3*3600))
+	linked := true
 	const today, tomorrow = "2026-12-31", "2027-01-01"
 	for text, want := range map[string]Draft{
-		"Напомни завтра в 9.30 забрать заказ.":            {Kind: "reminder", Title: "забрать заказ.", Date: tomorrow, Time: "09:30"},
-		"Напомни проверить версию 3.14":                   {Kind: "reminder", Title: "проверить версию 3.14", Date: today, Time: ""},
+		"Напомни завтра в 9.30 забрать заказ.":            {Kind: "reminder", CreateTask: &linked, Title: "забрать заказ.", Date: tomorrow, Time: "09:30"},
+		"Напомни проверить версию 3.14":                   {Kind: "reminder", CreateTask: &linked, Title: "проверить версию 3.14", Date: today, Time: ""},
 		"Создай задачу на завтра купить хлеб":             {Kind: "task", Title: "купить хлеб", Date: tomorrow, Time: ""},
-		"Напомни завтра в 09:30 забрать заказ":            {Kind: "reminder", Title: "забрать заказ", Date: tomorrow, Time: "09:30"},
-		"Напомни мне через 10 минут выключить чайник":     {Kind: "reminder", Title: "выключить чайник", Date: tomorrow, Time: "00:05"},
-		"Напомни сегодня позвонить":                       {Kind: "reminder", Title: "позвонить", Date: today, Time: ""},
-		"Поставь уведомление на сегодня в 9:30 позвонить": {Kind: "reminder", Title: "позвонить", Date: today, Time: "09:30"},
+		"Напомни завтра в 09:30 забрать заказ":            {Kind: "reminder", CreateTask: &linked, Title: "забрать заказ", Date: tomorrow, Time: "09:30"},
+		"Напомни мне через 10 минут выключить чайник":     {Kind: "reminder", CreateTask: &linked, Title: "выключить чайник", Date: tomorrow, Time: "00:05"},
+		"Напомни сегодня позвонить":                       {Kind: "reminder", CreateTask: &linked, Title: "позвонить", Date: today, Time: ""},
+		"Поставь уведомление на сегодня в 9:30 позвонить": {Kind: "reminder", CreateTask: &linked, Title: "позвонить", Date: today, Time: "09:30"},
 		"Добавь задачу в 9:30 позвонить":                  {Kind: "task", Title: "в 9:30 позвонить", Date: today, Time: ""},
 		"Задача: Купить Молоко завтра":                    {Kind: "task", Title: "Купить Молоко", Date: tomorrow, Time: ""},
 	} {
