@@ -25,11 +25,11 @@ func (a *App) registerFinance(public, private *http.ServeMux) {
 	}
 	public.HandleFunc("POST /finance/events", a.collectFinance)
 	private.HandleFunc("GET /finance/shortcut", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Disposition", "attachment; filename=Notes.shortcut")
+		w.Header().Set("Content-Disposition", "attachment; filename=Notes-Inbox.shortcut")
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Write(financeShortcut)
 	})
-	private.HandleFunc("GET /finance", func(w http.ResponseWriter, r *http.Request) {
+	show := func(w http.ResponseWriter, r *http.Request) {
 		events, err := a.Finance.List()
 		if err != nil {
 			financeFailure(w, err)
@@ -42,9 +42,15 @@ func (a *App) registerFinance(public, private *http.ServeMux) {
 		}
 		q := r.URL.Query()
 		page, _ := strconv.Atoi(q.Get("page"))
+		if r.URL.Path == "/inbox" {
+			a.render(w, r, views.Inbox(events, token, q.Get("source"), q.Get("month"), q.Get("channel"), q.Get("category"), page))
+			return
+		}
 		a.render(w, r, views.Finance(events, token, q.Get("source"), q.Get("month"), page))
-	})
-	for _, path := range []string{"label", "delete", "rotate"} {
+	}
+	private.HandleFunc("GET /finance", show)
+	private.HandleFunc("GET /inbox", show)
+	for _, path := range []string{"category", "label", "delete", "rotate"} {
 		private.HandleFunc("POST /finance/"+path, a.editFinance)
 	}
 }
@@ -66,8 +72,8 @@ func (a *App) collectFinance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Source string `json:"source"`
-		Body   string `json:"body"`
+		finance.Input
+		Envelope *string `json:"envelope"`
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 	d.DisallowUnknownFields()
@@ -75,11 +81,21 @@ func (a *App) collectFinance(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	if input.Body == "" {
+	if input.Envelope != nil {
+		if input.Input != (finance.Input{ReceivedAt: input.ReceivedAt}) {
+			financeFailure(w, finance.ErrInvalid)
+			return
+		}
+		input.Input, err = parseEnvelope(*input.Envelope, input.ReceivedAt)
+		if err != nil {
+			financeFailure(w, err)
+			return
+		}
+	} else if input.Body == "" && input.Channel == "" {
 		w.WriteHeader(204)
 		return
 	}
-	err = a.Finance.Add(input.Source, input.Body)
+	err = a.Finance.Collect(input.Input)
 	if errors.Is(err, finance.ErrSensitive) {
 		w.WriteHeader(204)
 		return
@@ -102,6 +118,8 @@ func (a *App) editFinance(w http.ResponseWriter, r *http.Request) {
 	f := r.PostForm
 	var err error
 	switch r.URL.Path {
+	case "/finance/category":
+		err = a.Finance.Categorize(f.Get("id"), f.Get("category"))
 	case "/finance/rotate":
 		_, err = a.Finance.Rotate()
 	case "/finance/delete":
@@ -126,12 +144,15 @@ func (a *App) editFinance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := url.Values{}
-	for _, k := range []string{"month", "source", "page"} {
+	for _, k := range []string{"month", "source", "page", "category", "channel"} {
 		if v := f.Get("filter_" + k); v != "" {
 			q.Set(k, v)
 		}
 	}
 	target := "/finance"
+	if f.Get("return_to") == "/inbox" {
+		target = "/inbox"
+	}
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
@@ -149,4 +170,40 @@ func financeFailure(w http.ResponseWriter, err error) {
 		status = http.StatusInsufficientStorage
 	}
 	http.Error(w, http.StatusText(status), status)
+}
+
+// Shortcuts fills a Text action with magic variables. Only split metadata
+// lines so that a multi-line notification never becomes a second event.
+func parseEnvelope(raw, receivedAt string) (finance.Input, error) {
+	var event finance.Input
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	tag, content, ok := strings.Cut(raw, "\n")
+	if !ok {
+		return event, finance.ErrInvalid
+	}
+	event.ReceivedAt = receivedAt
+	switch strings.ToLower(strings.TrimSpace(tag)) {
+	case "push+":
+		fields := strings.SplitN(content, "\n", 5)
+		if len(fields) != 5 {
+			return event, finance.ErrInvalid
+		}
+		event.Channel = "push"
+		event.Source, event.BundleID, event.Title, event.Subtitle, event.Body = fields[0], fields[1], fields[2], fields[3], fields[4]
+	case "push", "sms":
+		source, body, found := strings.Cut(content, "\n")
+		if !found {
+			return event, finance.ErrInvalid
+		}
+		event.Channel = strings.ToLower(strings.TrimSpace(tag))
+		if event.Channel == "sms" {
+			event.Sender = source
+		} else {
+			event.Source = source
+		}
+		event.Body = body
+	default:
+		return event, finance.ErrInvalid
+	}
+	return event, nil
 }

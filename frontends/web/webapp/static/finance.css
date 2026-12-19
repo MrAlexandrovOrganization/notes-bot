@@ -42,3 +42,10 @@
   .finance form button { width: 100%; }
   .finance label { flex-basis: 100%; }
 }
+.finance .finance-warning {
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--accent-wash);
+  color: var(--ink);
+  border-radius: 6px;
+}

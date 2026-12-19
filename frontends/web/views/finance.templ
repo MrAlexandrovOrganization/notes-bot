@@ -25,19 +25,51 @@ type financeSummary struct {
 	Expenses, Income, Refunds, Transfers int64
 }
 
-func summarizeFinance(events []finance.Event, source, month string) financeSummary {
+var inboxCategories = []struct{ Key, Label string }{
+	{"finance", "Финансы"}, {"delivery", "Доставка"}, {"other", "Другое"},
+}
+
+type inboxFilters struct {
+	Path, Source, Month, Channel, Category string
+}
+
+func channelLabel(channel string) string {
+	switch channel {
+	case "sms":
+		return "SMS"
+	case "push":
+		return "Push"
+	default:
+		return "Старый формат"
+	}
+}
+
+func summarizeFinance(events []finance.Event, f inboxFilters) financeSummary {
 	var result financeSummary
 	seen := make(map[string]bool)
 	for _, event := range events {
+		if event.Category == "" {
+			event.Category = "finance"
+		}
+		if event.Channel == "" {
+			event.Channel = "legacy"
+		}
+		if f.Path == "/finance" && event.Category != "finance" {
+			continue
+		}
 		if !seen[event.Source] {
 			result.Sources = append(result.Sources, event.Source)
 			seen[event.Source] = true
 		}
 		event.At = event.At.In(financeZone)
-		if (source != "" && event.Source != source) || (month != "" && event.At.Format("2006-01") != month) {
+		if (f.Source != "" && event.Source != f.Source) || (f.Month != "" && event.At.Format("2006-01") != f.Month) ||
+			(f.Channel != "" && event.Channel != f.Channel) || (f.Category != "" && event.Category != f.Category) {
 			continue
 		}
 		result.Rows = append(result.Rows, event)
+		if event.Category != "finance" {
+			continue
+		}
 		if !event.Confirmed || event.Kind == "unknown" {
 			result.Pending++
 			continue
@@ -75,120 +107,178 @@ templ financeBar(label string, value, limit int64, color string) {
 	</div>
 }
 
-templ financeSetup(token string) {
-	<details class="finance-card">
-		<summary>Подключить iPhone</summary>
-		<ol>
-			<li>Включи VPN для доступа к Notes. <a href="/finance/shortcut" download>Скачай команду</a> и открой её в «Быстрых командах».</li>
-			<li>При импорте вставь ключ ниже и укажи название приложения, например «Т-Банк». Эти параметры можно изменить в первых двух действиях «Текст». Для каждого следующего банка создай копию команды и измени название.</li>
-			<li>В iOS 27 создай автоматизацию «Уведомление» для выбранного приложения. Передай текст уведомления (Body) на вход команды и включи запуск без подтверждения.</li>
-		</ol>
-		<p>В Notes сохраняется текст уведомлений. Для отправки нужен доступ к серверу через VPN. Без связи уведомления теряются. Выбирай только нужные приложения. Никому не передавай ключ и настроенную команду.</p>
-		<code>{ token }</code>
-		<form method="post" action="/finance/rotate">
-			<label><input type="checkbox" required/> Обновлю ключ во всех копиях команды. Старый перестанет работать.</label>
-			<button class="notes-secondary">Заменить ключ</button>
-		</form>
-	</details>
-}
-
-func financePageURL(source, month string, page int) string {
-	params := url.Values{"source": {source}, "month": {month}, "page": {strconv.Itoa(page)}}
-	return "/finance?" + params.Encode()
+func (f inboxFilters) pageURL(page int) string {
+	params := url.Values{"source": {f.Source}, "month": {f.Month}, "page": {strconv.Itoa(page)}}
+	if f.Path == "/inbox" {
+		params.Set("channel", f.Channel)
+		params.Set("category", f.Category)
+	}
+	return f.Path + "?" + params.Encode()
 }
 
 const financePageSize = 50
 
-templ financeFields(id, source, month string, page int) {
+templ financeFields(id string, f inboxFilters, page int) {
+	if f.Path=="/inbox" {
+		<input type="hidden" name="return_to" value="/inbox"/>
+		<input type="hidden" name="filter_channel" value={ f.Channel }/>
+		<input type="hidden" name="filter_category" value={ f.Category }/>
+	}
 	<input type="hidden" name="filter_page" value={ strconv.Itoa(page) }/>
 	<input type="hidden" name="id" value={ id }/>
-	<input type="hidden" name="filter_source" value={ source }/>
-	<input type="hidden" name="filter_month" value={ month }/>
+	<input type="hidden" name="filter_source" value={ f.Source }/>
+	<input type="hidden" name="filter_month" value={ f.Month }/>
 }
 
 templ Finance(events []finance.Event, token string, source string, month string, page int) {
-	{{ data := summarizeFinance(events, source, month) }}
+	@notificationJournal(events, token, "Финансы", "finance", inboxFilters{Path: "/finance", Source: source, Month: month}, page)
+}
+
+templ Inbox(events []finance.Event, token, source, month, channel, category string, page int) {
+	@notificationJournal(events, token, "Журнал уведомлений", "inbox", inboxFilters{Path: "/inbox", Source: source, Month: month, Channel: channel, Category: category}, page)
+}
+
+templ notificationJournal(events []finance.Event, token, title, active string, f inboxFilters, page int) {
+	{{ data := summarizeFinance(events, f) }}
 	{{ pages := max(1, (len(data.Rows)+financePageSize-1)/financePageSize) }}
 	{{ page = max(1, min(page, pages)) }}
 	{{ begin := (page - 1) * financePageSize }}
 	{{ limit := max(data.Income, data.Expenses, data.Refunds, data.Transfers, int64(1)) }}
-	@Page("Финансы", "finance") {
+	@Page(title, active) {
 		<div class="finance">
-			<h1>Финансы</h1>
+			<header>
+				<h1>{ title }</h1>
+				if f.Path=="/inbox" {
+					<a href="/finance">Финансы →</a>
+				} else {
+					<a href="/inbox">Журнал уведомлений →</a>
+				}
+			</header>
 			@financeSetup(token)
-			<form action="/finance" method="get">
+			<form action={ f.Path } method="get">
 				<label>
-					Приложение
+					Источник
 					<select name="source">
-						<option value="">Все приложения</option>
+						<option value="">Все источники</option>
 						for _, name:=range data.Sources {
-							<option value={ name } selected?={ name==source }>{ name }</option>
+							<option value={ name } selected?={ name==f.Source }>{ name }</option>
 						}
 					</select>
 				</label>
-				<label>Месяц по Москве<input name="month" type="month" value={ month }/></label>
+				if f.Path=="/inbox" {
+					<label>
+						Канал
+						<select name="channel">
+							<option value="">Все каналы</option>
+							for _, ch:=range []string{"push","sms","legacy"} {
+								<option value={ ch } selected?={ ch==f.Channel }>{ channelLabel(ch) }</option>
+							}
+						</select>
+					</label>
+					<label>
+						Категория
+						<select name="category">
+							<option value="">Все категории</option>
+							for _, c:=range inboxCategories {
+								<option value={ c.Key } selected?={ c.Key==f.Category }>{ c.Label }</option>
+							}
+						</select>
+					</label>
+				}
+				<label>Месяц по Москве<input name="month" type="month" value={ f.Month }/></label>
 				<button class="notes-secondary">Показать</button>
-				<a href="/finance">Сбросить</a>
+				<a href={ f.Path }>Сбросить</a>
 			</form>
-			<section class="finance-card">
-				<h2>Потрачено с учётом возвратов</h2>
-				<strong class="finance-total">{ financeDisplay(data.Expenses-data.Refunds) }</strong>
-				<p>Только подтверждённые операции. Переводы между своими счетами исключены из итога.</p>
-				@financeBar("Расходы", data.Expenses, limit, "out")
-				@financeBar("Доходы", data.Income, limit, "in")
-				@financeBar("Возвраты", data.Refunds, limit, "back")
-				@financeBar("Между своими", data.Transfers, limit, "own")
-			</section>
+			if f.Path=="/finance" {
+				<section class="finance-card">
+					<h2>Потрачено с учётом возвратов</h2>
+					<strong class="finance-total">{ financeDisplay(data.Expenses-data.Refunds) }</strong>
+					<p>Только подтверждённые операции. Переводы между своими счетами исключены из итога.</p>
+					@financeBar("Расходы", data.Expenses, limit, "out")
+					@financeBar("Доходы", data.Income, limit, "in")
+					@financeBar("Возвраты", data.Refunds, limit, "back")
+					@financeBar("Между своими", data.Transfers, limit, "own")
+				</section>
+			}
 			<h2>Уведомления · { strconv.Itoa(len(data.Rows)) }</h2>
 			if len(data.Rows)==0 {
 				<p>За выбранный период уведомлений нет. Проверь фильтры и подключение iPhone.</p>
-			} else {
+			} else if f.Path=="/finance" {
 				<p>Осталось проверить { strconv.Itoa(data.Pending) } из { strconv.Itoa(len(data.Rows)) }. Для перевода между своими счетами учти одну сторону, вторую пометь «Не операция».</p>
 			}
 			if pages>1 {
 				<nav class="finance-stat" aria-label="Страницы журнала">
 					if page>1 {
-						<a href={ financePageURL(source, month, page-1) }>← Новее</a>
+						<a href={ f.pageURL(page - 1) }>← Новее</a>
 					}
 					<span>{ strconv.Itoa(page) } из { strconv.Itoa(pages) }</span>
 					if page<pages {
-						<a href={ financePageURL(source, month, page+1) }>Старее →</a>
+						<a href={ f.pageURL(page + 1) }>Старее →</a>
 					}
 				</nav>
 			}
 			for _, e:=range data.Rows[begin:min(begin+financePageSize,len(data.Rows))] {
 				<article class="finance-card">
-					<header><strong>{ e.Source }</strong><time>{ e.At.Format("02.01.2006 · 15:04 МСК") }</time></header>
-					<div class="finance-body">{ e.Body }</div>
-					if e.Confirmed && e.Kind!="unknown" {
-						<p>Подтверждено</p>
-					} else {
-						<strong class="finance-pending">Проверь категорию и сумму</strong>
+					<header><strong>{ e.Source } · { channelLabel(e.Channel) }</strong><time>{ e.At.Format("02.01.2006 · 15:04 МСК") }</time></header>
+					if e.Sender!="" && e.Sender!=e.Source {
+						<p>Отправитель — { e.Sender }</p>
 					}
-					<form method="post" action="/finance/label">
-						@financeFields(e.ID, source, month, page)
+					if e.BundleID!="" && e.BundleID!=e.Source {
+						<p>{ e.BundleID }</p>
+					}
+					if e.Title!="" {
+						<strong>{ e.Title }</strong>
+					}
+					if e.Subtitle!="" {
+						<p>{ e.Subtitle }</p>
+					}
+					<div class="finance-body">{ e.Body }</div>
+					if e.PossibleDuplicate {
+						<p class="finance-warning">Возможный дубль. Проверь, не пришло ли одно уведомление через Push и SMS. Учти операцию только один раз.</p>
+					}
+					<form method="post" action="/finance/category">
+						@financeFields(e.ID, f, page)
 						<label>
-							Категория
-							<select name="kind">
-								for _, k:=range financeKinds {
-									<option value={ k.Key } selected?={ e.Kind==k.Key }>{ k.Label }</option>
+							Категория уведомления
+							<select name="category">
+								for _, c:=range inboxCategories {
+									<option value={ c.Key } selected?={ c.Key==e.Category }>{ c.Label }</option>
 								}
 							</select>
 						</label>
-						<label>Сумма, ₽<input type="text" inputmode="decimal" name="amount" value={ financeRubles(e.Kopecks) }/></label>
-						<button class="notes-primary">
-							if e.Confirmed {
-								Сохранить
-							} else {
-								Подтвердить
-							}
-						</button>
+						<button class="notes-secondary">Изменить категорию</button>
 					</form>
+					if e.Category=="finance" {
+						if e.Confirmed && e.Kind!="unknown" {
+							<p>Подтверждено</p>
+						} else {
+							<strong class="finance-pending">Проверь тип операции и сумму</strong>
+						}
+						<form method="post" action="/finance/label">
+							@financeFields(e.ID, f, page)
+							<label>
+								Тип операции
+								<select name="kind">
+									for _, k:=range financeKinds {
+										<option value={ k.Key } selected?={ e.Kind==k.Key }>{ k.Label }</option>
+									}
+								</select>
+							</label>
+							<label>Сумма, ₽<input type="text" inputmode="decimal" name="amount" value={ financeRubles(e.Kopecks) }/></label>
+							<button class="notes-primary">
+								if e.Confirmed {
+									Сохранить
+								} else {
+									Подтвердить
+								}
+							</button>
+						</form>
+					}
 					<details>
 						<summary>Удалить</summary>
 						<form method="post" action="/finance/delete">
-							@financeFields(e.ID, source, month, page)
-							<button class="notes-secondary">Удалить уведомление и его сумму из журнала</button>
+							@financeFields(e.ID, f, page)
+							<button class="notes-secondary">Удалить уведомление навсегда</button>
 						</form>
 					</details>
 				</article>

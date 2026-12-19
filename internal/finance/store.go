@@ -11,10 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -33,13 +31,21 @@ const (
 )
 
 type Event struct {
-	ID        string    `json:"id"`
-	Source    string    `json:"source"`
-	Body      string    `json:"body"`
-	Kind      string    `json:"kind"`
-	Kopecks   int64     `json:"kopecks"`
-	At        time.Time `json:"at"`
-	Confirmed bool      `json:"confirmed"`
+	Channel           string    `json:"channel"`
+	BundleID          string    `json:"bundle_id,omitempty"`
+	Title             string    `json:"title,omitempty"`
+	Subtitle          string    `json:"subtitle,omitempty"`
+	Sender            string    `json:"sender,omitempty"`
+	IngestedAt        time.Time `json:"ingested_at"`
+	Category          string    `json:"category"`
+	PossibleDuplicate bool      `json:"possible_duplicate,omitempty"`
+	ID                string    `json:"id"`
+	Source            string    `json:"source"`
+	Body              string    `json:"body"`
+	Kind              string    `json:"kind"`
+	Kopecks           int64     `json:"kopecks"`
+	At                time.Time `json:"at"`
+	Confirmed         bool      `json:"confirmed"`
 }
 
 type Store struct {
@@ -83,13 +89,13 @@ func (s *Store) rotate() (string, error) {
 }
 
 func (s *Store) Add(source, body string) error {
-	source, body = strings.TrimSpace(source), strings.TrimSpace(body)
-	if len(source) == 0 || len(source) > 128 || len(body) == 0 || len(body) > 2048 ||
-		!utf8.ValidString(source) || !utf8.ValidString(body) || strings.ContainsAny(source, "\x00\r\n") || strings.ContainsRune(body, 0) {
-		return ErrInvalid
-	}
-	if sensitive(source) || sensitive(body) {
-		return ErrSensitive
+	return s.Collect(Input{Source: source, Body: body})
+}
+
+func (s *Store) Collect(input Input) error {
+	e, err := input.event()
+	if err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -97,17 +103,20 @@ func (s *Store) Add(source, body string) error {
 	if err != nil {
 		return err
 	}
-	now := s.now().UTC()
-	for _, e := range events {
-		if e.Source == source && e.Body == body && now.Sub(e.At).Abs() <= 10*time.Second {
+	e.IngestedAt = s.now().UTC()
+	if input.ReceivedAt == "" {
+		e.At = e.IngestedAt
+	}
+	for _, old := range events {
+		if old.Channel == e.Channel && old.Source == e.Source && old.BundleID == e.BundleID &&
+			old.Title == e.Title && old.Subtitle == e.Subtitle && old.Body == e.Body && e.At.Sub(old.At).Abs() <= 10*time.Second {
 			return nil
 		}
 	}
 	if len(events) >= maxEvents {
 		return ErrFull
 	}
-	kind, amount := suggest(body)
-	e := Event{ID: uuid.NewString(), Source: source, Body: body, Kind: kind, Kopecks: amount, At: now}
+	e.ID = uuid.NewString()
 	return s.save(append(events, e))
 }
 
@@ -116,6 +125,8 @@ func (s *Store) List() ([]Event, error) {
 	defer s.mu.Unlock()
 	events, err := s.read()
 	slices.Reverse(events)
+	slices.SortStableFunc(events, func(a, b Event) int { return b.At.Compare(a.At) })
+	markDuplicates(events)
 	return events, err
 }
 
@@ -132,6 +143,23 @@ func (s *Store) Label(id, kind string, kopecks int64) error {
 	}
 	return s.edit(id, func(e *Event) {
 		e.Kind, e.Kopecks, e.Confirmed = kind, kopecks, kind != "unknown"
+		if kopecks > 0 {
+			e.Category = "finance"
+		}
+	})
+}
+
+func (s *Store) Categorize(id, category string) error {
+	switch category {
+	case "finance", "delivery", "other":
+	default:
+		return ErrInvalid
+	}
+	return s.edit(id, func(e *Event) {
+		e.Category = category
+		if category != "finance" && e.Kind != "ignore" {
+			e.Confirmed = false
+		}
 	})
 }
 
@@ -177,6 +205,18 @@ func (s *Store) read() ([]Event, error) {
 	var events []Event
 	if json.Unmarshal(data, &events) != nil || events == nil {
 		return nil, errors.New("invalid finance inbox file")
+	}
+	for i := range events {
+		e := &events[i]
+		if e.Channel == "" {
+			e.Channel = "legacy"
+		}
+		if e.IngestedAt.IsZero() {
+			e.IngestedAt = e.At
+		}
+		if e.Category == "" {
+			e.Category = "finance"
+		}
 	}
 	return events, nil
 }

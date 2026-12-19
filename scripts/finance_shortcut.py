@@ -9,7 +9,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "frontends/web/webapp/Notes.shortcut"
 URL = "https://notes.mralexandrov.duckdns.org/finance/events"
 # ICU regular expression. Replace the whole message before the network action.
-SENSITIVE = r"(?is)\A.*(?:код|парол|подтвержд|подтверд|никому|не сообщ|не передава|секрет|одноразов|вход(?:а|е|у|ом)?\b|авторизац|верификац|code|otp|passw|login|sign.?in|\b(?:pin|пин)\b|https?://|token|\A[\d -]{3,}\z|cv[cv]|\b(?:\d[ -]?){13,19}\b).*\z"
+# Accept only tagged input. Reject the complete envelope, including its title,
+# if a known secret marker or a standalone numeric verification code appears.
+SENSITIVE = (
+    r"(?is)\A(?:(?!(?:push|push\+|sms)\r?\n)|.*(?:"
+    r"код|парол|подтвержд|подтверд|никому|не сообщ|не передава|секрет|одноразов|"
+    r"вход(?:а|е|у|ом)?\b|авторизац|верификац|code|otp|passw|login|sign.?in|"
+    r"\b(?:pin|пин)\b|https?://|token|cv[cv]|\b(?:\d[ -]?){13,19}\b|"
+    r"\n[ \t]*[\d -]{3,}\s*\z|[\u200b-\u200f\ufeff]"
+    r")).*\z"
+)
 
 
 def text(value="", ref=None):
@@ -43,15 +52,22 @@ def build():
                               ParameterKey="WFTextActionText", Text=prompt, DefaultValue=default))
         return action("gettext", label, WFTextActionText=default)
 
-    token = setting("Ключ Notes", "Вставьте ключ из Notes → Финансы. Не вводите пароль.", "")
-    source = setting("Источник", "Название приложения, например Ozon Банк", "Т-Банк")
+    token = setting("Ключ Notes", "Вставьте ключ из Notes → Журнал уведомлений. Не вводите пароль.", "")
     body = action("text.replace", "Проверенный текст",
                   WFInput=text(ref={"Type": "ExtensionInput"}),
                   WFReplaceTextFind=SENSITIVE, WFReplaceTextReplace="",
                   WFReplaceTextRegularExpression=True, WFReplaceTextCaseSensitive=False)
+    group = str(uuid.uuid5(uuid.NAMESPACE_URL, URL + "guard")).upper()
+    action("conditional", "Есть данные", GroupingIdentifier=group, WFControlFlowMode=0,
+           WFCondition=100, WFInput={"Type": "Variable", "Variable": {
+               "WFSerializationType": "WFTextTokenAttachment", "Value": body}})
+    now = action("date", "Получено", WFDateActionMode="Current Date")
+    timestamp = action("format.date", "Время", WFDate={"WFSerializationType": "WFTextTokenAttachment",
+                       "Value": now}, WFDateFormatStyle="Custom", WFDateFormat="yyyy-MM-dd'T'HH:mm:ssXXX")
     action("downloadurl", "Ответ Notes", WFURL=URL, WFHTTPMethod="POST",
            WFHTTPBodyType="JSON", WFHTTPHeaders=fields(Authorization=text("Bearer ", token)),
-           WFJSONValues=fields(source=text(ref=source), body=text(ref=body)))
+           WFJSONValues=fields(envelope=text(ref=body), received_at=text(ref=timestamp)))
+    action("conditional", "Конец", GroupingIdentifier=group, WFControlFlowMode=2)
     return dict(WFWorkflowClientVersion="4000", WFWorkflowActions=actions, WFWorkflowImportQuestions=questions,
                 WFWorkflowHasShortcutInputVariables=True, WFWorkflowTypes=[],
                 WFWorkflowInputContentItemClasses=["WFStringContentItem"],

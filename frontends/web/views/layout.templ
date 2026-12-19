@@ -22,7 +22,7 @@ templ Page(title string, active string) {
 	<html lang="ru">
 		<head>
 			@AppHead(title)
-			if active == "finance" {
+			if active == "finance" || active == "inbox" {
 				<link rel="stylesheet" href="/static/finance.css"/>
 			}
 			if !embedded {
@@ -56,6 +56,7 @@ templ Page(title string, active string) {
 								<a href="/smart">Быстрый ввод</a>
 								<button type="button" id="pomodoro-menu" data-pomodoro-open aria-haspopup="dialog" hidden>Помодоро</button>
 								<a href="/finance">Финансы</a>
+								<a href="/inbox">Журнал уведомлений</a>
 								<a href="/automations/places">Локации</a>
 								<a href="/logout">Выйти</a>
 							</nav>
