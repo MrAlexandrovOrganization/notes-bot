@@ -87,6 +87,10 @@ func (c *NotificationsClient) Close() {
 	c.conn.Close()
 }
 
+func (c *NotificationsClient) Calendar() pb.NotificationsServiceClient {
+	return c.stub
+}
+
 func (c *NotificationsClient) Geo() geopb.GeoRemindersServiceClient {
 	return geopb.NewGeoRemindersServiceClient(c.conn)
 }

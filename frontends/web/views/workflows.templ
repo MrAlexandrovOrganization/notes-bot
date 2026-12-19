@@ -134,6 +134,7 @@ templ WorkflowsPage(d WorkflowsPageData) {
 		<h1 class="notes-title">{ WorkflowTitle }</h1>
 		<div class="workflow-toolbar">
 			<a class="notes-primary" href="/automations/workflows/new">@Icon("plus") Новый сценарий</a>
+			<a class="notes-secondary" href="/automations/planner">Расписание</a>
 			if embeddedAutomations(ctx) && !d.LocationsInSettings {
 				<a class="notes-secondary" href="/automations/places">Места</a>
 			}

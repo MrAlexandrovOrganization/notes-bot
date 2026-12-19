@@ -12,7 +12,10 @@ import (
 //go:embed migrations/001_reminder_schedules.sql
 var reminderSchedulesMigration string
 
-const reminderSchedulesVersion = 1
+//go:embed migrations/002_calendar.sql
+var calendarMigration string
+
+const reminderSchedulesVersion = 2
 
 const reminderScheduleMigrationApplied = `
 SELECT EXISTS (SELECT FROM reminder_schedule_schema WHERE version = $1)
@@ -29,21 +32,31 @@ func MigrateReminderSchedules(ctx context.Context, pool *pgxpool.Pool) error {
 		)`); err != nil {
 			return err
 		}
-		var applied bool
-		if err := tx.QueryRow(ctx, reminderScheduleMigrationApplied, reminderSchedulesVersion).Scan(&applied); err != nil || applied {
-			return err
+		for i, migration := range []string{reminderSchedulesMigration, calendarMigration} {
+			version := i + 1
+			var applied bool
+			if err := tx.QueryRow(ctx, reminderScheduleMigrationApplied, version).Scan(&applied); err != nil {
+				return err
+			}
+			if applied {
+				continue
+			}
+			if version == 1 {
+				if _, err := tx.Exec(ctx, createTableSQL); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, migrateSQL); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(ctx, migration); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO reminder_schedule_schema (version) VALUES ($1)`, version); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec(ctx, createTableSQL); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, migrateSQL); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, reminderSchedulesMigration); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO reminder_schedule_schema (version) VALUES ($1)`, reminderSchedulesVersion)
-		return err
+		return nil
 	})
 }
 

@@ -1,0 +1,73 @@
+package views
+
+templ Planner() {
+	@Page("Расписание", "calendar") {
+		<link rel="stylesheet" href="/static/planner.css"/>
+		<script defer src="/static/planner.js"></script>
+		<section class="planner" aria-label="Расписание">
+			<div class="pl-row">
+				if embeddedAutomations(ctx) {
+					<a href="/automations">‹ Автоматизации</a>
+				} else {
+					<a href="/calendar">‹ Дневник по датам</a>
+				}
+				<small id="pl-zone"></small>
+			</div>
+			<div class="pl-row">
+				<h1>Расписание</h1>
+				<button id="pl-add" class="pl-solid" disabled>@Icon("plus")
+Событие</button>
+			</div>
+			<div class="pl-row pl-wrap">
+				<div class="pl-group">
+					<button id="pl-prev" aria-label="Назад">‹</button>
+					<input type="date" id="pl-date" aria-label="Выбрать дату" required/>
+					<button id="pl-next" aria-label="Вперёд">›</button>
+				</div>
+				<button id="pl-today">Сегодня</button>
+				<div class="pl-group">
+					<button id="pl-day">День</button>
+					<button id="pl-week">Неделя</button>
+					<button id="pl-month">Месяц</button>
+				</div>
+			</div>
+			<p id="pl-status" role="status">Загружаем расписание…</p>
+			<div id="pl-scroll" hidden>
+				<div id="pl-grid"></div>
+			</div>
+			<small id="pl-hint">Нажми на свободное время, чтобы добавить событие. Перетащи карточку, чтобы перенести его, или потяни за нижний край, чтобы изменить длительность.</small>
+			<div id="pl-tasks"></div>
+			<dialog id="pl-dialog" aria-labelledby="pl-heading">
+				<form id="pl-form">
+					<div class="pl-row">
+						<h2 id="pl-heading">Новое событие</h2>
+						<button type="button" id="pl-close">Отмена</button>
+					</div>
+					<label>Название<input id="pl-title" type="text" required maxlength="200" placeholder="Например, тренировка"/></label>
+					<label>Задача<select id="pl-task"></select></label>
+					<label>Начало<input type="datetime-local" id="pl-start" required/></label>
+					<label>Окончание<input type="datetime-local" id="pl-end" required/></label>
+					<label>Категория<input type="text" id="pl-category" maxlength="40" list="pl-options" placeholder="Без категории"/></label>
+					<datalist id="pl-options"></datalist>
+					<label>
+						Напомнить
+						<select id="pl-reminder">
+							<option value="-1">Не напоминать</option>
+							<option value="0">В момент начала</option>
+							<option value="5">За 5 минут</option>
+							<option value="15">За 15 минут</option>
+							<option value="30">За 30 минут</option>
+							<option value="60">За час</option>
+							<option value="1440">За сутки</option>
+						</select>
+					</label>
+					<p id="pl-error" role="alert"></p>
+					<div class="pl-row">
+						<button type="button" id="pl-delete">Удалить</button>
+						<button id="pl-save" type="submit" class="pl-solid">Сохранить</button>
+					</div>
+				</form>
+			</dialog>
+		</section>
+	}
+}

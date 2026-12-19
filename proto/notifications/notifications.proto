@@ -7,6 +7,9 @@ import "google/protobuf/timestamp.proto";
 option go_package = "notes-bot/proto/notifications";
 
 service NotificationsService {
+  rpc ListCalendarEvents(ListCalendarEventsRequest) returns (ListCalendarEventsResponse);
+  rpc SaveCalendarEvent(SaveCalendarEventRequest) returns (CalendarEvent);
+  rpc DeleteCalendarEvent(DeleteCalendarEventRequest) returns (SuccessResponse);
   rpc CreateReminder(CreateReminderRequest) returns (ReminderResponse);
   rpc UpdateReminder(UpdateReminderRequest) returns (ReminderResponse);
   rpc ScheduleReminderOnce(ScheduleReminderOnceRequest) returns (ReminderResponse);
@@ -129,4 +132,36 @@ message ReminderResponse {
 
 message SuccessResponse {
   bool success = 1;
+}
+
+message CalendarEvent {
+  string id = 1; // Client-generated UUID.
+  int64 version = 2; // Zero on create, current version on update.
+  string title = 3;
+  int64 start_unix = 4;
+  int64 end_unix = 5;
+  string category = 6;
+  string task_id = 7;
+  string task_date = 8; // Logical Notes date DD-Mon-YYYY.
+  int32 reminder_minutes = 9; // -1 disables, zero fires at start.
+  int32 tz_offset = 10; // Hours east of UTC.
+}
+
+message ListCalendarEventsRequest {
+  int64 user_id = 1;
+}
+
+message ListCalendarEventsResponse {
+  repeated CalendarEvent events = 1;
+}
+
+message SaveCalendarEventRequest {
+  int64 user_id = 1;
+  CalendarEvent event = 2;
+}
+
+message DeleteCalendarEventRequest {
+  int64 user_id = 1;
+  string id = 2;
+  int64 version = 3;
 }

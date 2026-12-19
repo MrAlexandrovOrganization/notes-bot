@@ -11,6 +11,7 @@ type TaskData struct {
 type DayData struct {
 	Date      string
 	DateTitle string
+	PlannerDate string
 	Today     bool
 	Content   string
 	Rating    int
@@ -47,7 +48,7 @@ templ Day(d DayData) {
 			</details>
 		</div>
 		<section class="notes-group">
-			<h2 class="notes-label">Задачи</h2>
+			<h2 class="notes-label flex items-center justify-between">Задачи <a class="notes-accent" href={ templ.URL("/automations/planner?date=" + d.PlannerDate) }>Расписание</a></h2>
 			<div class="notes-card">
 				<div data-draft-refresh="tasks">
 					for _, task := range d.Tasks {

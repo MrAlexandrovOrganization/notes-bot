@@ -34,6 +34,7 @@ func (a *App) NewRouter() http.Handler {
 	a.registerWebVoiceRoutes(protected)
 	automationRoutes := http.NewServeMux()
 	a.registerAutomationRoutes(automationRoutes)
+	a.registerPlannerRoutes(automationRoutes)
 	automations := a.requireAutomationAuth(automationRoutes)
 
 	mux := http.NewServeMux()

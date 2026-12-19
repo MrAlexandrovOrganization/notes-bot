@@ -18,6 +18,7 @@ import (
 
 // App holds shared dependencies for all HTTP handlers.
 type App struct {
+	Calendar       calendarClient
 	Finance        *finance.Store
 	CommandModel   *clients.LLMClient
 	Automations    apb.AutomationsServiceClient

@@ -105,6 +105,7 @@ func main() {
 		Cfg:           cfg,
 		Core:          coreClient,
 		Notifications: notifClient,
+		Calendar:      notifClient.Calendar(),
 		Search:        searchClient,
 		LLM:           llmClient,
 		Logger:        logger,

@@ -119,13 +119,15 @@ func viewDayData(d *dayViewData) views.DayData {
 		}
 		tasks[i] = views.TaskData{Index: t.Index, Text: t.Text, Status: status}
 	}
+	day, _ := parseAutomationDate(d.Date)
 	return views.DayData{
-		Date:      d.Date,
-		Content:   diaryText(d.Content, d.Tasks),
-		DateTitle: dayDateTitle(d.Date),
-		Rating:    d.Rating,
-		HasRating: d.HasRating,
-		Tasks:     tasks,
+		PlannerDate: day.Format(time.DateOnly),
+		Date:        d.Date,
+		Content:     diaryText(d.Content, d.Tasks),
+		DateTitle:   dayDateTitle(d.Date),
+		Rating:      d.Rating,
+		HasRating:   d.HasRating,
+		Tasks:       tasks,
 	}
 }
 
