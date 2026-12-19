@@ -50,7 +50,7 @@ func Parse(text string, now time.Time) Draft {
 		draft.Kind = "task"
 		rest = clean(taskPrefix.ReplaceAllString(source, ""))
 	default:
-		return unknown
+		return parseReport(unknown, now)
 	}
 	take := func(pattern *regexp.Regexp) string {
 		loc := pattern.FindStringIndex(rest)

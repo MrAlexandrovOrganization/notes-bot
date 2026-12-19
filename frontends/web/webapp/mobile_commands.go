@@ -72,6 +72,10 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 				mobileFailure(w, err)
 				return
 			}
+			// A past-tense suffix alone does not establish a task reference.
+			if draft.Recognizer == "report-v1" && len(draft.Candidates) == 0 {
+				draft = commanddraft.Draft{Kind: "unknown", Title: input.Text, Date: now.Format(time.DateOnly), Recognizer: draft.Recognizer}
+			}
 		}
 		if draft.Kind == "unknown" && draft.Recognizer == "" && a.CommandModel != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)

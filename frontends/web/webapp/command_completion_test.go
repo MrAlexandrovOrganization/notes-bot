@@ -32,7 +32,7 @@ func (c *completionCore) SetCheckedTask(_ context.Context, date string, index in
 }
 
 func TestReviewTaskCompletion(t *testing.T) {
-	for _, scenario := range []string{"confirm", "reject", "ambiguous", "stale", "missing"} {
+	for _, scenario := range []string{"confirm", "report", "other", "reject", "ambiguous", "stale", "missing"} {
 		t.Run(scenario, func(t *testing.T) {
 			a := testApp(t)
 			store := new(fakeCommandStore)
@@ -53,12 +53,24 @@ func TestReviewTaskCompletion(t *testing.T) {
 			core.tasks = map[string][]*clients.Task{day: tasks}
 			h := a.NewMobileRouter()
 			token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
-			result := mobileRequest(h, "POST", "/mobile/v1/commands/preview", token, `{"text":"Отметь задачу скинуть денег маме выделенной"}`)
+			body, query := `{"text":"Отметь задачу скинуть денег маме выделенной"}`, "скинуть денег маме"
+			if scenario == "report" || scenario == "ambiguous" {
+				body, query = `{"text":"Я скинул маме денег"}`, "скинуть маме денег"
+			}
+			if scenario == "other" {
+				body = `{"text":"Я скинул папе денег"}`
+			}
+			result := mobileRequest(h, "POST", "/mobile/v1/commands/preview", token, body)
 			require.Equal(t, 200, result.Code)
 			require.Zero(t, core.calls)
 			d := store.proposed
+			if scenario == "other" {
+				require.Equal(t, "unknown", d.Kind)
+				require.Empty(t, d.Selection)
+				return
+			}
 			require.Equal(t, "complete_task", d.Kind)
-			require.Equal(t, "скинуть денег маме", d.Title)
+			require.Equal(t, query, d.Title)
 			path := "/mobile/v1/commands/" + store.id + "/decision"
 			if scenario == "reject" {
 				require.Equal(t, 200, mobileRequest(h, "POST", path, token, `{"accept":false}`).Code)
