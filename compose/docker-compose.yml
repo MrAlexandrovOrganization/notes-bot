@@ -359,6 +359,8 @@ services:
 
   web:
     container_name: notes-bot-web
+    volumes:
+      - finance_data:/var/lib/notes-finance
     build:
       context: .
       dockerfile: frontends/web/Dockerfile
@@ -423,6 +425,7 @@ services:
       service: base
 
 volumes:
+  finance_data:
   postgres_data:
   postgres_search_data:
   postgres_english_data:

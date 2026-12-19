@@ -66,7 +66,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM alpine:${ALPINE_VERSION}
 
 RUN apk add --no-cache ca-certificates wget && \
-    adduser -D -u 10001 app
+    adduser -D -u 10001 app && mkdir -p /var/lib/notes-finance && chown app:app /var/lib/notes-finance && chmod 700 /var/lib/notes-finance
 
 COPY --from=finalbuilder /web /web
 

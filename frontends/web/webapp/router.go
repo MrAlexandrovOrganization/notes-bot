@@ -14,7 +14,7 @@ import (
 var staticFS embed.FS
 
 // NewRouter builds the full HTTP route table. Every route except /login and
-// /static/* is gated behind requireAuth.
+// /static/* and the write-only finance webhook requires a session.
 func (a *App) NewRouter() http.Handler {
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /{$}", a.handleIndex)
@@ -45,6 +45,7 @@ func (a *App) NewRouter() http.Handler {
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
 	mux.Handle("/automations", automations)
 	mux.Handle("/automations/", automations)
+	a.registerFinance(mux, protected)
 	mux.Handle("/", a.requireAuth(protected))
 
 	return a.logRequests(mux)

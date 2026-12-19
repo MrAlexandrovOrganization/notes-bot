@@ -17,6 +17,7 @@ import (
 	"notes-bot/frontends/web/webapp"
 	"notes-bot/internal/applog"
 	"notes-bot/internal/commandstore"
+	"notes-bot/internal/finance"
 	"notes-bot/internal/grpcutil"
 	"notes-bot/internal/pomodoro"
 	"notes-bot/internal/telemetry"
@@ -144,6 +145,7 @@ func main() {
 	if cfg.MobileOnly {
 		router = app.NewMobileRouter()
 	} else {
+		app.Finance = finance.New("/var/lib/notes-finance")
 		router = app.NewRouter()
 	}
 	srv := &http.Server{

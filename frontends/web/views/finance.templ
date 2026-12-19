@@ -1,0 +1,198 @@
+package views
+
+import (
+	"fmt"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"notes-bot/internal/finance"
+)
+
+var financeZone = time.FixedZone("МСК", 3*3600)
+
+var financeKinds = []struct{ Key, Label string }{
+	{"unknown", "Не разобрано"}, {"expense", "Расход"}, {"income", "Доход"},
+	{"refund", "Возврат"}, {"transfer", "Между своими"}, {"ignore", "Не операция"},
+}
+
+type financeSummary struct {
+	Rows                                 []finance.Event
+	Sources                              []string
+	Pending                              int
+	Expenses, Income, Refunds, Transfers int64
+}
+
+func summarizeFinance(events []finance.Event, source, month string) financeSummary {
+	var result financeSummary
+	seen := make(map[string]bool)
+	for _, event := range events {
+		if !seen[event.Source] {
+			result.Sources = append(result.Sources, event.Source)
+			seen[event.Source] = true
+		}
+		event.At = event.At.In(financeZone)
+		if (source != "" && event.Source != source) || (month != "" && event.At.Format("2006-01") != month) {
+			continue
+		}
+		result.Rows = append(result.Rows, event)
+		if !event.Confirmed || event.Kind == "unknown" {
+			result.Pending++
+			continue
+		}
+		switch event.Kind {
+		case "expense":
+			result.Expenses += event.Kopecks
+		case "income":
+			result.Income += event.Kopecks
+		case "refund":
+			result.Refunds += event.Kopecks
+		case "transfer":
+			result.Transfers += event.Kopecks
+		}
+	}
+	sort.Strings(result.Sources)
+	return result
+}
+
+func financeRubles(amount int64) string {
+	if amount < 0 {
+		return "-" + financeRubles(-amount)
+	}
+	return fmt.Sprintf("%d,%02d", amount/100, amount%100)
+}
+
+func financeDisplay(amount int64) string {
+	return strings.TrimSuffix(financeRubles(amount), ",00") + " ₽"
+}
+
+templ financeBar(label string, value, limit int64, color string) {
+	<div class="finance-stat">
+		<span>{ label }</span><strong>{ financeDisplay(value) }</strong>
+		<progress aria-label={ label } class={ color } value={ strconv.FormatInt(value, 10) } max={ strconv.FormatInt(limit, 10) }></progress>
+	</div>
+}
+
+templ financeSetup(token string) {
+	<details class="finance-card">
+		<summary>Подключить iPhone</summary>
+		<ol>
+			<li>Включи VPN для доступа к Notes. <a href="/finance/shortcut" download>Скачай команду</a> и открой её в «Быстрых командах».</li>
+			<li>При импорте вставь ключ ниже и укажи название приложения, например «Т-Банк». Эти параметры можно изменить в первых двух действиях «Текст». Для каждого следующего банка создай копию команды и измени название.</li>
+			<li>В iOS 27 создай автоматизацию «Уведомление» для выбранного приложения. Передай текст уведомления (Body) на вход команды и включи запуск без подтверждения.</li>
+		</ol>
+		<p>В Notes сохраняется текст уведомлений. Для отправки нужен доступ к серверу через VPN. Без связи уведомления теряются. Выбирай только нужные приложения. Никому не передавай ключ и настроенную команду.</p>
+		<code>{ token }</code>
+		<form method="post" action="/finance/rotate">
+			<label><input type="checkbox" required/> Обновлю ключ во всех копиях команды. Старый перестанет работать.</label>
+			<button class="notes-secondary">Заменить ключ</button>
+		</form>
+	</details>
+}
+
+func financePageURL(source, month string, page int) string {
+	params := url.Values{"source": {source}, "month": {month}, "page": {strconv.Itoa(page)}}
+	return "/finance?" + params.Encode()
+}
+
+const financePageSize = 50
+
+templ financeFields(id, source, month string, page int) {
+	<input type="hidden" name="filter_page" value={ strconv.Itoa(page) }/>
+	<input type="hidden" name="id" value={ id }/>
+	<input type="hidden" name="filter_source" value={ source }/>
+	<input type="hidden" name="filter_month" value={ month }/>
+}
+
+templ Finance(events []finance.Event, token string, source string, month string, page int) {
+	{{ data := summarizeFinance(events, source, month) }}
+	{{ pages := max(1, (len(data.Rows)+financePageSize-1)/financePageSize) }}
+	{{ page = max(1, min(page, pages)) }}
+	{{ begin := (page - 1) * financePageSize }}
+	{{ limit := max(data.Income, data.Expenses, data.Refunds, data.Transfers, int64(1)) }}
+	@Page("Финансы", "finance") {
+		<div class="finance">
+			<h1>Финансы</h1>
+			@financeSetup(token)
+			<form action="/finance" method="get">
+				<label>
+					Приложение
+					<select name="source">
+						<option value="">Все приложения</option>
+						for _, name:=range data.Sources {
+							<option value={ name } selected?={ name==source }>{ name }</option>
+						}
+					</select>
+				</label>
+				<label>Месяц по Москве<input name="month" type="month" value={ month }/></label>
+				<button class="notes-secondary">Показать</button>
+				<a href="/finance">Сбросить</a>
+			</form>
+			<section class="finance-card">
+				<h2>Потрачено с учётом возвратов</h2>
+				<strong class="finance-total">{ financeDisplay(data.Expenses-data.Refunds) }</strong>
+				<p>Только подтверждённые операции. Переводы между своими счетами исключены из итога.</p>
+				@financeBar("Расходы", data.Expenses, limit, "out")
+				@financeBar("Доходы", data.Income, limit, "in")
+				@financeBar("Возвраты", data.Refunds, limit, "back")
+				@financeBar("Между своими", data.Transfers, limit, "own")
+			</section>
+			<h2>Уведомления · { strconv.Itoa(len(data.Rows)) }</h2>
+			if len(data.Rows)==0 {
+				<p>За выбранный период уведомлений нет. Проверь фильтры и подключение iPhone.</p>
+			} else {
+				<p>Осталось проверить { strconv.Itoa(data.Pending) } из { strconv.Itoa(len(data.Rows)) }. Для перевода между своими счетами учти одну сторону, вторую пометь «Не операция».</p>
+			}
+			if pages>1 {
+				<nav class="finance-stat" aria-label="Страницы журнала">
+					if page>1 {
+						<a href={ financePageURL(source, month, page-1) }>← Новее</a>
+					}
+					<span>{ strconv.Itoa(page) } из { strconv.Itoa(pages) }</span>
+					if page<pages {
+						<a href={ financePageURL(source, month, page+1) }>Старее →</a>
+					}
+				</nav>
+			}
+			for _, e:=range data.Rows[begin:min(begin+financePageSize,len(data.Rows))] {
+				<article class="finance-card">
+					<header><strong>{ e.Source }</strong><time>{ e.At.Format("02.01.2006 · 15:04 МСК") }</time></header>
+					<div class="finance-body">{ e.Body }</div>
+					if e.Confirmed && e.Kind!="unknown" {
+						<p>Подтверждено</p>
+					} else {
+						<strong class="finance-pending">Проверь категорию и сумму</strong>
+					}
+					<form method="post" action="/finance/label">
+						@financeFields(e.ID, source, month, page)
+						<label>
+							Категория
+							<select name="kind">
+								for _, k:=range financeKinds {
+									<option value={ k.Key } selected?={ e.Kind==k.Key }>{ k.Label }</option>
+								}
+							</select>
+						</label>
+						<label>Сумма, ₽<input type="text" inputmode="decimal" name="amount" value={ financeRubles(e.Kopecks) }/></label>
+						<button class="notes-primary">
+							if e.Confirmed {
+								Сохранить
+							} else {
+								Подтвердить
+							}
+						</button>
+					</form>
+					<details>
+						<summary>Удалить</summary>
+						<form method="post" action="/finance/delete">
+							@financeFields(e.ID, source, month, page)
+							<button class="notes-secondary">Удалить уведомление и его сумму из журнала</button>
+						</form>
+					</details>
+				</article>
+			}
+		</div>
+	}
+}
