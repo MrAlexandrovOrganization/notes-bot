@@ -18,6 +18,8 @@ var (
 	version string
 	//go:embed migrations/001.sql
 	initial string
+	//go:embed migrations/002.sql
+	parts string
 	//go:embed sql/create.sql
 	create string
 	//go:embed sql/claim.sql
@@ -26,6 +28,7 @@ var (
 	state string
 	//go:embed sql/finish.sql
 	finish      string
+	ErrExists   = errors.New("preview exists")
 	ErrNotFound = errors.New("preview not found")
 	errSchema   = errors.New("unsupported command schema")
 )
@@ -43,9 +46,14 @@ func (s Store) Migrate(ctx context.Context) error {
 		}
 		switch v {
 		case 0:
-			_, err := tx.Exec(ctx, initial)
-			return err
+			if _, err := tx.Exec(ctx, initial); err != nil {
+				return err
+			}
+			fallthrough
 		case 1:
+			_, err := tx.Exec(ctx, parts)
+			return err
+		case 2:
 			return nil
 		default:
 			return errSchema
@@ -55,7 +63,7 @@ func (s Store) Migrate(ctx context.Context) error {
 
 func (s Store) CheckSchema(ctx context.Context) error {
 	var v int
-	if err := s.Pool.QueryRow(ctx, version).Scan(&v); err != nil || v != 1 {
+	if err := s.Pool.QueryRow(ctx, version).Scan(&v); err != nil || v != 2 {
 		return errSchema
 	}
 	return nil
@@ -66,7 +74,10 @@ func (s Store) Create(ctx context.Context, id, text string, audio []byte, d comm
 	if source == "" {
 		source = "rules-v1"
 	}
-	_, err := s.Pool.Exec(ctx, create, id, text, audio, source, d)
+	tag, err := s.Pool.Exec(ctx, create, id, text, audio, source, d)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrExists
+	}
 	return err
 }
 func (s Store) Decide(ctx context.Context, id string, accept bool, d commanddraft.Draft) (string, error) {

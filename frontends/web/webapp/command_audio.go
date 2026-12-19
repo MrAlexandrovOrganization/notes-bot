@@ -24,6 +24,15 @@ type commandWhisper interface {
 var errCommandTranscription = errors.New("command transcription unavailable")
 
 func transcribeCommand(ctx context.Context, whisper commandWhisper, data []byte) (string, error) {
+	text, err := transcribePart(ctx, whisper, data)
+	if err == nil && text == "" {
+		return "", errInvalidVoice
+	}
+	return text, err
+}
+
+// Silence is valid inside a longer recording.
+func transcribePart(ctx context.Context, whisper commandWhisper, data []byte) (string, error) {
 	if len(data) > maxCommandAudioBytes || !validVoiceAudio(data, false) {
 		return "", errInvalidVoice
 	}
@@ -60,9 +69,6 @@ func transcribeCommand(ctx context.Context, whisper commandWhisper, data []byte)
 		case pb.JobStatus_DONE:
 			terminal = true
 			text := strings.TrimSpace(result.Text)
-			if text == "" {
-				return "", errInvalidVoice
-			}
 			return text, nil
 		case pb.JobStatus_FAILED:
 			terminal = true

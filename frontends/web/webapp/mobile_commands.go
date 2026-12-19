@@ -32,8 +32,9 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 			return
 		}
 		var input struct {
-			Text  string `json:"text"`
-			Audio []byte `json:"audio"`
+			Text      string                  `json:"text"`
+			Audio     []byte                  `json:"audio"`
+			Recording *commandstore.Recording `json:"recording"`
 		}
 		select {
 		case slot <- struct{}{}:
@@ -46,7 +47,16 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 			mobileError(w, 400)
 			return
 		}
-		if len(input.Audio) > 0 {
+		id := uuid.NewString()
+		voice := len(input.Audio) > 0
+		if input.Recording != nil {
+			transcript, ready := a.commandPart(w, r, *input.Recording, input.Audio)
+			if !ready {
+				return
+			}
+			id = input.Recording.ID
+			input.Text, input.Audio = transcript, nil
+		} else if voice {
 			if a.CommandWhisper == nil {
 				mobileError(w, 503)
 				return
@@ -62,7 +72,7 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 			}
 			input.Text = transcript
 		}
-		if strings.TrimSpace(input.Text) == "" || utf8.RuneCountInString(input.Text) > 2000 || strings.ContainsRune(input.Text, 0) {
+		if strings.TrimSpace(input.Text) == "" || (!voice && utf8.RuneCountInString(input.Text) > 2000) || strings.ContainsRune(input.Text, 0) {
 			mobileError(w, 400)
 			return
 		}
@@ -78,7 +88,7 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 				draft = commanddraft.Draft{Kind: "unknown", Title: input.Text, Date: now.Format(time.DateOnly), Recognizer: draft.Recognizer}
 			}
 		}
-		if draft.Kind == "unknown" && draft.Recognizer == "" && a.CommandModel != nil {
+		if draft.Kind == "unknown" && draft.Recognizer == "" && a.CommandModel != nil && utf8.RuneCountInString(input.Text) <= 2000 {
 			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 			suggestion, err := a.CommandModel.Command(ctx, input.Text, now)
 			cancel()
@@ -91,8 +101,11 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 				}
 			}
 		}
-		id := uuid.NewString()
-		if err := a.Commands.Create(r.Context(), id, input.Text, input.Audio, draft); err != nil {
+		err := a.Commands.Create(r.Context(), id, input.Text, input.Audio, draft)
+		if input.Recording != nil && errors.Is(err, commandstore.ErrExists) {
+			draft, err = a.Commands.Proposal(r.Context(), id)
+		}
+		if err != nil {
 			mobileError(w, 503)
 			return
 		}

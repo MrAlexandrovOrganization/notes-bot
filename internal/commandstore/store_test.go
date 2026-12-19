@@ -57,6 +57,28 @@ func TestPostgresCommandDecisions(t *testing.T) {
 	require.Error(t, s.CheckSchema(ctx))
 	require.NoError(t, s.Migrate(ctx))
 	require.NoError(t, s.CheckSchema(ctx))
+	recording := Recording{ID: uuid.NewString(), Index: 1, Count: 3}
+	audio := []byte("0000ftypM4A ")
+	require.ErrorIs(t, s.SavePart(ctx, recording, audio, "gap"), ErrIncomplete)
+	for i, words := range []string{"Напомни завтра", "", "купить хлеб"} {
+		recording.Index = i
+		require.NoError(t, s.SavePart(ctx, recording, audio, words))
+		require.NoError(t, s.SavePart(ctx, recording, audio, "retry"))
+		found, e := s.HasPart(ctx, recording)
+		require.NoError(t, e)
+		require.True(t, found)
+		if i < 2 {
+			_, e = s.Transcript(ctx, recording)
+			require.ErrorIs(t, e, ErrIncomplete)
+		}
+	}
+	text, e := s.Transcript(ctx, recording)
+	require.NoError(t, e)
+	require.Equal(t, "Напомни завтра купить хлеб", text)
+	d := commanddraft.Parse(text, time.Now())
+	require.NoError(t, s.Create(ctx, recording.ID, text, nil, d))
+	require.ErrorIs(t, s.Create(ctx, recording.ID, text, nil, d), ErrExists)
+	require.NoError(t, s.Migrate(ctx))
 	preview := uuid.NewString()
 	candidate := commanddraft.Draft{Kind: "complete_task", Date: "2027-01-01", Selection: "key", Candidates: []commanddraft.Candidate{{Key: "key", Title: "Купить хлеб", Index: 3, Revision: "original"}}}
 	require.NoError(t, s.Create(ctx, preview, "закрой задачу про хлеб", nil, candidate))
