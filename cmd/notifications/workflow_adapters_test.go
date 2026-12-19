@@ -23,6 +23,7 @@ import (
 
 	"notes-bot/core"
 	"notes-bot/internal/automations"
+	"notes-bot/internal/taskactions"
 	"notes-bot/internal/taskidentity"
 	"notes-bot/notifications"
 	automationpb "notes-bot/proto/automation/v1"
@@ -76,12 +77,35 @@ func TestWorkflowTaskReferencesUseStableIdentity(t *testing.T) {
 }
 
 func TestWorkflowTaskAndReminderIntegration(t *testing.T) {
-	// Core loads its vault configuration once. Both isolated DB scenarios use this vault.
+	// Core loads its vault configuration once. All isolated DB scenarios use this vault.
 	dsn := os.Getenv("TEST_AUTOMATIONS_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set TEST_AUTOMATIONS_DATABASE_URL to a disposable loopback PostgreSQL")
 	}
 	client := workflowTestCore(t)
+	t.Run("calendar task", func(t *testing.T) {
+		ctx := t.Context()
+		pool := workflowTestPool(t)
+		require.NoError(t, notifications.MigrateReminderSchedules(ctx, pool))
+		service := notifications.NewNotificationsServer(pool, &notifications.Config{CalendarOwner: 42})
+		start := time.Date(2031, 3, 7, 23, 30, 0, 0, time.UTC)
+		event, err := service.SaveCalendarEvent(ctx, &notifpb.SaveCalendarEventRequest{UserId: 42, CreateTask: true, Event: &notifpb.CalendarEvent{
+			Id: uuid.NewString(), Title: "Прогулка", StartUnix: start.Unix(), EndUnix: start.Add(time.Hour).Unix(), TzOffset: 3, ReminderMinutes: 15,
+		}})
+		require.NoError(t, err)
+		require.Equal(t, "08-Mar-2031", event.TaskDate)
+		workerCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			taskactions.Run(workerCtx, client, service.CalendarTaskQueue(), "calendar", 42, func() {})
+		}()
+		defer func() { cancel(); <-done }()
+		require.Eventually(t, func() bool {
+			tasks, err := client.GetTasks(ctx, &notespb.DateRequest{Date: event.TaskDate})
+			return err == nil && len(tasks.Tasks) == 1 && tasks.Tasks[0].Id == event.TaskId && tasks.Tasks[0].Text == event.Title
+		}, 8*time.Second, 100*time.Millisecond)
+	})
 	t.Run("ordinary writes", func(t *testing.T) { testWorkflowCreatesOrdinaryTaskAndReminder(t, client) })
 	t.Run("generated task sources", func(t *testing.T) { testWorkflowUsesScheduledAndWorkflowTaskOutputs(t, client) })
 }

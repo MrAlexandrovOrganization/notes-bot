@@ -15,7 +15,10 @@ var reminderSchedulesMigration string
 //go:embed migrations/002_calendar.sql
 var calendarMigration string
 
-const reminderSchedulesVersion = 2
+//go:embed migrations/003_calendar_activity.sql
+var calendarActivityMigration string
+
+const reminderSchedulesVersion = 3
 
 const reminderScheduleMigrationApplied = `
 SELECT EXISTS (SELECT FROM reminder_schedule_schema WHERE version = $1)
@@ -32,7 +35,7 @@ func MigrateReminderSchedules(ctx context.Context, pool *pgxpool.Pool) error {
 		)`); err != nil {
 			return err
 		}
-		for i, migration := range []string{reminderSchedulesMigration, calendarMigration} {
+		for i, migration := range []string{reminderSchedulesMigration, calendarMigration, calendarActivityMigration} {
 			version := i + 1
 			var applied bool
 			if err := tx.QueryRow(ctx, reminderScheduleMigrationApplied, version).Scan(&applied); err != nil {

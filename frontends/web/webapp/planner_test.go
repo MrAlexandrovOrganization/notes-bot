@@ -108,3 +108,54 @@ func TestPlannerEmbeddedCalendar(t *testing.T) {
 	require.Equal(t, store.saved.Event.Id, store.deleted.Id)
 	require.Len(t, core.tasks["21-Dec-2026"], 2)
 }
+
+func TestPlannerWindow(t *testing.T) {
+	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ view, start, end string }{
+		{"day", "2026-03-01", "2026-03-02"}, {"week", "2026-02-23", "2026-03-02"}, {"month", "2026-02-23", "2026-04-06"},
+	} {
+		from, to, ok := plannerWindow(day, tc.view, 3)
+		require.True(t, ok)
+		require.Equal(t, tc.start, from.Format(time.DateOnly))
+		require.Equal(t, tc.end, to.Format(time.DateOnly))
+		require.Equal(t, 21, from.UTC().Hour())
+	}
+	_, _, ok := plannerWindow(day, "year", 3)
+	require.False(t, ok)
+}
+
+type testPlannerHistory struct {
+	clients.SearchService
+	err error
+}
+
+func (h testPlannerHistory) CompletedTasks(_ context.Context, from, until string) ([]clients.CompletedTask, error) {
+	return []clients.CompletedTask{{Title: "Проверено", Date: from}}, h.err
+}
+
+func TestPlannerHistoryOptional(t *testing.T) {
+	a := testApp(t)
+	a.Core = newFakeCore()
+	a.Calendar = new(plannerStub)
+	for _, fail := range []bool{false, true} {
+		h := testPlannerHistory{}
+		if fail {
+			h.err = context.DeadlineExceeded
+		}
+		a.Search = h
+		w := httptest.NewRecorder()
+		a.plannerData(w, httptest.NewRequest("GET", "/automations/planner/data?date=2020-03-01&view=week", nil))
+		require.Equal(t, 200, w.Code)
+		var result struct {
+			HistoryUnavailable bool                    `json:"history_unavailable"`
+			Completed          []clients.CompletedTask `json:"completed"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		require.Equal(t, fail, result.HistoryUnavailable)
+		if !fail {
+			require.Equal(t, "2020-02-24", result.Completed[0].Date)
+		} else {
+			require.Empty(t, result.Completed)
+		}
+	}
+}

@@ -25,8 +25,17 @@ func forecastDay(date string, timezoneOffset, startHour int) (time.Time, time.Ti
 }
 
 func forecastReminderFires(ctx context.Context, r *Reminder, start, end time.Time, tzOffset int) []time.Time {
+	if !r.CreateTask || !taskidentity.ValidTitle(r.Title) {
+		return nil
+	}
+	return scheduleFires(ctx, r, start, end, tzOffset)
+}
+
+// scheduleFires projects one 24-hour window from the actual next firing,
+// including postponements. It is shared by task forecasts and the calendar.
+func scheduleFires(ctx context.Context, r *Reminder, start, end time.Time, tzOffset int) []time.Time {
 	first := r.NextFireAt
-	if !r.IsActive || !r.CreateTask || !taskidentity.ValidTitle(r.Title) || first.IsZero() || !first.Before(end) {
+	if !r.IsActive || first.IsZero() || !first.Before(end) {
 		return nil
 	}
 	var result []time.Time

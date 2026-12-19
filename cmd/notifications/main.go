@@ -157,12 +157,14 @@ func main() {
 	}
 
 	grpcServer := grpcutil.NewServer(logger)
+	calendarOwner, _ := strconv.ParseInt(os.Getenv("ROOT_ID"), 10, 64)
+	cfg.CalendarOwner = calendarOwner
 	reminderServer := notifications.NewNotificationsServer(pool, cfg)
 	var actionWorkers sync.WaitGroup
 	var core notespb.NotesServiceClient
 	var events apb.CoreEventsServiceClient
 	var workflowServer *automations.WorkflowServer
-	if autoEnabled || geoConfig.Address != "" {
+	if autoEnabled || geoConfig.Address != "" || calendarOwner > 0 {
 		conn, err := grpcutil.Dial(cfg.CoreGRPCHost, cfg.CoreGRPCPort)
 		if err != nil {
 			logger.Fatal("Core action connection unavailable")
@@ -170,6 +172,11 @@ func main() {
 		defer conn.Close()
 		core = notespb.NewNotesServiceClient(conn)
 		events = apb.NewCoreEventsServiceClient(conn)
+	}
+	if calendarOwner > 0 {
+		actionWorkers.Go(func() {
+			taskactions.Run(ctx, core, reminderServer.CalendarTaskQueue(), "calendar", calendarOwner, func() { logger.Warn("calendar task delivery failed; retry retained") })
+		})
 	}
 	autoDone := make(chan struct{})
 	if autoEnabled {

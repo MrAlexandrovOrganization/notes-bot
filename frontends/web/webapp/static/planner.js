@@ -28,9 +28,113 @@
   }
   let selected = "";
   let shift = 0, events = [], tasks = [], current, busy = false;
+  let alarms = [], completed = [], draftID, pinch = null, historyUnavailable = false;
+  const showEvents = () => $("events-on").checked;
+  const showAlarms = () => $("alarms-on").checked;
+  const showDone = () => $("done-on").checked;
+  const dayLabel = t => new Date(t * 1000).toLocaleDateString("ru", {
+    day: "numeric", month: "short", timeZone: "UTC"
+  });
+  const stamp = t => dayLabel(t) + ", " + clock(t);
+  const durationLabel = seconds => {
+    const mins = Math.round(seconds / 60);
+    return [mins >= 60 ? Math.floor(mins / 60) + " ч" : "", mins % 60 ? mins % 60 + " мин" : ""].filter(Boolean).join(" ");
+  };
   let days = matchMedia("(min-width: 830px)").matches ? 7 : 1;
   let requestID = 0;
   const grid = $("grid"), scroll = $("scroll"), dialog = $("dialog");
+
+  const preference = key => {
+    try { return localStorage.getItem("planner." + key); } catch { return null; }
+  };
+  function remember(key, value) {
+    try { localStorage.setItem("planner." + key, value); } catch { /* Storage is optional in embedded browsers. */ }
+  }
+  const baseHeight = 76;
+  let zoom = 100;
+  function scale(value, y = scroll.clientHeight / 2) {
+    const next = Math.min(300, Math.max(50, Math.round(value)));
+    const header = grid.firstChild?.offsetHeight || 0;
+    const anchor = Math.max(0, y - header);
+    const top = (scroll.scrollTop + anchor) * next / zoom - anchor;
+    zoom = next;
+    grid.style.setProperty("--hour", (baseHeight * zoom / 100) + "px");
+    $("reset").textContent = zoom + "%";
+    $("minus").disabled = zoom === 50;
+    $("plus").disabled = zoom === 300;
+    if (days && selected) {
+      for (const column of grid.querySelectorAll(".pl-column")) {
+        column.querySelectorAll(".pl-alarm").forEach(node => node.remove());
+        renderSignals(column, Number(column.dataset.start));
+      }
+      scroll.scrollTop = top;
+    }
+  }
+  function changeZoom(value, y) {
+    scale(value, y);
+    remember("scale", zoom);
+  }
+  scale(Number(preference("scale")) || 100);
+  $("minus").onclick = () => changeZoom(zoom - 25);
+  $("plus").onclick = () => changeZoom(zoom + 25);
+  $("reset").onclick = () => changeZoom(100);
+  scroll.addEventListener("wheel", e => {
+    if (!days || !e.ctrlKey) return;
+    e.preventDefault();
+    const delta = Math.sign(e.deltaY) * Math.max(1, Math.abs(e.deltaY));
+    changeZoom(zoom - Math.sign(delta) * Math.max(1, Math.abs(zoom * delta * .006)), e.clientY - scroll.getBoundingClientRect().top);
+  }, {passive:false});
+  // Desktop Safari reports trackpad pinch through gesture events.
+  let gestureZoom = 0;
+  scroll.addEventListener("gesturestart", e => {
+    if (!days || pinch) return;
+    e.preventDefault();
+    gestureZoom = zoom;
+  });
+  scroll.addEventListener("gesturechange", e => {
+    if (!gestureZoom || pinch || !Number.isFinite(e.scale)) return;
+    e.preventDefault();
+    scale(gestureZoom * e.scale, e.clientY ? e.clientY - scroll.getBoundingClientRect().top : undefined);
+  });
+  scroll.addEventListener("gestureend", () => {
+    if (gestureZoom) remember("scale", zoom);
+    gestureZoom = 0;
+  });
+  function gap([a,b]) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
+  scroll.addEventListener("touchstart", e => {
+    if (!days || e.touches.length !== 2) return;
+    e.preventDefault();
+    pinch = {start: Math.max(1, gap(e.touches)), zoom,
+      y: (e.touches[0].clientY + e.touches[1].clientY) / 2 - scroll.getBoundingClientRect().top};
+  }, {passive:false});
+  scroll.addEventListener("touchmove", e => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    scale(pinch.zoom * gap(e.touches) / pinch.start, pinch.y);
+  }, {passive:false});
+  function endPinch() {
+    if (pinch) remember("scale", zoom);
+    pinch = null;
+  }
+  scroll.addEventListener("touchend", endPinch);
+  scroll.addEventListener("touchcancel", endPinch);
+
+  function updateFilters() {
+    const n = [showEvents(),showAlarms(),showDone()].filter(Boolean).length;
+    $("filters").querySelector("summary").textContent = n === 3 ? "Фильтры" : "Фильтры · " + n + "/3";
+  }
+  for (const key of ["events-on", "alarms-on", "done-on"]) {
+    $(key).checked = preference(key) !== "false";
+    $(key).onchange = () => {
+      remember(key, $(key).checked);
+      updateFilters();
+      if (selected) render();
+    };
+  }
+  updateFilters();
+  document.addEventListener("click", e => {
+    if (!$("filters").contains(e.target)) $("filters").open = false;
+  });
 
   async function api(path, body) {
     const response = await fetch("/automations/planner/" + path, body ? {
@@ -48,12 +152,16 @@
     $("status").textContent = "";
     $("add").disabled = true;
     try {
-      const data = await api("data" + (value ? "?date=" + encodeURIComponent(value) : ""));
+      const view = days === 0 ? "month" : days === 7 ? "week" : "day";
+      const data = await api("data?view=" + view + (value ? "&date=" + encodeURIComponent(value) : ""));
       if (id !== requestID) return;
       selected = value || data.today;
       shift = data.offset * 3600;
       events = data.events || [];
       tasks = data.tasks || [];
+      alarms = data.alarms || [];
+      completed = data.completed || [];
+      historyUnavailable = !!data.history_unavailable;
       $("zone").textContent = "UTC" + (data.offset >= 0 ? "+" : "") + data.offset;
       $("date").value = selected;
       $("add").disabled = false;
@@ -63,7 +171,8 @@
       if (days === 0) return;
       const hour = grid.lastChild.offsetHeight / 24;
       if (initial || focus != null) {
-        const first = events.map(e => e.start_unix + shift).filter(t => date(t) === selected).sort((a,b) => a-b)[0];
+        const first = [...(showEvents() ? events.map(e => e.start_unix + shift) : []),
+          ...(showAlarms() ? alarms.map(a => a.fire_unix + shift) : [])].filter(t => date(t) === selected).sort((a,b) => a-b)[0];
         const target = focus ?? first ?? (selected === date(now()) ? now() : midnight(selected) + 9 * 3600);
         scroll.scrollTop = Math.max(0, target % day / 3600 - 1) * hour;
       }
@@ -86,14 +195,17 @@
       const cell = append(grid, "button", "pl-cell", String(Number(key.slice(-2))));
       cell.classList.toggle("outside", outside);
       cell.classList.toggle("current", key === selected);
-      const items = events.filter(e => e.start_unix + shift < t + day && e.end_unix + shift > t)
+      const items = (showEvents() ? events : []).filter(e => e.start_unix + shift < t + day && e.end_unix + shift > t)
         .sort((a,b) => a.start_unix - b.start_unix);
       for (const item of items.slice(0, 3)) {
         const label = append(cell, "span", "", item.title);
         label.style.setProperty("--tone", color(item.category));
       }
       if (items.length > 3) append(cell,"small","","+" + (items.length-3));
-      cell.setAttribute("aria-label", key + ", событий: " + items.length);
+      const count = showDone() ? completed.filter(c => c.date === key).length : 0;
+      const signals = daySignals(t).length;
+      if (signals || count) append(cell,"small","pl-count", [signals ? "🔔" + signals : "", count ? "✓ " + count : ""].filter(Boolean).join("  "));
+      cell.setAttribute("aria-label", key + ", событий: " + items.length + ", напоминаний: " + signals + ", выполнено: " + count);
       cell.onclick = () => { days = 1; load(key); };
     }
     scroll.scrollTop = scroll.scrollLeft = 0;
@@ -103,6 +215,7 @@
     grid.replaceChildren();
     grid.classList.toggle("pl-month", days === 0);
     $("hint").hidden = days === 0;
+    $("zoom").hidden = days === 0;
     $("month").setAttribute("aria-pressed", days === 0);
     $("day").setAttribute("aria-pressed", days === 1);
     $("week").setAttribute("aria-pressed", days === 7);
@@ -147,12 +260,90 @@
         edit(null, t + Math.floor(pos / col.offsetHeight * 96) * quarter);
       };
       if (date(t) === date(now())) append(col, "div", "pl-now").style.top = percent(now() - t);
-      layout(col, t);
+      if (showEvents()) layout(col, t);
+      renderSignals(col, t);
     }
     if (days === 7) scroll.scrollLeft = Math.max(0, (weekday + .5) * grid.lastChild.offsetWidth - scroll.clientWidth / 2 + rail.offsetWidth);
   }
 
+  function daySignals(t) {
+    if (!showAlarms()) return [];
+    return alarms.filter(a => a.fire_unix + shift >= t && a.fire_unix + shift < t + day &&
+      !(a.event_id && showEvents() && events.some(e => e.id === a.event_id &&
+        Math.floor(e.start_unix / 60) === Math.floor(a.fire_unix / 60))))
+      .sort((a,b) => a.fire_unix - b.fire_unix);
+  }
+
+  function showSignals(group) {
+    $("signals").replaceChildren();
+    $("details-heading").textContent = group.length === 1 ? "Напоминание" : "Напоминания";
+    for (const alarm of group) {
+      const t = alarm.fire_unix + shift;
+      const item = append($("signals"), "div", "pl-signal");
+      const linked = alarm.event_id && events.find(e => e.id === alarm.event_id);
+      append(item, "strong", "", alarm.title);
+      if (linked) {
+        const start = linked.start_unix + shift;
+        const when = date(t) === date(start) ? clock(start) : stamp(start);
+        append(item, "p", "", "Событие · " + (linked.title === alarm.title ? "" : linked.title + " · ") + when);
+      }
+      const state = alarm.fired ? "Сработало" : t < now() ? "Время прошло" : "Запланировано";
+      append(item, "p", "", stamp(t) + " · " + state);
+      if (alarm.create_task) append(item, "small", "", "При срабатывании создаётся задача");
+    }
+    if (group.some(a => a.fired)) append($("signals"), "small", "", "Сработало на сервере. Доставка на устройство не подтверждена.");
+    $("details").showModal();
+  }
+  $("dismiss").onclick = () => $("details").close();
+
+  function renderSignals(column, t) {
+    const groups = [];
+    for (const alarm of daySignals(t)) {
+      const last = groups.at(-1);
+      const pixelsPerSecond = baseHeight * zoom / 100 / 3600;
+      if (last && (alarm.fire_unix - last[0].fire_unix) * pixelsPerSecond < 28) last.push(alarm);
+      else groups.push([alarm]);
+    }
+    const cards = [...column.querySelectorAll(".pl-event")];
+    cards.forEach(card => card.classList.remove("with-alarm"));
+    for (const group of groups) {
+      const first = group[0], fire = first.fire_unix + shift;
+      const marker = append(column, "button", "pl-alarm");
+      marker.classList.toggle("past", group.every(a => a.fired || a.fire_unix + shift < now()));
+      const y = (fire - t) * baseHeight * zoom / 100 / 3600;
+      marker.style.top = "clamp(13px, " + percent(fire - t) + ", 100% - 13px)";
+      // Leave room for a tappable dot beside short or overlapping cards.
+      const center = Math.min(Math.max(13, y), column.offsetHeight - 13);
+      for (const card of cards) {
+        if (card.offsetTop < center + 13 && card.offsetTop + card.offsetHeight > center - 13) {
+          marker.classList.add("dot");
+          card.classList.add("with-alarm");
+        }
+      }
+      marker.title = group.map(a => clock(a.fire_unix + shift) + " " + a.title).join(" · ");
+      marker.setAttribute("aria-label", "Напоминание · " + marker.title);
+      append(marker, "b", "", clock(fire));
+      append(marker, "span", "", first.title);
+      if (group.length > 1) append(marker, "b", "", "+" + (group.length - 1));
+      marker.onclick = () => showSignals(group);
+    }
+  }
+
   function renderTasks() {
+    const done = $("completed");
+    done.replaceChildren();
+    if (showDone() && historyUnavailable) append(done, "small", "", "История выполненных задач временно недоступна.");
+    if (showDone() && completed.length) {
+      append(done,"h2","","Выполнено · " + completed.length);
+      const dates = [...new Set(completed.map(item => item.date))].sort();
+      for (const key of dates) {
+        const items = completed.filter(item => item.date === key);
+        const block = append(done, "details", "pl-done");
+        block.open = days === 1;
+        append(block, "summary", "", dayLabel(midnight(key)) + " · " + items.length);
+        for (const item of items) append(block, "p", "", "✓ " + item.title);
+      }
+    }
     $("tasks").replaceChildren();
     if (tasks.length) {
       append($("tasks"), "h2", "", "Задачи на " + selected.split("-").reverse().join("."));
@@ -190,7 +381,10 @@
     const from = Math.max(start, t), to = Math.min(end, t + day);
     const time = (start < t ? "← " : "") + clock(start) + "–" + clock(end) + (end > t + day ? " →" : "");
     const button = append(column, "button", "pl-event", event.title);
-    const details = [time, event.category, event.reminder_minutes >= 0 ? "🔔" : ""].filter(Boolean).join(" · ");
+    const fire = start - event.reminder_minutes * 60;
+    const bell = showAlarms() && event.reminder_minutes >= 0 ?
+      "🔔 " + (date(fire) === date(start) ? clock(fire) : stamp(fire)) : "";
+    const details = [time, bell, event.category].filter(Boolean).join(" · ");
     append(button, "span", "", details);
     button.title = event.title + " · " + details;
     button.setAttribute("aria-label", button.title);
@@ -198,17 +392,20 @@
     button.style.setProperty("--tone", color(event.category));
     Object.assign(button.style, {
       top: percent(from - t), height: percent(to - from),
-      left: lane * 100 / count + "%", width: "calc(" + 100 / count + "% - 2px)"
+      left: lane * 100 / count + "%", width: "calc(" + 100 / count + "% - 2px - var(--alarm-gap, 0px))"
     });
+    if (lane === count - 1) button.classList.add("last-lane");
     if (to === end && to - from >= 1800) append(button, "i", "");
     button.onclick = ev => { ev.stopPropagation(); edit(event); };
     button.onpointerdown = down => {
       if (busy || !down.isPrimary || down.button !== 0) return;
       const resize = down.target.tagName === "I";
       const rect = column.getBoundingClientRect();
-      let moved = false, change = null;
+      let moved = false, change = null, canceled = false;
       button.setPointerCapture(down.pointerId);
       button.onpointermove = move => {
+        if (pinch) canceled = true;
+        if (canceled) return;
         const dx = move.clientX - down.clientX, dy = move.clientY - down.clientY;
         if (!moved && Math.hypot(dx, dy) < 6) return;
         moved = true;
@@ -228,7 +425,7 @@
         if (!moved) return;
         button.onclick = null;
         render();
-        if (change && (change.start_unix !== event.start_unix || change.end_unix !== event.end_unix)) {
+        if (!pinch && !canceled && change && (change.start_unix !== event.start_unix || change.end_unix !== event.end_unix)) {
           mutate("save", change);
         }
       };
@@ -239,9 +436,23 @@
   function defaultStart() {
     return selected === date(now()) ? (Math.floor(now() / quarter) + 1) * quarter : midnight(selected) + 9 * 3600;
   }
+  function describe() {
+    const start = seconds($("start").value), end = seconds($("end").value);
+    const reminder = Number($("reminder").value);
+    const choice = $("task").value;
+    $("duration").textContent = end > start ? "Длительность · " + durationLabel(end - start) : "";
+    $("fire").textContent = reminder >= 0 && Number.isFinite(start) ?
+      "Уведомление · " + stamp(start - reminder * 60) + " (" + $("zone").textContent + ")" : "";
+    $("task-info").textContent = choice === "create" ?
+      "Задача с названием события появится в дневнике через несколько секунд после сохранения. Её дата не изменится при переносе события." :
+      choice ? "При переносе события дата задачи в дневнике останется прежней." : "";
+  }
+  $("end").oninput = $("reminder").onchange = describe;
+
   function edit(event, start, task) {
     if (busy) return;
     current = event;
+    draftID = event?.id || crypto.randomUUID();
     $("error").textContent = "";
     $("heading").textContent = event ? "Событие" : "Новое событие";
     $("delete").hidden = !event;
@@ -256,6 +467,7 @@
       if (!Number.isFinite(next)) return;
       $("end").value = local(next + (duration > 0 ? duration : 3600));
       previous = next;
+      describe();
     };
     $("category").value = event?.category || "";
     $("options").replaceChildren();
@@ -264,6 +476,7 @@
     }
     $("reminder").value = String(event?.reminder_minutes ?? -1);
     $("task").replaceChildren(new Option("Без задачи", ""));
+    if (!event?.task_id) $("task").append(new Option("Создать задачу в день начала", "create"));
     if (event?.task_id) {
       const linked = tasks.find(t => t.id === event.task_id);
       $("task").append(new Option(linked?.title || "Связанная задача · " + event.task_date, "keep"));
@@ -275,9 +488,11 @@
       if (item === task) $("task").value = String(index);
     });
     $("task").onchange = () => {
+      describe();
       const chosen = tasks[$("task").value];
       if (chosen && !$("title").value.trim()) $("title").value = chosen.title;
     };
+    describe();
     dialog.showModal();
   }
 
@@ -307,7 +522,7 @@
     const choice = $("task").value;
     const task = tasks[choice];
     const payload = {
-      id: current?.id || "", version: current?.version || 0,
+      id: draftID, version: current?.version || 0, create_task: choice === "create",
       title: $("title").value.trim(), category: $("category").value.trim(),
       start_unix: seconds($("start").value) - shift, end_unix: seconds($("end").value) - shift,
       reminder_minutes: Number($("reminder").value),

@@ -69,3 +69,15 @@ func TestRunOnePreservesOperationKeyAndUsesTheQueuedOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestCalendarJobBindsPermanentID(t *testing.T) {
+	const id = "5e274fb7-7fed-4510-abad-db21a47386fb"
+	q := &taskActionQueue{job: Job{TaskID: id, OperationKey: id, Date: "21-Dec-2026", Text: "Встреча", ExpiresAt: time.Now().Add(time.Hour)}}
+	core := new(taskActionCore)
+	found, err := runOne(t.Context(), core, q, "calendar", 42)
+	require.True(t, found)
+	require.NoError(t, err)
+	require.Equal(t, id, core.request.TaskId)
+	require.Equal(t, "task-action:calendar:"+id, core.request.OperationId)
+	require.False(t, core.withOrigin)
+}

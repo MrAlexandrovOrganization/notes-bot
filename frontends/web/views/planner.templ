@@ -2,8 +2,8 @@ package views
 
 templ Planner() {
 	@Page("Расписание", "calendar") {
-		<link rel="stylesheet" href="/static/planner.css"/>
-		<script defer src="/static/planner.js"></script>
+		<link rel="stylesheet" href="/static/planner.css?v=2"/>
+		<script defer src="/static/planner.js?v=2"></script>
 		<section class="planner" aria-label="Расписание">
 			<div class="pl-row">
 				if embeddedAutomations(ctx) {
@@ -15,8 +15,10 @@ templ Planner() {
 			</div>
 			<div class="pl-row">
 				<h1>Расписание</h1>
-				<button id="pl-add" class="pl-solid" disabled>@Icon("plus")
-Событие</button>
+				<button id="pl-add" class="pl-solid" disabled>
+					@Icon("plus")
+					Событие
+				</button>
 			</div>
 			<div class="pl-row pl-wrap">
 				<div class="pl-group">
@@ -31,12 +33,35 @@ templ Planner() {
 					<button id="pl-month">Месяц</button>
 				</div>
 			</div>
+			<div class="pl-row pl-controls">
+				<details id="pl-filters">
+					<summary>Фильтры</summary>
+					<div>
+						<label><input type="checkbox" id="pl-events-on" checked/> События</label>
+						<label><input type="checkbox" id="pl-alarms-on" checked/> Напоминания</label>
+						<label><input type="checkbox" id="pl-done-on" checked/> Выполненные задачи</label>
+					</div>
+				</details>
+				<div id="pl-zoom" role="group" aria-label="Масштаб времени">
+					<button id="pl-minus" aria-label="Уменьшить масштаб">−</button>
+					<button id="pl-reset" aria-label="Сбросить масштаб" title="Сбросить масштаб">100%</button>
+					<button id="pl-plus" aria-label="Увеличить масштаб">+</button>
+				</div>
+			</div>
 			<p id="pl-status" role="status">Загружаем расписание…</p>
 			<div id="pl-scroll" hidden>
 				<div id="pl-grid"></div>
 			</div>
 			<small id="pl-hint">Нажми на свободное время, чтобы добавить событие. Перетащи карточку, чтобы перенести его, или потяни за нижний край, чтобы изменить длительность.</small>
 			<div id="pl-tasks"></div>
+			<div id="pl-completed"></div>
+			<dialog id="pl-details" aria-labelledby="pl-details-heading">
+				<div class="pl-row">
+					<h2 id="pl-details-heading">Напоминание</h2>
+					<button id="pl-dismiss">Закрыть</button>
+				</div>
+				<div id="pl-signals"></div>
+			</dialog>
 			<dialog id="pl-dialog" aria-labelledby="pl-heading">
 				<form id="pl-form">
 					<div class="pl-row">
@@ -45,8 +70,10 @@ templ Planner() {
 					</div>
 					<label>Название<input id="pl-title" type="text" required maxlength="200" placeholder="Например, тренировка"/></label>
 					<label>Задача<select id="pl-task"></select></label>
+					<small id="pl-task-info"></small>
 					<label>Начало<input type="datetime-local" id="pl-start" required/></label>
 					<label>Окончание<input type="datetime-local" id="pl-end" required/></label>
+					<small id="pl-duration" aria-live="polite"></small>
 					<label>Категория<input type="text" id="pl-category" maxlength="40" list="pl-options" placeholder="Без категории"/></label>
 					<datalist id="pl-options"></datalist>
 					<label>
@@ -61,6 +88,7 @@ templ Planner() {
 							<option value="1440">За сутки</option>
 						</select>
 					</label>
+					<small id="pl-fire" aria-live="polite"></small>
 					<p id="pl-error" role="alert"></p>
 					<div class="pl-row">
 						<button type="button" id="pl-delete">Удалить</button>

@@ -59,6 +59,13 @@ func TestCalendarAlarmLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list.Events, 1)
 	require.True(t, proto.Equal(moved, list.Events[0]))
+	require.Empty(t, list.Alarms)
+	window := &pb.ListCalendarEventsRequest{UserId: 42, FromUnix: e.StartUnix - 3600, UntilUnix: moved.EndUnix}
+	list, err = service.ListCalendarEvents(ctx, window)
+	require.NoError(t, err)
+	require.Len(t, list.Alarms, 1)
+	require.Equal(t, e.Id, list.Alarms[0].EventId)
+	require.Equal(t, moved.StartUnix-900, list.Alarms[0].FireUnix)
 	alarms, err := ListReminders(ctx, pool, 42)
 	require.NoError(t, err)
 	require.Len(t, alarms, 1)
@@ -69,4 +76,46 @@ func TestCalendarAlarmLifecycle(t *testing.T) {
 	alarms, err = ListReminders(ctx, pool, 42)
 	require.NoError(t, err)
 	require.Empty(t, alarms)
+}
+
+func TestCalendarCreatesOneIndependentTask(t *testing.T) {
+	ctx := t.Context()
+	pool := reminderScheduleTestPool(t)
+	require.NoError(t, MigrateReminderSchedules(ctx, pool))
+	service := NewNotificationsServer(pool, &Config{CalendarOwner: 42})
+	start := time.Date(2030, 1, 1, 22, 0, 0, 0, time.UTC)
+	req := &pb.SaveCalendarEventRequest{UserId: 42, CreateTask: true, Event: &pb.CalendarEvent{
+		Id: uuid.NewString(), Title: "Проверка", StartUnix: start.Unix(), EndUnix: start.Add(time.Hour).Unix(), ReminderMinutes: 15, TzOffset: 3,
+	}}
+	saved, err := service.SaveCalendarEvent(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, "02-Jan-2030", saved.TaskDate)
+	require.NotEmpty(t, saved.TaskId)
+	_, err = service.SaveCalendarEvent(ctx, req)
+	require.Equal(t, codes.Aborted, status.Code(err))
+	alarms, err := ListReminders(ctx, pool, 42)
+	require.NoError(t, err)
+	require.Len(t, alarms, 1)
+	require.False(t, alarms[0].CreateTask)
+	saved.StartUnix += 86400
+	saved.EndUnix += 86400
+	moved, err := service.SaveCalendarEvent(ctx, &pb.SaveCalendarEventRequest{UserId: 42, Event: saved})
+	require.NoError(t, err)
+	require.Equal(t, saved.TaskId, moved.TaskId)
+	require.Equal(t, saved.TaskDate, moved.TaskDate)
+	q := service.CalendarTaskQueue()
+	other, err := q.ClaimTask(ctx, 43)
+	require.NoError(t, err)
+	require.Nil(t, other)
+	job, err := q.ClaimTask(ctx, 42)
+	require.NoError(t, err)
+	require.NotNil(t, job)
+	require.Equal(t, saved.TaskId, job.TaskID)
+	require.Equal(t, saved.TaskDate, job.Date)
+	require.Equal(t, saved.Title, job.Text)
+	require.Error(t, q.CompleteTask(ctx, 42, job.ID, "wrong", true))
+	require.NoError(t, q.CompleteTask(ctx, 42, job.ID, job.LeaseToken, true))
+	duplicate, err := q.ClaimTask(ctx, 42)
+	require.NoError(t, err)
+	require.Nil(t, duplicate)
 }

@@ -149,15 +149,32 @@ message CalendarEvent {
 
 message ListCalendarEventsRequest {
   int64 user_id = 1;
+  // Optional alarm window [from_unix, until_unix), up to 42 days.
+  // Leave both unset for the original events-only response.
+  int64 from_unix = 2;
+  int64 until_unix = 3;
 }
 
 message ListCalendarEventsResponse {
   repeated CalendarEvent events = 1;
+  repeated CalendarAlarm alarms = 2;
+}
+
+message CalendarAlarm {
+  int64 reminder_id = 1;
+  string title = 2;
+  int64 fire_unix = 3;
+  bool create_task = 4;
+  // True for a server-recorded firing, independent of device delivery.
+  bool fired = 5;
+  string event_id = 6;
 }
 
 message SaveCalendarEventRequest {
   int64 user_id = 1;
   CalendarEvent event = 2;
+  // Enqueue one independent diary task on the local calendar date of the start.
+  bool create_task = 3;
 }
 
 message DeleteCalendarEventRequest {

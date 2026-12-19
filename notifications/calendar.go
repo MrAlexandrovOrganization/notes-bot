@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"notes-bot/internal/taskidentity"
 	"notes-bot/internal/timeutil"
 	pb "notes-bot/proto/notifications"
 )
@@ -70,6 +71,10 @@ func (s *NotificationsServer) ListCalendarEvents(ctx context.Context, r *pb.List
 	if r.GetUserId() <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "invalid owner")
 	}
+	includeAlarms := r.FromUnix != 0 || r.UntilUnix != 0
+	if includeAlarms && (r.FromUnix < 0 || r.UntilUnix <= r.FromUnix || r.UntilUnix > 253402300800 || r.UntilUnix-r.FromUnix > 42*86400) {
+		return nil, status.Error(codes.InvalidArgument, "invalid calendar window")
+	}
 	rows, err := s.pool.Query(ctx, calendarList, r.UserId)
 	if err != nil {
 		return nil, calendarError(err)
@@ -87,6 +92,12 @@ func (s *NotificationsServer) ListCalendarEvents(ctx context.Context, r *pb.List
 	}
 	if err := rows.Err(); err != nil {
 		return nil, calendarError(err)
+	}
+	if includeAlarms {
+		out.Alarms, err = s.calendarAlarms(ctx, r.UserId, time.Unix(r.FromUnix, 0), time.Unix(r.UntilUnix, 0))
+		if err != nil {
+			return nil, calendarError(err)
+		}
 	}
 	return out, nil
 }
@@ -110,6 +121,16 @@ func (s *NotificationsServer) SaveCalendarEvent(ctx context.Context, r *pb.SaveC
 	}
 	e := proto.Clone(r.Event).(*pb.CalendarEvent)
 	start, end := time.Unix(e.StartUnix, 0), time.Unix(e.EndUnix, 0)
+	if r.CreateTask {
+		if s.cfg.CalendarOwner != r.UserId {
+			return nil, status.Error(codes.FailedPrecondition, "calendar task queue unavailable")
+		}
+		if e.TaskId != "" || !taskidentity.ValidTitle(e.Title) {
+			return nil, status.Error(codes.InvalidArgument, "invalid calendar task")
+		}
+		e.TaskId = uuid.NewString()
+		e.TaskDate = start.In(timeutil.FixedZone(int(e.TzOffset))).Format("02-Jan-2006")
+	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if e.Version > 0 {
 			if err := cancelCalendarAlarm(ctx, tx, calendarLock, r.UserId, e.Id, e.Version); err != nil {
@@ -131,7 +152,14 @@ func (s *NotificationsServer) SaveCalendarEvent(ctx context.Context, r *pb.SaveC
 			query = calendarUpdate
 			args = append(args, e.Version)
 		}
-		return tx.QueryRow(ctx, query, args...).Scan(&e.Version)
+		if err := tx.QueryRow(ctx, query, args...).Scan(&e.Version); err != nil {
+			return err
+		}
+		if r.CreateTask {
+			_, err := tx.Exec(ctx, calendarEnqueue, e.TaskId, r.UserId, e.TaskDate, e.Title)
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, calendarError(err)

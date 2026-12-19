@@ -30,9 +30,14 @@ var pendingCompletedTasksSQL string
 var updateCompletedTasksSQL string
 
 func completedTasksByDay(content string) map[string]int {
+	counts := make(map[string]int)
+	visitCompletedTasks(content, func(date string, _ []byte) { counts[date]++ })
+	return counts
+}
+
+func visitCompletedTasks(content string, visit func(string, []byte)) {
 	_, body, _ := splitFrontmatter(content)
 	source := []byte(body)
-	counts := make(map[string]int)
 	doc := taskListParser.Parse(text.NewReader(source))
 	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		task, ok := node.(*extast.TaskCheckBox)
@@ -44,13 +49,12 @@ func completedTasksByDay(content string) map[string]int {
 		for i := len(fields) - 1; i >= 0; i-- {
 			date := string(fields[i][1])
 			if day, err := time.Parse(time.DateOnly, date); err == nil && day.Year() > 0 {
-				counts[date]++
+				visit(date, line.Value(source))
 				break
 			}
 		}
 		return ast.WalkContinue, nil
 	})
-	return counts
 }
 
 // Backfill pre-existing revisions from the stored search text in bounded batches.

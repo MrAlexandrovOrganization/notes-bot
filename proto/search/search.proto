@@ -7,6 +7,7 @@ import "google/protobuf/timestamp.proto";
 option go_package = "notes-bot/proto/search";
 
 service SearchService {
+  rpc CompletedTasks(CompletedTasksRequest) returns (CompletedTasksResponse);
   // Product-level search: concrete retrievers are selected by FIND_RETRIEVERS.
   rpc FindNotes       (SearchRequest) returns (SearchResponse);
   rpc SearchByName    (SearchRequest) returns (SearchResponse);
@@ -98,4 +99,20 @@ message ReindexResponse {
   int32 profiled = 7;
   int64 profiles_pending = 8;
   int64 embeddings_pending = 9;
+}
+
+message CompletedTasksRequest {
+  // Civil completion dates YYYY-MM-DD. Exclusive end, up to 42 days.
+  string date_from = 1;
+  string date_until = 2;
+}
+
+message CompletedTask {
+  string id = 1;
+  string title = 2;
+  string date = 3;
+}
+
+message CompletedTasksResponse {
+  repeated CompletedTask tasks = 1;
 }

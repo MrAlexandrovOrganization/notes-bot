@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -35,17 +36,18 @@ type plannerTask struct {
 }
 
 type plannerEvent struct {
-	ID        string `json:"id"`
-	Version   int64  `json:"version"`
-	Title     string `json:"title"`
-	Start     int64  `json:"start_unix"`
-	End       int64  `json:"end_unix"`
-	Category  string `json:"category"`
-	TaskID    string `json:"task_id"`
-	TaskDate  string `json:"task_date"`
-	Reminder  int32  `json:"reminder_minutes"`
-	TaskIndex *int   `json:"task_index,omitempty"`
-	TaskTitle string `json:"task_title,omitempty"`
+	ID         string `json:"id"`
+	Version    int64  `json:"version"`
+	Title      string `json:"title"`
+	Start      int64  `json:"start_unix"`
+	End        int64  `json:"end_unix"`
+	Category   string `json:"category"`
+	TaskID     string `json:"task_id"`
+	TaskDate   string `json:"task_date"`
+	Reminder   int32  `json:"reminder_minutes"`
+	TaskIndex  *int   `json:"task_index,omitempty"`
+	TaskTitle  string `json:"task_title,omitempty"`
+	CreateTask bool   `json:"create_task,omitempty"`
 }
 
 func plannerItem(e *pb.CalendarEvent) plannerEvent {
@@ -70,6 +72,38 @@ func plannerError(w http.ResponseWriter, err error) {
 	mobileJSON(w, code, map[string]string{"error": message})
 }
 
+type plannerHistory interface {
+	CompletedTasks(context.Context, string, string) ([]clients.CompletedTask, error)
+}
+
+type plannerAlarm struct {
+	ID      int64  `json:"reminder_id"`
+	Title   string `json:"title"`
+	Fire    int64  `json:"fire_unix"`
+	Task    bool   `json:"create_task"`
+	Fired   bool   `json:"fired"`
+	EventID string `json:"event_id"`
+}
+
+// Calendar days start at civil midnight even when today's diary changes later.
+func plannerWindow(day time.Time, view string, offset int) (time.Time, time.Time, bool) {
+	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, timeutil.FixedZone(offset))
+	monday := func(d time.Time) time.Time { return d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7)) }
+	switch view {
+	case "", "day":
+		return start, start.AddDate(0, 0, 1), true
+	case "week":
+		start = monday(start)
+		return start, start.AddDate(0, 0, 7), true
+	case "month":
+		first := start.AddDate(0, 0, 1-start.Day())
+		last := first.AddDate(0, 1, -1)
+		return monday(first), monday(last).AddDate(0, 0, 7), true
+	default:
+		return time.Time{}, time.Time{}, false
+	}
+}
+
 func (a *App) plannerData(w http.ResponseWriter, r *http.Request) {
 	today := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours).Format(time.DateOnly)
 	date := r.URL.Query().Get("date")
@@ -81,22 +115,58 @@ func (a *App) plannerData(w http.ResponseWriter, r *http.Request) {
 		plannerError(w, status.Error(codes.InvalidArgument, "date"))
 		return
 	}
+	from, until, ok := plannerWindow(day, r.URL.Query().Get("view"), a.Cfg.TimezoneOffsetHours)
+	if !ok || from.Unix() < 0 || until.Year() > 9999 {
+		plannerError(w, status.Error(codes.InvalidArgument, "window"))
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	list, err := a.Calendar.ListCalendarEvents(ctx, &pb.ListCalendarEventsRequest{UserId: a.Cfg.RootID})
-	if err != nil {
+	g, ctx := errgroup.WithContext(ctx)
+	var list *pb.ListCalendarEventsResponse
+	var items []*clients.Task
+	key := day.Format(automationNotesDate)
+	g.Go(func() error {
+		var err error
+		list, err = a.Calendar.ListCalendarEvents(ctx, &pb.ListCalendarEventsRequest{UserId: a.Cfg.RootID, FromUnix: from.Unix(), UntilUnix: until.Unix()})
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		items, err = a.Core.GetTasks(ctx, key)
+		return err
+	})
+	completed := []clients.CompletedTask{}
+	unavailable := false
+	if from.Format(time.DateOnly) <= today {
+		g.Go(func() error {
+			history, ok := a.Search.(plannerHistory)
+			if !ok {
+				unavailable = true
+				return nil
+			}
+			historyCtx, stop := context.WithTimeout(ctx, 2*time.Second)
+			defer stop()
+			records, err := history.CompletedTasks(historyCtx, from.Format(time.DateOnly), until.Format(time.DateOnly))
+			if err != nil {
+				unavailable = true
+				return nil
+			}
+			completed = append(completed, records...)
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
 		plannerError(w, err)
 		return
+	}
+	alarms := make([]plannerAlarm, 0, len(list.Alarms))
+	for _, alarm := range list.Alarms {
+		alarms = append(alarms, plannerAlarm{ID: alarm.ReminderId, Title: alarm.Title, Fire: alarm.FireUnix, Task: alarm.CreateTask, Fired: alarm.Fired, EventID: alarm.EventId})
 	}
 	events := make([]plannerEvent, 0, len(list.Events))
 	for _, e := range list.Events {
 		events = append(events, plannerItem(e))
-	}
-	key := day.Format(automationNotesDate)
-	items, err := a.Core.GetTasks(ctx, key)
-	if err != nil {
-		plannerError(w, err)
-		return
 	}
 	tasks := make([]plannerTask, 0, len(items))
 	for _, t := range items {
@@ -104,7 +174,7 @@ func (a *App) plannerData(w http.ResponseWriter, r *http.Request) {
 			tasks = append(tasks, plannerTask{ID: t.ID, Title: t.Text, Index: t.Index, Date: key})
 		}
 	}
-	mobileJSON(w, 200, map[string]any{"today": today, "offset": a.Cfg.TimezoneOffsetHours, "events": events, "tasks": tasks})
+	mobileJSON(w, 200, map[string]any{"today": today, "offset": a.Cfg.TimezoneOffsetHours, "events": events, "tasks": tasks, "alarms": alarms, "completed": completed, "history_unavailable": unavailable})
 }
 
 func readPlannerInput(w http.ResponseWriter, r *http.Request, input any) bool {
@@ -121,6 +191,10 @@ func readPlannerInput(w http.ResponseWriter, r *http.Request, input any) bool {
 func (a *App) plannerSave(w http.ResponseWriter, r *http.Request) {
 	e := plannerEvent{Reminder: -1}
 	if !readPlannerInput(w, r, &e) {
+		return
+	}
+	if e.CreateTask && (e.TaskID != "" || e.TaskDate != "" || e.TaskIndex != nil || e.ID == "") {
+		plannerError(w, status.Error(codes.InvalidArgument, "task"))
 		return
 	}
 	if e.ID == "" && e.Version == 0 {
@@ -143,7 +217,7 @@ func (a *App) plannerSave(w http.ResponseWriter, r *http.Request) {
 		}
 		e.TaskID = task.ID
 	}
-	item, err := a.Calendar.SaveCalendarEvent(ctx, &pb.SaveCalendarEventRequest{UserId: a.Cfg.RootID, Event: &pb.CalendarEvent{
+	item, err := a.Calendar.SaveCalendarEvent(ctx, &pb.SaveCalendarEventRequest{UserId: a.Cfg.RootID, CreateTask: e.CreateTask, Event: &pb.CalendarEvent{
 		Id: e.ID, Version: e.Version, Title: strings.TrimSpace(e.Title), StartUnix: e.Start, EndUnix: e.End, Category: strings.TrimSpace(e.Category), TaskId: e.TaskID, TaskDate: e.TaskDate, ReminderMinutes: e.Reminder, TzOffset: int32(a.Cfg.TimezoneOffsetHours),
 	}})
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 )
 
 type Config struct {
+	CalendarOwner         int64
 	DBHost                string
 	DBPort                string
 	DBName                string

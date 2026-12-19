@@ -29,10 +29,10 @@ func ValidTitle(text string) bool {
 }
 
 type Job struct {
-	ID                                   int64
-	AutomationRuleID                     int64
-	LeaseToken, Date, Text, OperationKey string
-	ExpiresAt                            time.Time
+	ID                                           int64
+	AutomationRuleID                             int64
+	LeaseToken, Date, Text, OperationKey, TaskID string
+	ExpiresAt                                    time.Time
 }
 
 type Queue interface {
@@ -76,7 +76,7 @@ func runOne(ctx context.Context, core pb.NotesServiceClient, queue Queue, source
 	writeCtx, cancel := context.WithDeadline(ctx, deadline)
 	request := &pb.AddTaskOnceRequest{
 		Date: job.Date, TaskText: job.Text, OperationId: "task-action:" + source + ":" + job.OperationKey,
-		AutomationRuleId: job.AutomationRuleID,
+		AutomationRuleId: job.AutomationRuleID, TaskId: job.TaskID,
 	}
 	if job.AutomationRuleID > 0 {
 		_, err = core.AddAutomationTaskOnce(writeCtx, request)
