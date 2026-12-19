@@ -30,8 +30,8 @@ func transcribeCommand(ctx context.Context, whisper commandWhisper, data []byte)
 	if whisper == nil {
 		return "", errCommandTranscription
 	}
-	// Reserve one second for cleanup, including when the phone disconnects.
-	ctx, cancel := context.WithTimeout(ctx, 19*time.Second)
+	// Leave room for cleanup, optional model inference and delivery before the iOS deadline.
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	// No durable voice outbox for a preview. Let abandoned jobs expire even
 	// when the process exits before cleanup.

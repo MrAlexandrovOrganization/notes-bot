@@ -21,7 +21,8 @@ var (
 	reminderPrefix = regexp.MustCompile(`(?i)^(напомни( мне)?|(создай|добавь|поставь) (напоминание|уведомление))([ ,:–—]|$)`)
 	taskPrefix     = regexp.MustCompile(`(?i)^((создай|добавь|поставь) (мне )?задачу|запиши в дела|задача)([ ,:–—]|$)`)
 	dayToken       = regexp.MustCompile(`(?i)(^|[ ,])(на )?(завтра|сегодня)([ ,]|$)`)
-	clockToken     = regexp.MustCompile(`(?i)(^|[ ,])(в |на )?([0-9]{1,2}:[0-9]{2})([ ,]|$)`)
+	spokenClock    = regexp.MustCompile(`(?i)(^|[ ,])(в|на) ([0-9]{1,2})\.([0-9]{2})([ ,.]|$)`)
+	clockToken     = regexp.MustCompile(`(?i)(^|[ ,])(в |на )?([0-9]{1,2}:[0-9]{2})([ ,.]|$)`)
 	offsetToken    = regexp.MustCompile(`(?i)(^|[ ,])через ([0-9]{1,5}) минут(у|ы)?([ ,]|$)`)
 	unsupported    = regexp.MustCompile(`(?i)(^|[^\pL\pN])(не|через|послезавтра|напомни|создай|добавь|поставь|ежедневно)([^\pL\pN]|$)`)
 )
@@ -54,6 +55,10 @@ func Parse(text string, now time.Time) Draft {
 		match := rest[loc[0]:loc[1]]
 		rest = clean(rest[:loc[0]] + " " + rest[loc[1]:])
 		return match
+	}
+	if draft.Kind == "reminder" {
+		// Whisper can render a spoken clock as "в 9.30". Keep bare decimal numbers intact.
+		rest = spokenClock.ReplaceAllString(rest, "${1}${2} ${3}:${4}${5}")
 	}
 	day := take(dayToken)
 	if strings.Contains(strings.ToLower(day), "завтра") {
