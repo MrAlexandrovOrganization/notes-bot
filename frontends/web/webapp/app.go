@@ -17,18 +17,21 @@ import (
 
 // App holds shared dependencies for all HTTP handlers.
 type App struct {
-	Automations   apb.AutomationsServiceClient
-	Workflows     apb.WorkflowsServiceClient
-	GeoReminders  geopb.GeoRemindersServiceClient
-	English       englishpb.EnglishServiceClient
-	Cfg           *config.Config
-	Core          clients.CoreService
-	Notifications clients.NotificationsService
-	Search        clients.SearchService
-	LLM           clients.LLMService
-	Voice         mobileVoiceStore
-	Pomodoro      pomodoroStore
-	Logger        *zap.Logger
+	CommandModel   *clients.LLMClient
+	Automations    apb.AutomationsServiceClient
+	Workflows      apb.WorkflowsServiceClient
+	GeoReminders   geopb.GeoRemindersServiceClient
+	English        englishpb.EnglishServiceClient
+	Cfg            *config.Config
+	Core           clients.CoreService
+	Notifications  clients.NotificationsService
+	Search         clients.SearchService
+	LLM            clients.LLMService
+	Voice          mobileVoiceStore
+	Commands       commandStore
+	CommandWhisper commandWhisper
+	Pomodoro       pomodoroStore
+	Logger         *zap.Logger
 
 	// revokedSessions tracks logged-out session IDs until their natural
 	// expiry, so a stolen cookie cannot outlive a logout.

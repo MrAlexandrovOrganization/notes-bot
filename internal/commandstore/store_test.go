@@ -1,0 +1,109 @@
+package commandstore
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+
+	"notes-bot/internal/commanddraft"
+)
+
+func TestPostgresCommandDecisions(t *testing.T) {
+	dsn := os.Getenv("TEST_VOICE_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires isolated local test database")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid local database configuration")
+	}
+	checkHost := func(host string) {
+		if !filepath.IsAbs(host) && host != "localhost" && !net.ParseIP(host).IsLoopback() {
+			t.Fatal("only local socket or loopback test databases allowed")
+		}
+	}
+	checkHost(cfg.ConnConfig.Host)
+	for _, fallback := range cfg.ConnConfig.Fallbacks {
+		checkHost(fallback.Host)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	admin, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer admin.Close()
+	schema := pgx.Identifier{"command_test_" + uuid.NewString()}.Sanitize()
+	_, err = admin.Exec(ctx, "CREATE SCHEMA "+schema)
+	require.NoError(t, err)
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_, err := admin.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE")
+		require.NoError(t, err)
+	}()
+	cfg = cfg.Copy()
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer pool.Close()
+	s := Store{Pool: pool}
+	require.Error(t, s.CheckSchema(ctx))
+	require.NoError(t, s.Migrate(ctx))
+	require.NoError(t, s.CheckSchema(ctx))
+	id := uuid.NewString()
+	proposed := commanddraft.Draft{Kind: "task", Date: "2027-01-01", Title: "хлеб"}
+	final := proposed
+	final.Title = "сыр"
+	_, err = s.Decide(ctx, id, true, final)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.NoError(t, s.Create(ctx, id, "купить хлеб", nil, proposed))
+	require.NoError(t, s.Migrate(ctx))
+	type answer struct {
+		state string
+		err   error
+	}
+	results := make(chan answer, 8)
+	for range cap(results) {
+		go func() { state, err := s.Decide(ctx, id, true, final); results <- answer{state, err} }()
+	}
+	wins := 0
+	for range cap(results) {
+		result := <-results
+		require.NoError(t, result.err)
+		if result.state == "claimed" {
+			wins++
+		} else {
+			require.Equal(t, "applying", result.state)
+		}
+	}
+	require.Equal(t, 1, wins)
+	require.NoError(t, s.Finish(ctx, id, true))
+	check := func(id string, accept bool, d commanddraft.Draft, want string) {
+		t.Helper()
+		got, err := s.Decide(ctx, id, accept, d)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	check(id, true, final, "applied")
+	check(id, true, proposed, "conflict")
+	check(id, false, commanddraft.Draft{}, "conflict")
+	rejected := uuid.NewString()
+	require.NoError(t, s.Create(ctx, rejected, "купить хлеб", []byte("0000ftypM4A "), proposed))
+	for range 2 {
+		check(rejected, false, commanddraft.Draft{}, "rejected")
+	}
+	check(rejected, true, final, "conflict")
+	require.ErrorIs(t, s.Finish(ctx, rejected, true), ErrNotFound)
+	failed := uuid.NewString()
+	require.NoError(t, s.Create(ctx, failed, "купить хлеб", nil, proposed))
+	check(failed, true, final, "claimed")
+	require.NoError(t, s.Finish(ctx, failed, false))
+	check(failed, true, final, "failed")
+}

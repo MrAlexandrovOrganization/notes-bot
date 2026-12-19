@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/web/webapp"
+	"notes-bot/internal/commandstore"
 	"notes-bot/internal/env"
 	"notes-bot/internal/mobilevoice"
 	"notes-bot/internal/pomodoro"
@@ -43,6 +44,15 @@ func startVoice(ctx context.Context, app *webapp.App, core *clients.CoreClient, 
 			return nil, nil, err
 		}
 		app.Pomodoro = timer
+		commands := &commandstore.Store{Pool: pool}
+		if err := commands.CheckSchema(dbCtx); err != nil {
+			pool.Close()
+			return nil, nil, err
+		}
+		app.Commands = commands
+		if model := os.Getenv("NOTES_COMMAND_MODEL"); model != "" {
+			app.CommandModel = clients.NewLLMClient(app.Cfg.LLMHost, app.Cfg.LLMPort, model)
+		}
 	}
 	if err := store.CheckSchema(dbCtx); err != nil {
 		pool.Close()
@@ -54,6 +64,7 @@ func startVoice(ctx context.Context, app *webapp.App, core *clients.CoreClient, 
 		return nil, nil, errors.New("failed to configure voice Transcriber client")
 	}
 	app.Voice = store
+	app.CommandWhisper = whisper
 	worker := mobilevoice.NewWorker(store, whisper, core, app.Logger)
 	done := make(chan struct{})
 	go func() {

@@ -1,0 +1,184 @@
+package webapp
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"notes-bot/frontends/telegram/clients"
+	"notes-bot/frontends/web/views"
+	"notes-bot/internal/commanddraft"
+	"notes-bot/internal/commandstore"
+	"notes-bot/internal/timeutil"
+)
+
+type commandStore interface {
+	Create(context.Context, string, string, []byte, commanddraft.Draft) error
+	Decide(context.Context, string, bool, commanddraft.Draft) (string, error)
+	Finish(context.Context, string, bool) error
+}
+
+func (a *App) registerCommands(mux *http.ServeMux) {
+	slot := make(chan struct{}, 1)
+	mux.HandleFunc("POST /mobile/v1/commands/preview", func(w http.ResponseWriter, r *http.Request) {
+		if a.Commands == nil {
+			mobileError(w, 503)
+			return
+		}
+		var input struct {
+			Text  string `json:"text"`
+			Audio []byte `json:"audio"`
+		}
+		select {
+		case slot <- struct{}{}:
+			defer func() { <-slot }()
+		default:
+			mobileError(w, 429)
+			return
+		}
+		if decodeMobileJSON(http.MaxBytesReader(w, r.Body, (1<<20)+1024), &input) != nil || (len(input.Audio) > 0) == (strings.TrimSpace(input.Text) != "") || len(input.Audio) > maxCommandAudioBytes {
+			mobileError(w, 400)
+			return
+		}
+		if len(input.Audio) > 0 {
+			if a.CommandWhisper == nil {
+				mobileError(w, 503)
+				return
+			}
+			transcript, err := transcribeCommand(r.Context(), a.CommandWhisper, input.Audio)
+			if errors.Is(err, errInvalidVoice) {
+				mobileError(w, 400)
+				return
+			}
+			if err != nil {
+				mobileError(w, 503)
+				return
+			}
+			input.Text = transcript
+		}
+		if strings.TrimSpace(input.Text) == "" || utf8.RuneCountInString(input.Text) > 2000 || strings.ContainsRune(input.Text, 0) {
+			mobileError(w, 400)
+			return
+		}
+		now := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours)
+		draft := commanddraft.Parse(input.Text, now)
+		if draft.Kind == "unknown" && a.CommandModel != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+			suggestion, err := a.CommandModel.Command(ctx, input.Text, now)
+			cancel()
+			if err == nil {
+				draft = suggestion
+			}
+		}
+		id := uuid.NewString()
+		if err := a.Commands.Create(r.Context(), id, input.Text, input.Audio, draft); err != nil {
+			mobileError(w, 503)
+			return
+		}
+		mobileJSON(w, 200, map[string]any{"id": id, "text": input.Text, "draft": draft, "offset": a.Cfg.TimezoneOffsetHours})
+	})
+	mux.HandleFunc("POST /mobile/v1/commands/{id}/decision", a.commandDecision)
+}
+
+func (a *App) commandDecision(w http.ResponseWriter, r *http.Request) {
+	var decision struct {
+		Accept *bool              `json:"accept"`
+		Draft  commanddraft.Draft `json:"draft"`
+	}
+	if !mobileDecode(w, r, &decision) {
+		return
+	}
+	id := r.PathValue("id")
+	if !mobileOperationID.MatchString(id) || decision.Accept == nil {
+		mobileError(w, 400)
+		return
+	}
+	if a.Commands == nil {
+		mobileError(w, 503)
+		return
+	}
+	d := decision.Draft
+	accept := *decision.Accept
+	var apply func(context.Context) bool
+	if accept {
+		d.Title = strings.TrimSpace(d.Title)
+		apply = a.prepareCommand(id, d)
+		if apply == nil {
+			mobileError(w, 400)
+			return
+		}
+	} else {
+		d = commanddraft.Draft{}
+	}
+	state, err := a.Commands.Decide(r.Context(), id, accept, d)
+	if errors.Is(err, commandstore.ErrNotFound) {
+		mobileError(w, 404)
+		return
+	}
+	if err != nil {
+		mobileError(w, 503)
+		return
+	}
+	if state == "claimed" && accept {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+		ok := apply(ctx)
+		cancel()
+		finish, stop := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		defer stop()
+		if err := a.Commands.Finish(finish, id, ok); err != nil || !ok {
+			mobileError(w, 503)
+			return
+		}
+		state = "applied"
+	}
+	if (accept && state != "applied") || (!accept && state != "rejected") {
+		mobileError(w, 409)
+		return
+	}
+	mobileJSON(w, 200, map[string]string{"status": state})
+}
+
+// Validate all edits before claiming the preview. Only the claim winner runs the closure.
+func (a *App) prepareCommand(id string, d commanddraft.Draft) func(context.Context) bool {
+	if d.Title == "" || strings.ContainsAny(d.Title, "\r\n\x00") || utf8.RuneCountInString(d.Title) > 500 {
+		return nil
+	}
+	day, err := time.Parse(time.DateOnly, d.Date)
+	if err != nil || day.Year() < 1900 || day.Year() > 9999 {
+		return nil
+	}
+	switch d.Kind {
+	case "task":
+		core, ok := a.Core.(clients.IdempotentTaskService)
+		if !ok || d.Time != "" {
+			return nil
+		}
+		date := day.Format("02-Jan-2006")
+		return func(ctx context.Context) bool {
+			if _, err := a.Core.EnsureNote(ctx, date); err != nil {
+				return false
+			}
+			saved, err := core.AddTaskOnce(ctx, date, d.Title, "mobile-task:"+id)
+			return err == nil && saved
+		}
+	case "reminder":
+		now := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours)
+		at, err := time.ParseInLocation("2006-01-02 15:04", d.Date+" "+d.Time, now.Location())
+		if err != nil || !at.After(now) || a.Notifications == nil {
+			return nil
+		}
+		params, err := formToScheduleParams(views.ReminderFormData{ScheduleType: "once", Date: d.Date, Hour: at.Hour(), Minute: at.Minute()}, a.Cfg.TimezoneOffsetHours)
+		if err != nil {
+			return nil
+		}
+		return func(ctx context.Context) bool {
+			_, err := a.Notifications.CreateReminder(ctx, a.Cfg.RootID, d.Title, "once", params, false)
+			return err == nil
+		}
+	}
+	return nil
+}

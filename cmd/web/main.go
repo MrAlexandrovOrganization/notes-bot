@@ -16,6 +16,7 @@ import (
 	"notes-bot/frontends/web/config"
 	"notes-bot/frontends/web/webapp"
 	"notes-bot/internal/applog"
+	"notes-bot/internal/commandstore"
 	"notes-bot/internal/grpcutil"
 	"notes-bot/internal/pomodoro"
 	"notes-bot/internal/telemetry"
@@ -53,6 +54,10 @@ func main() {
 		store := pomodoro.Store{Pool: pool}
 		if err := store.Migrate(dbCtx); err != nil {
 			logger.Fatal("Pomodoro migration failed")
+		}
+		commands := &commandstore.Store{Pool: pool}
+		if err := commands.Migrate(dbCtx); err != nil {
+			logger.Fatal("command migration failed")
 		}
 		return
 	}
