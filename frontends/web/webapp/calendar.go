@@ -15,6 +15,11 @@ func (a *App) registerCalendarRoutes(mux *http.ServeMux) {
 }
 
 func (a *App) handleCalendar(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if !q.Has("year") && !q.Has("month") && !q.Has("simple") {
+		a.handlePlanner(w, r)
+		return
+	}
 	ctx := r.Context()
 
 	now := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours)

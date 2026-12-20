@@ -83,6 +83,7 @@ func TestPlannerEmbeddedCalendar(t *testing.T) {
 	page := request("", "", origin)
 	require.Equal(t, 200, page.Code)
 	require.Contains(t, page.Body.String(), "planner.js")
+	require.Contains(t, page.Body.String(), `data-embedded="true"`)
 	require.NotContains(t, page.Body.String(), "notes-tabs")
 	const path = "/data?date=2026-12-21"
 	data := request(path, "", origin)
@@ -158,4 +159,29 @@ func TestPlannerHistoryOptional(t *testing.T) {
 			require.Empty(t, result.Completed)
 		}
 	}
+}
+
+func TestCalendarJournalEntry(t *testing.T) {
+	a := testApp(t)
+	a.Cfg.TimezoneOffsetHours = 3
+	core := newFakeCore()
+	core.existingDates = []string{"29-Nov-2026", "30-Nov-2026", "21-Dec-2026", "03-Jan-2027", "04-Jan-2027"}
+	a.Core, a.Calendar = core, new(plannerStub)
+	router := a.NewRouter()
+	get := func(path string) string {
+		req := httptest.NewRequest(http.MethodGet, "https://notes.invalid"+path, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: a.signSession(newSessionID(), time.Now().Add(time.Hour))})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+	page := get("/calendar?date=2026-12-21")
+	require.Contains(t, page, "pl-journal")
+	require.Contains(t, page, "data-embedded=\"false\"")
+	require.NotContains(t, page, "‹ Автоматизации")
+	month := get("/automations/planner/data?date=2026-12-21&view=month")
+	require.Contains(t, month, `"note_days":["2026-11-30","2026-12-21","2027-01-03"]`)
+	require.Empty(t, core.ensuredNote)
+	require.Contains(t, get("/day?date=21-Dec-2026"), "/calendar?date=2026-12-21")
 }

@@ -26,6 +26,16 @@
     parent.append(node);
     return node;
   }
+  const params = new URLSearchParams(location.search);
+  const journal = location.pathname === "/calendar" || params.get("entry") === "journal";
+  const journalLink = $("journal");
+  function journalURL(key) {
+    if (journalLink.dataset.embedded === "true") return "/automations/planner/journal?date=" + key;
+    const [year, month, day] = key.split("-");
+    const name = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(month)-1];
+    return "/day?date=" + day + "-" + name + "-" + year;
+  }
+  let noteDays = new Set();
   let selected = "";
   let shift = 0, events = [], tasks = [], current, busy = false;
   let alarms = [], completed = [], draftID, pinch = null, historyUnavailable = false;
@@ -40,7 +50,7 @@
     const mins = Math.round(seconds / 60);
     return [mins >= 60 ? Math.floor(mins / 60) + " ч" : "", mins % 60 ? mins % 60 + " мин" : ""].filter(Boolean).join(" ");
   };
-  let days = matchMedia("(min-width: 830px)").matches ? 7 : 1;
+  let days = journal ? 0 : matchMedia("(min-width: 830px)").matches ? 7 : 1;
   let requestID = 0;
   const grid = $("grid"), scroll = $("scroll"), dialog = $("dialog");
 
@@ -151,12 +161,22 @@
     if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) value = "";
     $("status").textContent = "";
     $("add").disabled = true;
+    if (journal && days === 0) {
+      if (!value || !Number.isFinite(midnight(value)) || date(midnight(value)) !== value) value = journalLink.dataset.today;
+      selected = value;
+      $("date").value = selected;
+      events = []; alarms = []; tasks = []; completed = [];
+      noteDays.clear();
+      scroll.hidden = false;
+      render();
+    }
     try {
       const view = days === 0 ? "month" : days === 7 ? "week" : "day";
       const data = await api("data?view=" + view + (value ? "&date=" + encodeURIComponent(value) : ""));
       if (id !== requestID) return;
       selected = value || data.today;
       shift = data.offset * 3600;
+      noteDays = new Set(data.note_days || []);
       events = data.events || [];
       tasks = data.tasks || [];
       alarms = data.alarms || [];
@@ -206,12 +226,23 @@
       const signals = daySignals(t).length;
       if (signals || count) append(cell,"small","pl-count", [signals ? "🔔" + signals : "", count ? "✓ " + count : ""].filter(Boolean).join("  "));
       cell.setAttribute("aria-label", key + ", событий: " + items.length + ", напоминаний: " + signals + ", выполнено: " + count);
-      cell.onclick = () => { days = 1; load(key); };
+      cell.classList.toggle("has-note", noteDays.has(key));
+      cell.title = (journal ? "Открыть дневник за " : "Расписание на ") + dayLabel(t) + (noteDays.has(key) ? " · Есть заметка" : "");
+      cell.onclick = () => {
+        if (journal) location.assign(journalURL(key));
+        else { days = 1; load(key); }
+      };
     }
     scroll.scrollTop = scroll.scrollLeft = 0;
   }
 
   function render() {
+    journalLink.href = journalURL(selected);
+    journalLink.textContent = "Дневник · " + dayLabel(midnight(selected));
+    $("caption").hidden = !journal || days !== 0;
+    $("period").textContent = new Date(midnight(selected) * 1000).toLocaleDateString("ru", {
+      month: "long", year: "numeric", timeZone: "UTC"
+    });
     grid.replaceChildren();
     grid.classList.toggle("pl-month", days === 0);
     $("hint").hidden = days === 0;
@@ -561,5 +592,5 @@
   $("today").onclick = () => load("", now());
   $("day").onclick = () => { days = 1; load(selected); };
   $("week").onclick = () => { days = 7; load(selected); };
-  load(new URLSearchParams(location.search).get("date") || "");
+  load(params.get("date") || "");
 })();

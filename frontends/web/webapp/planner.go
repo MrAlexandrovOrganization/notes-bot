@@ -55,10 +55,15 @@ func plannerItem(e *pb.CalendarEvent) plannerEvent {
 }
 
 func (a *App) registerPlannerRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /automations/planner", func(w http.ResponseWriter, r *http.Request) { a.render(w, r, views.Planner()) })
+	mux.HandleFunc("GET /automations/planner", a.handlePlanner)
 	mux.HandleFunc("GET /automations/planner/data", a.plannerData)
 	mux.HandleFunc("POST /automations/planner/save", a.plannerSave)
 	mux.HandleFunc("POST /automations/planner/delete", a.plannerDelete)
+}
+
+func (a *App) handlePlanner(w http.ResponseWriter, r *http.Request) {
+	today, _ := time.Parse(automationNotesDate, timeutil.TodayDate(a.Cfg.TimezoneOffsetHours, a.Cfg.DayStartHour))
+	a.render(w, r, views.Planner(today.Format(time.DateOnly)))
 }
 
 func plannerError(w http.ResponseWriter, err error) {
@@ -136,6 +141,23 @@ func (a *App) plannerData(w http.ResponseWriter, r *http.Request) {
 		items, err = a.Core.GetTasks(ctx, key)
 		return err
 	})
+	noteDays := []string{}
+	if r.URL.Query().Get("view") == "month" {
+		g.Go(func() error {
+			dates, err := a.Core.GetExistingDates(ctx)
+			if err != nil {
+				return nil // Missing markers should not block calendar navigation.
+			}
+			start, end := from.Format(time.DateOnly), until.Format(time.DateOnly)
+			for _, raw := range dates {
+				d, err := time.Parse(automationNotesDate, raw)
+				if key := d.Format(time.DateOnly); err == nil && key >= start && key < end {
+					noteDays = append(noteDays, key)
+				}
+			}
+			return nil
+		})
+	}
 	completed := []clients.CompletedTask{}
 	unavailable := false
 	if from.Format(time.DateOnly) <= today {
@@ -174,7 +196,7 @@ func (a *App) plannerData(w http.ResponseWriter, r *http.Request) {
 			tasks = append(tasks, plannerTask{ID: t.ID, Title: t.Text, Index: t.Index, Date: key})
 		}
 	}
-	mobileJSON(w, 200, map[string]any{"today": today, "offset": a.Cfg.TimezoneOffsetHours, "events": events, "tasks": tasks, "alarms": alarms, "completed": completed, "history_unavailable": unavailable})
+	mobileJSON(w, 200, map[string]any{"note_days": noteDays, "today": today, "offset": a.Cfg.TimezoneOffsetHours, "events": events, "tasks": tasks, "alarms": alarms, "completed": completed, "history_unavailable": unavailable})
 }
 
 func readPlannerInput(w http.ResponseWriter, r *http.Request, input any) bool {

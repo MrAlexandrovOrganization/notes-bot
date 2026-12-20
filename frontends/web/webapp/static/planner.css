@@ -93,3 +93,7 @@
 .planner button.pl-alarm.dot {padding:0;width:24px;max-width:none;right:1px}
 .planner button.pl-alarm.dot :is(b,span) {display:none}
 .planner button.pl-alarm.dot::before {width:9px;height:9px}
+#pl-period::first-letter {text-transform:uppercase}
+.planner button.pl-cell.has-note {position:relative}
+.pl-cell.has-note::before {content:"";position:absolute;top:6px;right:5px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.planner button.pl-cell:hover,.planner button.pl-cell:focus-visible {box-shadow:inset 0 0 0 2px var(--accent)}
