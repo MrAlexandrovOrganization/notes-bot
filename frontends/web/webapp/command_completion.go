@@ -10,14 +10,10 @@ import (
 	pb "notes-bot/proto/notes"
 )
 
-func (a *App) findCommandTasks(ctx context.Context, d *commanddraft.Draft, now time.Time) error {
+func (a *App) findCommandTasks(ctx context.Context, d *commanddraft.Draft) error {
 	date, err := time.Parse(time.DateOnly, d.Date)
 	if err != nil {
 		return err
-	}
-	if now.Hour() < a.Cfg.DayStartHour {
-		date = date.AddDate(0, 0, -1)
-		d.Date = date.Format(time.DateOnly)
 	}
 	tasks, err := a.Core.GetTasks(ctx, date.Format("02-Jan-2006"))
 	if err != nil {

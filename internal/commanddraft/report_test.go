@@ -17,7 +17,7 @@ func TestCompletionReport(t *testing.T) {
 		"Я перевёл деньги маме":    "Перевести маме деньги",
 		"Вчера я забрал заказ":     "Забрать заказ",
 	} {
-		d := Parse(phrase, now)
+		d := Parse(phrase, now, 0)
 		if d.Kind != "complete_task" || !Match(d.Title, title) || d.Title == "" {
 			t.Errorf("%q => %+v", phrase, d)
 		}
@@ -36,7 +36,7 @@ func TestCompletionReport(t *testing.T) {
 		"Я забыл купить хлеб",
 		"Я завтра купил хлеб",
 		"Я купил хлеб, но не молоко"} {
-		if d := Parse(s, now); d.Kind != "unknown" {
+		if d := Parse(s, now, 0); d.Kind != "unknown" {
 			t.Errorf("%q => %+v", s, d)
 		}
 	}

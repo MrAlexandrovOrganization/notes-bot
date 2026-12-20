@@ -75,7 +75,7 @@ func TestPostgresCommandDecisions(t *testing.T) {
 	text, e := s.Transcript(ctx, recording)
 	require.NoError(t, e)
 	require.Equal(t, "Напомни завтра купить хлеб", text)
-	d := commanddraft.Parse(text, time.Now())
+	d := commanddraft.Parse(text, time.Now(), 0)
 	require.NoError(t, s.Create(ctx, recording.ID, text, nil, d))
 	require.ErrorIs(t, s.Create(ctx, recording.ID, text, nil, d), ErrExists)
 	require.NoError(t, s.Migrate(ctx))

@@ -42,8 +42,8 @@ func TestRatingBoundary(t *testing.T) {
 	} {
 		now := time.Date(2027, 1, 1, tc.hour, tc.minute, 0, 0, time.FixedZone("MSK", 10800))
 		for phrase, date := range map[string]string{"Оценка за сегодня 7": tc.today, "Удали оценку за вчера": tc.yesterday} {
-			d := commanddraft.Parse(phrase, now)
-			require.NoError(t, a.previewRating(t.Context(), &d, now))
+			d := commanddraft.Parse(phrase, now, a.Cfg.DayStartHour)
+			require.NoError(t, a.previewRating(t.Context(), &d))
 			require.Equal(t, date, d.Date)
 		}
 	}

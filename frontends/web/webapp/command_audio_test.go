@@ -13,7 +13,7 @@ import (
 type testCommandWhisper struct {
 	result                      *clients.JobResult
 	submitted, acked, cancelled bool
-	stop                        context.CancelFunc
+	onStatus                    func()
 }
 
 func (f *testCommandWhisper) Submit(_ context.Context, audio io.Reader, format, preset string) (string, int, error) {
@@ -22,8 +22,8 @@ func (f *testCommandWhisper) Submit(_ context.Context, audio io.Reader, format, 
 	return "job", 0, nil
 }
 func (f *testCommandWhisper) GetStatus(context.Context, string) (*clients.JobResult, error) {
-	if f.stop != nil {
-		f.stop()
+	if f.onStatus != nil {
+		f.onStatus()
 	}
 	return f.result, nil
 }
@@ -57,7 +57,7 @@ func TestTranscribeCommand(t *testing.T) {
 		fake := &testCommandWhisper{result: &clients.JobResult{Status: tc.status, Text: tc.text}}
 		running := tc.status == pb.JobStatus_RUNNING
 		if running {
-			fake.stop = cancel
+			fake.onStatus = cancel
 		}
 		got, err := transcribeCommand(ctx, fake, data)
 		cancel()

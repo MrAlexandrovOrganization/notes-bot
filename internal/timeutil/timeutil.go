@@ -21,18 +21,18 @@ func TodayDate(tzOffsetHours, dayStartHour int) string {
 
 // TodayDateAt is TodayDate for an explicit instant (testable).
 func TodayDateAt(now time.Time, tzOffsetHours, dayStartHour int) string {
-	local := now.In(FixedZone(tzOffsetHours))
-	if local.Hour() < dayStartHour {
-		local = local.AddDate(0, 0, -1)
-	}
-	return local.Format("02-Jan-2006")
+	return LogicalDayAt(now.In(FixedZone(tzOffsetHours)), dayStartHour).Format("02-Jan-2006")
 }
 
 // LogicalToday returns the current logical date as a time.Time anchored at 00:00 local time.
 // The day boundary is at dayStartHour — before that hour, the previous calendar day is returned.
 // Используется LLM-промптами, чтобы "сегодня" и "завтра" совпадали с восприятием пользователя.
 func LogicalToday(tzOffsetHours, dayStartHour int) time.Time {
-	local := LocalNow(tzOffsetHours)
+	return LogicalDayAt(LocalNow(tzOffsetHours), dayStartHour)
+}
+
+// LogicalDayAt returns the diary date at midnight in the supplied local time zone.
+func LogicalDayAt(local time.Time, dayStartHour int) time.Time {
 	if local.Hour() < dayStartHour {
 		local = local.AddDate(0, 0, -1)
 	}

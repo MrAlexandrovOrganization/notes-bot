@@ -47,6 +47,8 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 			mobileError(w, 400)
 			return
 		}
+		// Transcription may finish on the other side of the diary day boundary.
+		now := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours)
 		id := uuid.NewString()
 		voice := len(input.Audio) > 0
 		if input.Recording != nil {
@@ -76,27 +78,29 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 			mobileError(w, 400)
 			return
 		}
-		now := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours)
-		draft := commanddraft.Parse(input.Text, now)
+		draft := commanddraft.Parse(input.Text, now, a.Cfg.DayStartHour)
 		if ratingKind(draft.Kind) {
-			if err := a.previewRating(r.Context(), &draft, now); err != nil {
+			if err := a.previewRating(r.Context(), &draft); err != nil {
 				mobileFailure(w, err)
 				return
 			}
 		}
 		if draft.Kind == "complete_task" {
-			if err := a.findCommandTasks(r.Context(), &draft, now); err != nil {
+			if err := a.findCommandTasks(r.Context(), &draft); err != nil {
 				mobileFailure(w, err)
 				return
 			}
 			// A past-tense suffix alone does not establish a task reference.
 			if draft.Recognizer == "report-v1" && len(draft.Candidates) == 0 {
-				draft = commanddraft.Draft{Kind: "unknown", Title: input.Text, Date: now.Format(time.DateOnly), Recognizer: draft.Recognizer}
+				draft = commanddraft.Draft{
+					Kind: "unknown", Title: input.Text, Recognizer: draft.Recognizer,
+					Date: timeutil.LogicalDayAt(now, a.Cfg.DayStartHour).Format(time.DateOnly),
+				}
 			}
 		}
 		if draft.Kind == "unknown" && draft.Recognizer == "" && a.CommandModel != nil && utf8.RuneCountInString(input.Text) <= 2000 {
 			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
-			suggestion, err := a.CommandModel.Command(ctx, input.Text, now)
+			suggestion, err := a.CommandModel.Command(ctx, input.Text, now, a.Cfg.DayStartHour)
 			cancel()
 			if err == nil {
 				draft = suggestion

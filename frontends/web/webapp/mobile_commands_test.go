@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -139,6 +140,40 @@ func TestMobileCommandReview(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMobileCommandDayBoundary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := testApp(t)
+		a.Cfg.TimezoneOffsetHours, a.Cfg.DayStartHour = 3, 7
+		store := new(fakeCommandStore)
+		a.Commands = store
+		a.CommandWhisper = &testCommandWhisper{
+			// A request sent at 06:59:59 finishes transcribing at the day boundary.
+			onStatus: func() { time.Sleep(time.Second) },
+			result:   &clients.JobResult{Status: whisperpb.JobStatus_DONE, Text: "Напомни завтра в девять утра забрать заказ"},
+		}
+		h := a.NewMobileRouter()
+		audio, err := json.Marshal(map[string][]byte{"audio": []byte("0000ftypM4A ")})
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			hour, minute, second int
+			tomorrow             string
+		}{
+			{4, 0, 0, "2026-12-20"},
+			{6, 59, 59, "2026-12-20"},
+			{7, 0, 0, "2026-12-21"},
+		} {
+			at := time.Date(2026, 12, 20, tc.hour, tc.minute, tc.second, 0, time.FixedZone("MSK", 3*3600))
+			time.Sleep(time.Until(at))
+			token := a.signSession(mobileSessionPrefix+newSessionID(), at.Add(time.Hour))
+			for _, body := range []string{`{"text":"Создай задачу на завтра купить хлеб"}`, string(audio)} {
+				resp := mobileRequest(h, "POST", "/mobile/v1/commands/preview", token, body)
+				require.Equal(t, 200, resp.Code)
+				require.Equal(t, tc.tomorrow, store.proposed.Date, "%s at %s", store.text, at)
+			}
+		}
+	})
 }
 
 func TestMobileCommandVoicePreview(t *testing.T) {

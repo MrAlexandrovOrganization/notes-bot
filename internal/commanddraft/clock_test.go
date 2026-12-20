@@ -24,7 +24,7 @@ func TestReminderClock(t *testing.T) {
 		{"завтра в 14:00 часы забрать", "14:00", "часы забрать"},
 		{"завтра в 2 купить хлеб", "", "в 2 купить хлеб"},
 	} {
-		d := Parse("Создай уведомление "+tc.phrase, now)
+		d := Parse("Создай уведомление "+tc.phrase, now, 0)
 		if d.Kind != "reminder" || d.Date != "2027-01-01" || d.Time != tc.clock || d.Title != tc.title {
 			t.Errorf("%q => %+v", tc.phrase, d)
 		}
@@ -34,7 +34,7 @@ func TestReminderClock(t *testing.T) {
 		"Напомни в 14:00 в пять вечера забрать заказ",
 		"Напомни в 25 часов дня выйти",
 		"Напомни через 5 минут в три дня выйти"} {
-		if d := Parse(s, now); d.Kind != "unknown" {
+		if d := Parse(s, now, 0); d.Kind != "unknown" {
 			t.Errorf("%q => %+v", s, d)
 		}
 	}

@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"notes-bot/internal/commanddraft"
+	"notes-bot/internal/timeutil"
 )
 
 const commandPrompt = `Разбери одну команду Notes. task — создать задачу, reminder — создать разовое напоминание. Для отрицания, завершения, нескольких действий или сомнений выбери unknown. title — содержание без команды, даты и времени. day — today или tomorrow. time — HH:MM для напоминания, иначе пустая строка. Не выдумывай время.
 Купить завтра хлеб → {"kind":"task","title":"Купить хлеб","day":"tomorrow","time":""}
 Пни меня сегодня в 14:30 про посылку → {"kind":"reminder","title":"Посылка","day":"today","time":"14:30"}`
 
-func (c *LLMClient) Command(ctx context.Context, text string, now time.Time) (commanddraft.Draft, error) {
+func (c *LLMClient) Command(ctx context.Context, text string, now time.Time, dayStartHour int) (commanddraft.Draft, error) {
 	schema := map[string]any{"type": "object", "additionalProperties": false, "required": []string{"kind", "title", "day", "time"},
 		"properties": map[string]any{
 			"kind":  map[string]any{"type": "string", "enum": []string{"task", "reminder", "unknown"}},
@@ -40,12 +41,16 @@ func (c *LLMClient) Command(ctx context.Context, text string, now time.Time) (co
 			return commanddraft.Draft{}, invalid
 		}
 	}
+	date := timeutil.LogicalDayAt(now, dayStartHour)
 	switch fields.Day {
 	case "tomorrow":
-		now = now.AddDate(0, 0, 1)
+		date = date.AddDate(0, 0, 1)
 	case "today":
+		if fields.Kind == "reminder" && !commanddraft.HasNamedDay(text) {
+			date = now
+		}
 	default:
 		return commanddraft.Draft{}, invalid
 	}
-	return commanddraft.Draft{Kind: fields.Kind, Title: fields.Title, Time: fields.Time, Date: now.Format(time.DateOnly), Recognizer: "ollama:" + c.model + ":v1"}, nil
+	return commanddraft.Draft{Kind: fields.Kind, Title: fields.Title, Time: fields.Time, Date: date.Format(time.DateOnly), Recognizer: "ollama:" + c.model + ":v1"}, nil
 }

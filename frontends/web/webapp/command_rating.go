@@ -11,15 +11,11 @@ import (
 
 func ratingKind(kind string) bool { return kind == "set_rating" || kind == "clear_rating" }
 
-func (a *App) previewRating(ctx context.Context, d *commanddraft.Draft, now time.Time) error {
+func (a *App) previewRating(ctx context.Context, d *commanddraft.Draft) error {
 	day, err := time.Parse(time.DateOnly, d.Date)
 	if err != nil {
 		return err
 	}
-	if now.Hour() < a.Cfg.DayStartHour {
-		day = day.AddDate(0, 0, -1)
-	}
-	d.Date = day.Format(time.DateOnly)
 	score, present, err := a.Core.GetRating(ctx, day.Format("02-Jan-2006"))
 	if err != nil {
 		return err

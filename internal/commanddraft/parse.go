@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"notes-bot/internal/timeutil"
 )
 
 // Draft contains local calendar values. An empty Time requires manual selection for reminders.
@@ -25,23 +27,29 @@ type Draft struct {
 var (
 	reminderPrefix = regexp.MustCompile(`(?i)^(напомни( мне)?|(создай|добавь|поставь) (напоминание|уведомление))([ ,:–—]|$)`)
 	taskPrefix     = regexp.MustCompile(`(?i)^((создай|добавь|поставь) (мне )?задачу|запиши в дела|задача)([ ,:–—]|$)`)
-	dayToken       = regexp.MustCompile(`(?i)(^|[ ,])(на )?(завтра|сегодня)([ ,]|$)`)
+	dayToken       = regexp.MustCompile(`(?i)(^|[ ,])(на )?(завтра|сегодня)([ ,]|[.!]+$|$)`)
 	offsetToken    = regexp.MustCompile(`(?i)(^|[ ,])через ([0-9]{1,5}) минут(у|ы)?([ ,]|$)`)
 	unsupported    = regexp.MustCompile(`(?i)(^|[^\pL\pN])(не|через|послезавтра|напомни|создай|добавь|поставь|ежедневно)([^\pL\pN]|$)`)
 )
+
+// HasNamedDay distinguishes an explicit day from the model's default "today".
+func HasNamedDay(text string) bool {
+	return dayToken.MatchString(strings.Join(strings.Fields(text), " "))
+}
 
 func clean(s string) string {
 	return strings.Trim(strings.Join(strings.Fields(s), " "), " ,:–—")
 }
 
-// Parse uses the location of now. It does not resolve references or perform writes.
-func Parse(text string, now time.Time) Draft {
+// Parse resolves named days in the diary calendar and intervals from the real local time.
+func Parse(text string, now time.Time, dayStartHour int) Draft {
+	today := timeutil.LogicalDayAt(now, dayStartHour)
 	source := strings.Join(strings.Fields(text), " ")
-	unknown := Draft{Kind: "unknown", Title: source, Date: now.Format(time.DateOnly)}
-	if draft, handled := parseRating(unknown, now); handled {
+	unknown := Draft{Kind: "unknown", Title: source, Date: today.Format(time.DateOnly)}
+	if draft, handled := parseRating(unknown, today); handled {
 		return draft
 	}
-	if draft, handled := parseCompletion(unknown, now); handled {
+	if draft, handled := parseCompletion(unknown, today); handled {
 		return draft
 	}
 	draft := unknown
@@ -56,7 +64,7 @@ func Parse(text string, now time.Time) Draft {
 		draft.Kind = "task"
 		rest = clean(taskPrefix.ReplaceAllString(source, ""))
 	default:
-		return parseReport(unknown, now)
+		return parseReport(unknown, today)
 	}
 	take := func(pattern *regexp.Regexp) string {
 		loc := pattern.FindStringIndex(rest)
@@ -69,7 +77,10 @@ func Parse(text string, now time.Time) Draft {
 	}
 	day := take(dayToken)
 	if strings.Contains(strings.ToLower(day), "завтра") {
-		draft.Date = now.AddDate(0, 0, 1).Format(time.DateOnly)
+		draft.Date = today.AddDate(0, 0, 1).Format(time.DateOnly)
+	} else if day == "" && draft.Kind == "reminder" {
+		// A clock without a named day ("в 05:00") still refers to the calendar date.
+		draft.Date = now.Format(time.DateOnly)
 	}
 	if draft.Kind == "reminder" {
 		var ok bool
