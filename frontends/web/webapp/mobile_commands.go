@@ -78,6 +78,12 @@ func (a *App) registerCommands(mux *http.ServeMux) {
 		}
 		now := timeutil.LocalNow(a.Cfg.TimezoneOffsetHours)
 		draft := commanddraft.Parse(input.Text, now)
+		if ratingKind(draft.Kind) {
+			if err := a.previewRating(r.Context(), &draft, now); err != nil {
+				mobileFailure(w, err)
+				return
+			}
+		}
 		if draft.Kind == "complete_task" {
 			if err := a.findCommandTasks(r.Context(), &draft, now); err != nil {
 				mobileFailure(w, err)
@@ -135,13 +141,17 @@ func (a *App) commandDecision(w http.ResponseWriter, r *http.Request) {
 	accept := *decision.Accept
 	var apply func(context.Context) (bool, error)
 	if accept {
-		if d.Candidates != nil || (d.Kind != "reminder" && d.CreateTask != nil) {
+		if (!ratingKind(d.Kind) && (d.Rating != nil || d.PreviousRating != nil)) || d.Candidates != nil || (d.Kind != "reminder" && d.CreateTask != nil) {
 			mobileError(w, 400)
 			return
 		}
-		if d.Kind == "complete_task" {
+		if d.Kind == "complete_task" || ratingKind(d.Kind) {
 			var err error
-			apply, err = a.prepareCompletion(r.Context(), id, d)
+			if ratingKind(d.Kind) {
+				apply, err = a.prepareRating(r.Context(), id, d)
+			} else {
+				apply, err = a.prepareCompletion(r.Context(), id, d)
+			}
 			if errors.Is(err, commandstore.ErrNotFound) {
 				mobileError(w, 404)
 				return

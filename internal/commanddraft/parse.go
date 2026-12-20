@@ -10,14 +10,16 @@ import (
 
 // Draft contains local calendar values. An empty Time requires manual selection for reminders.
 type Draft struct {
-	CreateTask *bool       `json:"create_task,omitempty"`
-	Candidates []Candidate `json:"candidates,omitempty"`
-	Selection  string      `json:"selection,omitempty"`
-	Recognizer string      `json:"-"`
-	Kind       string      `json:"kind"`
-	Title      string      `json:"title"`
-	Date       string      `json:"date"`
-	Time       string      `json:"time"`
+	Rating         *int        `json:"rating,omitempty"`
+	PreviousRating *int        `json:"previous_rating,omitempty"`
+	CreateTask     *bool       `json:"create_task,omitempty"`
+	Candidates     []Candidate `json:"candidates,omitempty"`
+	Selection      string      `json:"selection,omitempty"`
+	Recognizer     string      `json:"-"`
+	Kind           string      `json:"kind"`
+	Title          string      `json:"title"`
+	Date           string      `json:"date"`
+	Time           string      `json:"time"`
 }
 
 var (
@@ -36,6 +38,9 @@ func clean(s string) string {
 func Parse(text string, now time.Time) Draft {
 	source := strings.Join(strings.Fields(text), " ")
 	unknown := Draft{Kind: "unknown", Title: source, Date: now.Format(time.DateOnly)}
+	if draft, handled := parseRating(unknown, now); handled {
+		return draft
+	}
 	if draft, handled := parseCompletion(unknown, now); handled {
 		return draft
 	}

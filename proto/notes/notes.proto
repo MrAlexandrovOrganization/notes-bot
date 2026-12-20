@@ -13,6 +13,8 @@ service NotesService {
   rpc EnsureNote(DateRequest) returns (SuccessResponse);
   rpc GetNote(DateRequest) returns (NoteResponse);
   rpc GetRating(DateRequest) returns (RatingResponse);
+  // Older servers must never interpret a clear as setting a zero.
+  rpc SetCheckedRating(SetCheckedRatingRequest) returns (SuccessResponse);
   rpc UpdateRating(UpdateRatingRequest) returns (SuccessResponse);
   // Separate method so an older server cannot ignore the selection guard.
   rpc SetCheckedTask(SetTaskStatusRequest) returns (SuccessResponse);
@@ -88,6 +90,14 @@ message NoteResponse {
 message RatingResponse {
   bool has_rating = 1;
   int32 rating = 2;
+}
+
+message SetCheckedRatingRequest {
+  string date = 1;
+  // Absent means the preview showed no previous rating.
+  optional int32 expected_rating = 2;
+  // Absent clears an existing rating. Zero is a valid score.
+  optional int32 rating = 3;
 }
 
 message UpdateRatingRequest {
