@@ -19,6 +19,7 @@ import (
 	"notes-bot/internal/commandstore"
 	"notes-bot/internal/finance"
 	"notes-bot/internal/grpcutil"
+	"notes-bot/internal/health"
 	"notes-bot/internal/pomodoro"
 	"notes-bot/internal/telemetry"
 	automationpb "notes-bot/proto/automation/v1"
@@ -27,6 +28,9 @@ import (
 )
 
 func main() {
+	if healthCommand(os.Args) {
+		return
+	}
 	logger := applog.New("notes-bot-web",
 		os.Getenv("WEB_PASSWORD"),
 		os.Getenv("WEB_SESSION_SECRET"),
@@ -144,6 +148,14 @@ func main() {
 		readTimeout = 2 * time.Minute
 	}
 	if cfg.MobileOnly {
+		if password, enabled := os.LookupEnv("NOTES_HEALTH_APPLE_PASSWORD"); enabled {
+			store, err := health.Open(ctx, health.ComposeDatabase, "apple", password)
+			if err != nil {
+				logger.Fatal("health database configuration or schema unavailable")
+			}
+			defer store.Close()
+			app.Health = store
+		}
 		router = app.NewMobileRouter()
 	} else {
 		app.Finance = finance.New("/var/lib/notes-finance")

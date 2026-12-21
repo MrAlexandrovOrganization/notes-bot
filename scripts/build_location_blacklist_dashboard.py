@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DASHBOARDS = ("location", "location-zones", "location-context", "notes-english", "notes-journal")
+DASHBOARDS = ("location", "location-zones", "location-context", "notes-english", "notes-journal", "notes-health")
 
 
 def build(name):
@@ -20,6 +20,9 @@ def build(name):
         return (sql_dir / filename).read_text(encoding="utf-8").strip()
 
     blacklist_match = sql("blacklist-match.sql") if name == "location" else ""
+    fragments = {}
+    if name == "notes-health":
+        fragments = {f"__{key.upper()}__": sql(f"{key}.sql") for key in ("sleep", "samples", "stream")}
     panels_by_id = {panel["id"]: panel for panel in dashboard["panels"]}
     for variable in dashboard.get("templating", {}).get("list", []):
         filename = variable.pop("queryFile", None)
@@ -73,6 +76,8 @@ def build(name):
             filename = target.pop("rawSqlFile", None)
             if filename is not None:
                 target["rawSql"] = sql(filename)
+                for marker, fragment in fragments.items():
+                    target["rawSql"] = target["rawSql"].replace(marker, fragment)
             if blacklist_match and "rawSql" in target:
                 target["rawSql"] = target["rawSql"].replace("__BLACKLISTED__", blacklist_match)
     return json.dumps(dashboard, ensure_ascii=False, indent=2) + "\n"

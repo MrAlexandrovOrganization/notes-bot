@@ -48,6 +48,12 @@
     },
     {
       "kind": "dashboards",
+      "file": "monitoring/grafana-dashboards/notes-health.json",
+      "destination": "notes-bot/notes-health.json",
+      "location": "central"
+    },
+    {
+      "kind": "dashboards",
       "file": "monitoring/grafana-dashboards/location.json",
       "destination": "Location/location.json",
       "location": "central",

@@ -1,0 +1,1420 @@
+{
+  "uid": "notes-health",
+  "title": "Notes · Здоровье",
+  "description": "Активность, сон и самочувствие по записям Apple Здоровья и Huawei Health Kit. Источники показаны раздельно. Даты по Москве.",
+  "schemaVersion": 41,
+  "version": 1,
+  "tags": [
+    "notes-bot",
+    "здоровье"
+  ],
+  "editable": false,
+  "timezone": "Europe/Moscow",
+  "weekStart": "monday",
+  "refresh": "15m",
+  "time": {
+    "from": "now-13d/d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "custom",
+        "name": "source",
+        "label": "Источник",
+        "query": "Оба раздельно : all,Apple Здоровье : apple,Huawei Health Kit : huawei",
+        "current": {
+          "text": "Оба раздельно",
+          "value": "all"
+        },
+        "multi": false,
+        "includeAll": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Загрузка с часов",
+      "type": "table",
+      "description": "Период учитывает окончание сна и начало остальных измерений. Дата загрузки показывает, когда Notes сохранил или изменил запись. Если данных пока нет, проверьте доступ к Apple Здоровью или подключение Huawei Health Kit. Для каждого приложения и сборщика на графиках своя линия. Пунктир обозначает прямое подключение Huawei.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH sources(id, title) AS (\n    VALUES ('apple', 'Apple Здоровье'), ('huawei', 'Huawei Health Kit')\n)\nSELECT s.title AS \"Источник\",\n       CASE WHEN count(m.metric) = 0 THEN 'Нет записей за период'\n            ELSE 'Есть данные' END AS \"За период\",\n       max(m.ended_at) AS \"Последнее измерение\",\n       max(m.synced_at) AS \"Последняя загрузка\",\n       count(DISTINCT m.metric) AS \"Показателей\",\n       count(m.metric) AS \"Записей\"\nFROM sources s LEFT JOIN public.health_metrics m\n    ON m.source = s.id AND (\n        (m.metric IN ('sleep', 'sleep_duration') AND $__timeFilter(ended_at))\n        OR (m.metric NOT IN ('sleep', 'sleep_duration') AND $__timeFilter(started_at))\n    )\nWHERE ${source:sqlstring} = 'all' OR s.id = ${source:sqlstring}\nGROUP BY s.id, s.title\nORDER BY s.id;"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Последнее измерение"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YY HH:mm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Последняя загрузка"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YY HH:mm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "За период"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Есть данные": {
+                        "color": "green",
+                        "index": 0,
+                        "text": "Есть данные"
+                      },
+                      "Нет записей за период": {
+                        "color": "text",
+                        "index": 1,
+                        "text": "Нет записей за период"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "title": "Шаги",
+      "type": "timeseries",
+      "description": "Сумма за день для каждого источника. Пропущенные дни оставлены пустыми.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT day AS \"time\", sum(value) AS value,\n       stream AS metric\nFROM samples\nWHERE metric = 'steps'\nGROUP BY day, source, origin, stream\nORDER BY day;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 0,
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "title": "Дистанция",
+      "type": "timeseries",
+      "description": "Километры за день. Если источник передаёт тип движения, ходьба и бег, плавание и велосипед показаны отдельно.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 5,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT day AS \"time\", sum(value) / 1000 AS value,\n       stream || CASE kind WHEN 'cycling' THEN ' · велосипед' WHEN 'swimming' THEN ' · плавание' WHEN 'walking_running' THEN ' · ходьба и бег' ELSE '' END AS metric\nFROM samples\nWHERE metric = 'distance'\nGROUP BY day, source, origin, stream, kind\nORDER BY day;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 2,
+          "unit": "suffix:км",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "title": "Активная энергия",
+      "type": "timeseries",
+      "description": "Килокалории за день без энергии покоя.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 5,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT day AS \"time\", sum(value) AS value,\n       stream AS metric\nFROM samples\nWHERE metric = 'active_energy'\nGROUP BY day, source, origin, stream\nORDER BY day;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 0,
+          "unit": "suffix:ккал",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "title": "Сон по дате пробуждения",
+      "type": "timeseries",
+      "description": "Сумма сна за сутки без бодрствования. Пересекающиеся фазы одного источника учитываются один раз. Если фаз нет, используется продолжительность сеансов сна из сводки.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "-- Пауза короче двух часов связывает фазы одной ночи. Время паузы не считаем.\nWITH phases AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream,\n           kind, started_at, ended_at,\n           max(ended_at) OVER (PARTITION BY source, origin ORDER BY started_at\n                              GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS previous_end\n    FROM public.health_metrics\n    WHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n      AND metric = 'sleep' AND kind IN ('asleep', 'core', 'deep', 'rem', 'awake')\n      AND ended_at > started_at AND ended_at <= $__timeTo()::timestamptz\n      AND started_at >= $__timeFrom()::timestamptz - interval '24 hours'\n), sessions AS (\n    SELECT *, count(*) FILTER (WHERE previous_end IS NULL OR started_at >= previous_end + interval '2 hours')\n              OVER (PARTITION BY source, origin ORDER BY started_at) AS session_id\n    FROM phases\n), nights AS (\n    SELECT *, max(ended_at) OVER (PARTITION BY source, origin, session_id) AS wake\n    FROM sessions\n), ranges AS (\n    SELECT greatest(date_trunc('day', wake, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day,\n           source, origin, stream, stage,\n           range_agg(tstzrange(started_at, ended_at, '[)')) AS periods\n    FROM nights\n    CROSS JOIN LATERAL (VALUES (kind), (CASE WHEN kind <> 'awake' THEN 'total' END)) k(stage)\n    WHERE stage IS NOT NULL AND $__timeFilter(wake)\n    GROUP BY 1, source, origin, stream, stage\n), spans AS (\n    -- Сводный отрезок сна иногда захватывает отдельные пробуждения.\n    SELECT r.day, r.source, r.origin, r.stream, r.stage,\n           unnest(CASE WHEN r.stage <> 'awake' AND a.periods IS NOT NULL\n                        THEN r.periods - a.periods ELSE r.periods END) AS span\n    FROM ranges r LEFT JOIN ranges a\n        ON a.day = r.day AND a.source = r.source AND a.origin = r.origin AND a.stage = 'awake'\n), durations AS (\n    SELECT day, source, origin, stream, stage,\n           extract(epoch FROM sum(upper(span) - lower(span)))::float8 AS seconds\n    FROM spans\n    GROUP BY day, source, origin, stream, stage\n), summaries AS (\n    SELECT greatest(date_trunc('day', ended_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day,\n           source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, value\n    FROM public.health_metrics\n    WHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n      AND metric = 'sleep_duration' AND $__timeFilter(ended_at)\n)\nSELECT day AS \"time\", seconds AS value, stream AS metric\nFROM durations WHERE stage = 'total'\nUNION ALL\nSELECT s.day, sum(s.value), s.stream || ' · сводка'\nFROM summaries s\nWHERE NOT EXISTS (\n    SELECT 1 FROM durations d WHERE d.source = s.source AND d.day = s.day AND d.stage = 'total'\n)\nGROUP BY s.day, s.source, s.origin, s.stream\nORDER BY 1;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 0,
+          "unit": "dthms",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "title": "Фазы сна",
+      "type": "table",
+      "description": "Длительности в часах, минутах и секундах. Соседние интервалы с перерывом короче двух часов относятся к одному сеансу. Прочерк означает, что фаза не передана.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "-- Пауза короче двух часов связывает фазы одной ночи. Время паузы не считаем.\nWITH phases AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream,\n           kind, started_at, ended_at,\n           max(ended_at) OVER (PARTITION BY source, origin ORDER BY started_at\n                              GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS previous_end\n    FROM public.health_metrics\n    WHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n      AND metric = 'sleep' AND kind IN ('asleep', 'core', 'deep', 'rem', 'awake')\n      AND ended_at > started_at AND ended_at <= $__timeTo()::timestamptz\n      AND started_at >= $__timeFrom()::timestamptz - interval '24 hours'\n), sessions AS (\n    SELECT *, count(*) FILTER (WHERE previous_end IS NULL OR started_at >= previous_end + interval '2 hours')\n              OVER (PARTITION BY source, origin ORDER BY started_at) AS session_id\n    FROM phases\n), nights AS (\n    SELECT *, max(ended_at) OVER (PARTITION BY source, origin, session_id) AS wake\n    FROM sessions\n), ranges AS (\n    SELECT greatest(date_trunc('day', wake, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day,\n           source, origin, stream, stage,\n           range_agg(tstzrange(started_at, ended_at, '[)')) AS periods\n    FROM nights\n    CROSS JOIN LATERAL (VALUES (kind), (CASE WHEN kind <> 'awake' THEN 'total' END)) k(stage)\n    WHERE stage IS NOT NULL AND $__timeFilter(wake)\n    GROUP BY 1, source, origin, stream, stage\n), spans AS (\n    -- Сводный отрезок сна иногда захватывает отдельные пробуждения.\n    SELECT r.day, r.source, r.origin, r.stream, r.stage,\n           unnest(CASE WHEN r.stage <> 'awake' AND a.periods IS NOT NULL\n                        THEN r.periods - a.periods ELSE r.periods END) AS span\n    FROM ranges r LEFT JOIN ranges a\n        ON a.day = r.day AND a.source = r.source AND a.origin = r.origin AND a.stage = 'awake'\n), durations AS (\n    SELECT day, source, origin, stream, stage,\n           extract(epoch FROM sum(upper(span) - lower(span)))::float8 AS seconds\n    FROM spans\n    GROUP BY day, source, origin, stream, stage\n)\nSELECT day AS \"Дата\", stream AS \"Источник\",\n       max(seconds) FILTER (WHERE stage = 'core') AS \"Лёгкий\",\n       max(seconds) FILTER (WHERE stage = 'deep') AS \"Глубокий\",\n       max(seconds) FILTER (WHERE stage = 'rem') AS \"REM\",\n       max(seconds) FILTER (WHERE stage = 'awake') AS \"Бодрствование\"\nFROM durations\nGROUP BY day, source, origin, stream\nHAVING bool_or(stage IN ('core', 'deep', 'rem', 'awake'))\nORDER BY day DESC, stream;"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Дата"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YYYY"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Лёгкий"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dthms"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Глубокий"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dthms"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "REM"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dthms"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Бодрствование"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dthms"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Дата"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Источник"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Лёгкий"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Глубокий"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 96
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "REM"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 84
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Бодрствование"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 136
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "title": "Пульс в течение дня",
+      "type": "timeseries",
+      "description": "Среднее по измерениям за интервал от 15 минут. Уменьшите диапазон, чтобы рассмотреть отдельный день.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT greatest(date_bin(greatest(900000, $__interval_ms) * interval '1 millisecond',\n                         started_at, '2000-01-01 00:00+00'::timestamptz),\n                $__timeFrom()::timestamptz) AS \"time\",\n       avg(value) AS value, stream AS metric\nFROM samples\nWHERE metric = 'heart_rate'\nGROUP BY 1, source, origin, stream\nORDER BY 1;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 0,
+          "unit": "suffix:уд/мин",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 3600000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "title": "Пульс в покое",
+      "type": "timeseries",
+      "description": "Среднее за день по записям пульса в покое.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 6,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT day AS \"time\", avg(value) AS value,\n       stream AS metric\nFROM samples\nWHERE metric = 'resting_heart_rate'\nGROUP BY day, source, origin, stream\nORDER BY day;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 0,
+          "unit": "suffix:уд/мин",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "title": "Вариабельность пульса",
+      "type": "timeseries",
+      "description": "Дневное среднее. Apple передаёт SDNN, Huawei может передавать RMSSD. У этих методов разные шкалы, сравнивайте изменения внутри одной линии.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 24,
+        "w": 6,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT day AS \"time\", avg(value) AS value,\n       stream || ' · ' || upper(coalesce(nullif(kind, ''), CASE source WHEN 'apple' THEN 'SDNN' ELSE 'RMSSD' END)) AS metric\nFROM samples\nWHERE metric = 'hrv'\nGROUP BY day, source, origin, stream, kind\nORDER BY day;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 1,
+          "unit": "ms",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "title": "Насыщение крови кислородом",
+      "type": "timeseries",
+      "description": "Среднее SpO₂ по измерениям за день.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT day AS \"time\", avg(value) AS value,\n       stream AS metric\nFROM samples\nWHERE metric = 'spo2'\nGROUP BY day, source, origin, stream\nORDER BY day;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 1,
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "title": "Частота дыхания",
+      "type": "timeseries",
+      "description": "Среднее число дыхательных движений в минуту по записям за день.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 33,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT day AS \"time\", avg(value) AS value,\n       stream AS metric\nFROM samples\nWHERE metric = 'respiratory_rate'\nGROUP BY day, source, origin, stream\nORDER BY day;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 1,
+          "unit": "suffix:в мин",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "title": "Стресс",
+      "type": "timeseries",
+      "description": "Средний балл за день по шкале источника. Для сравнения выбирайте одну и ту же линию.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 33,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT day AS \"time\", avg(value) AS value,\n       stream AS metric\nFROM samples\nWHERE metric = 'stress'\nGROUP BY day, source, origin, stream\nORDER BY day;"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc",
+          "hideZeros": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—",
+          "decimals": 1,
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "gradientMode": "opacity",
+            "fillOpacity": 14,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^Huawei · /"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    7,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "title": "Последние тренировки",
+      "type": "table",
+      "description": "До 100 тренировок в выбранном периоде. Для неизвестных видов показан код поставщика. Если дистанция и расход энергии не переданы, отображается прочерк.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n)\nSELECT started_at AS \"Начало\", stream AS \"Источник\",\n       CASE WHEN source = 'apple' THEN\n           CASE kind\n               WHEN '13' THEN 'Велосипед' WHEN '16' THEN 'Эллипс'\n               WHEN '20' THEN 'Функциональная тренировка' WHEN '24' THEN 'Поход'\n               WHEN '35' THEN 'Гребля' WHEN '37' THEN 'Бег' WHEN '44' THEN 'Лестница'\n               WHEN '46' THEN 'Плавание' WHEN '50' THEN 'Силовая тренировка'\n               WHEN '52' THEN 'Ходьба' WHEN '57' THEN 'Йога' WHEN '3000' THEN 'Другое'\n               ELSE 'Apple · ' || kind\n           END\n       ELSE 'Huawei · ' || kind END AS \"Вид\",\n       max(value) FILTER (WHERE metric = 'workout') AS \"Время\",\n       max(value) FILTER (WHERE metric = 'workout_distance') / 1000 AS \"км\",\n       max(value) FILTER (WHERE metric = 'workout_energy') AS \"ккал\"\nFROM samples\nWHERE metric IN ('workout', 'workout_distance', 'workout_energy')\nGROUP BY started_at, ended_at, source, origin, stream, kind\nORDER BY started_at DESC, stream\nLIMIT 100;"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Начало"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YY HH:mm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Время"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dthms"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Начало"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 133
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Источник"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Вид"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 135
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Время"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "км"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 65
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ккал"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 65
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "км"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ккал"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "title": "Другие показатели",
+      "type": "table",
+      "description": "Последнее отдельное измерение каждого показателя в выбранном периоде. Для интервалов указана дата окончания. За день может быть несколько таких записей.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-health-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 42,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "WITH samples AS (\n    SELECT source, origin, CASE\n    WHEN source = 'apple' AND origin = 'com.huawei.iossporthealth' THEN 'Apple · Huawei Health'\n    WHEN source = 'apple' AND origin = 'com.aspiegel.health' THEN 'Apple · Huawei Health EU'\n    WHEN source = 'apple' THEN 'Apple · ' || origin\n    ELSE 'Huawei · ' || replace(origin, 'collector.', '')\nEND AS stream, metric, kind, value,\n       started_at, ended_at, synced_at,\n       greatest(date_trunc('day', started_at, 'Europe/Moscow'), $__timeFrom()::timestamptz) AS day\nFROM public.health_metrics\nWHERE (${source:sqlstring} = 'all' OR source = ${source:sqlstring})\n  AND $__timeFilter(started_at)\n), labels(id, title, unit) AS (\n    VALUES\n        ('sleep_score', 'Оценка сна', 'баллы'),\n        ('sleep_awakenings', 'Пробуждения', 'раз'),\n        ('sleep_duration', 'Сеанс сна', 'с'),\n        ('vo2_max', 'VO₂ max', 'мл/кг/мин'),\n        ('weight', 'Вес', 'кг'),\n        ('muscle_mass', 'Мышечная масса', 'кг'),\n        ('height', 'Рост', 'см'),\n        ('bmi', 'Индекс массы тела', 'кг/м²'),\n        ('body_fat', 'Доля жира', '%'),\n        ('lean_body_mass', 'Безжировая масса', 'кг'),\n        ('body_temperature', 'Температура тела', '°C'),\n        ('wrist_temperature', 'Температура запястья', '°C'),\n        ('blood_pressure_systolic', 'Верхнее давление', 'мм рт. ст.'),\n        ('blood_pressure_diastolic', 'Нижнее давление', 'мм рт. ст.'),\n        ('glucose', 'Глюкоза', 'ммоль/л'),\n        ('walking_speed', 'Скорость ходьбы', 'м/с'),\n        ('running_speed', 'Скорость бега', 'м/с'),\n        ('step_length', 'Длина шага', 'м'),\n        ('walking_asymmetry', 'Асимметрия ходьбы', '%'),\n        ('double_support', 'Двойная опора', '%'),\n        ('walking_heart_rate', 'Пульс при ходьбе', 'уд/мин'),\n        ('daylight', 'На дневном свету', 'с'),\n        ('flights', 'Подъём', 'этажи'),\n        ('basal_energy', 'Энергия покоя', 'ккал'),\n        ('mindfulness', 'Осознанность', 'с'),\n        ('stand', 'Стоя', 'мин'),\n        ('exercise', 'Упражнения', 'мин')\n), latest AS (\n    SELECT DISTINCT ON (id, source, origin) title, value, unit, ended_at, stream\n    FROM samples JOIN labels ON metric = id\n    ORDER BY id, source, origin, ended_at DESC, synced_at DESC, value DESC\n)\nSELECT title AS \"Показатель\", value AS \"Значение\", unit AS \"Ед.\",\n       ended_at AS \"Когда\", stream AS \"Источник\"\nFROM latest\nORDER BY ended_at DESC, title, stream;"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Когда"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:DD.MM.YY HH:mm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Показатель"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 193
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Значение"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 98
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ед."
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 88
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Когда"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 133
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Источник"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

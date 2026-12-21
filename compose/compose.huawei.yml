@@ -1,0 +1,29 @@
+# Opt-in only. No listener, Notes .env, Telegram, web, or Apple credentials.
+services:
+  health-huawei:
+    image: ${NOTES_MOBILE_IMAGE:?Set the published web image by digest}
+    container_name: ${CONTAINER_NAME_PREFIX:-}notes-bot-health-huawei
+    command: ["/web", "huawei-sync"]
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    env_file:
+      - ${HOME}/.config/notes-health/huawei.env
+    volumes:
+      - type: bind
+        source: ${HOME}/.config/notes-health/oauth
+        target: /var/lib/notes-huawei
+        bind:
+          create_host_path: false
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: "0.5"
+    environment:
+      GOMEMLIMIT: 90MiB
+    extends:
+      file: compose/docker-compose.base.yml
+      service: base

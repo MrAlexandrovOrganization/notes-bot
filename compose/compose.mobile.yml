@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+      - path: ${HOME}/.config/notes-health/apple.env
+        required: false
     environment:
       WEB_MOBILE_ONLY: "true"
       WEB_LISTEN_ADDR: ":8090"
