@@ -97,16 +97,18 @@ var _ clients.CoreService = (*fakeCore)(nil)
 
 // fakeNotifications is a configurable stand-in for clients.NotificationsService.
 type fakeNotifications struct {
-	reminders     []*clients.ReminderInfo
-	createErr     error
-	created       *clients.ReminderInfo
-	updatedID     int64
-	updatedTitle  string
-	updatedType   string
-	updatedParams *pb.ScheduleParams
-	updatedTask   bool
-	deletedID     int64
-	postponedMins int32
+	reminders      []*clients.ReminderInfo
+	createErr      error
+	created        *clients.ReminderInfo
+	updatedID      int64
+	updatedTitle   string
+	updatedType    string
+	updatedParams  *pb.ScheduleParams
+	updatedTask    bool
+	deletedID      int64
+	postponedMins  int32
+	createdOnce    *pb.CreateReminderOnceRequest
+	postponedUntil *pb.PostponeReminderUntilRequest
 }
 
 func (f *fakeNotifications) CreateReminder(ctx context.Context, userID int64, title, scheduleType string, scheduleParams *pb.ScheduleParams, createTask bool) (*clients.ReminderInfo, error) {
@@ -115,12 +117,20 @@ func (f *fakeNotifications) CreateReminder(ctx context.Context, userID int64, ti
 	}
 	return f.created, nil
 }
-func (f *fakeNotifications) UpdateReminder(ctx context.Context, reminderID, userID int64, title, scheduleType string, scheduleParams *pb.ScheduleParams, createTask bool) (*clients.ReminderInfo, error) {
+func (f *fakeNotifications) CreateReminderOnce(_ context.Context, req *pb.CreateReminderOnceRequest) (*clients.ReminderInfo, error) {
+	f.createdOnce = req
+	return f.created, f.createErr
+}
+func (f *fakeNotifications) PostponeReminderUntil(_ context.Context, req *pb.PostponeReminderUntilRequest) (*clients.ReminderInfo, error) {
+	f.postponedUntil = req
+	return f.created, f.createErr
+}
+func (f *fakeNotifications) UpdateReminder(_ context.Context, req *pb.UpdateReminderRequest) (*clients.ReminderInfo, error) {
 	if f.createErr != nil {
 		return nil, f.createErr
 	}
-	f.updatedID, f.updatedTitle, f.updatedType = reminderID, title, scheduleType
-	f.updatedParams, f.updatedTask = scheduleParams, createTask
+	f.updatedID, f.updatedTitle, f.updatedType = req.ReminderId, req.Title, req.ScheduleType
+	f.updatedParams, f.updatedTask = req.ScheduleParams, req.CreateTask
 	return f.created, nil
 }
 func (f *fakeNotifications) ListReminders(ctx context.Context, userID int64) ([]*clients.ReminderInfo, error) {

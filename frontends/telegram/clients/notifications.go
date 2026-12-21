@@ -16,6 +16,7 @@ import (
 
 type ReminderInfo struct {
 	ID             int64
+	RequestID      string `json:"client_id,omitempty"`
 	UserID         int64
 	Title          string
 	ScheduleType   string
@@ -125,21 +126,27 @@ func (c *NotificationsClient) CreateReminder(ctx context.Context,
 	return protoToReminderInfo(resp.Reminder), nil
 }
 
-func (c *NotificationsClient) UpdateReminder(ctx context.Context, reminderID, userID int64,
-	title, scheduleType string, scheduleParams *pb.ScheduleParams, createTask bool,
-) (*ReminderInfo, error) {
-	resp, err := c.stub.UpdateReminder(ctx, &pb.UpdateReminderRequest{
-		ReminderId: reminderID, UserId: userID, Title: title, ScheduleType: scheduleType,
-		ScheduleParams: scheduleParams, CreateTask: createTask,
-	})
+func (c *NotificationsClient) CreateReminderOnce(ctx context.Context, req *pb.CreateReminderOnceRequest) (*ReminderInfo, error) {
+	return savedReminder(c.stub.CreateReminderOnce(ctx, req))
+}
+
+func (c *NotificationsClient) UpdateReminder(ctx context.Context, req *pb.UpdateReminderRequest) (*ReminderInfo, error) {
+	return savedReminder(c.stub.UpdateReminder(ctx, req))
+}
+
+func (c *NotificationsClient) PostponeReminderUntil(ctx context.Context, req *pb.PostponeReminderUntilRequest) (*ReminderInfo, error) {
+	return savedReminder(c.stub.PostponeReminderUntil(ctx, req))
+}
+
+func savedReminder(resp *pb.ReminderResponse, err error) (*ReminderInfo, error) {
 	if err != nil {
 		if isUnavailable(err) {
 			return nil, errUnavailable("notifications")
 		}
 		return nil, err
 	}
-	if !resp.Success {
-		return nil, nil
+	if !resp.GetSuccess() || resp.GetReminder().GetId() <= 0 {
+		return nil, errUnavailable("notifications")
 	}
 	return protoToReminderInfo(resp.Reminder), nil
 }
@@ -220,6 +227,7 @@ func protoToReminderInfo(r *pb.Reminder) *ReminderInfo {
 	}
 	return &ReminderInfo{
 		ID:             r.Id,
+		RequestID:      r.RequestId,
 		UserID:         r.UserId,
 		Title:          r.Title,
 		ScheduleType:   r.ScheduleType,

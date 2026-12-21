@@ -36,6 +36,7 @@ const migrateSQL = `ALTER TABLE reminders ADD COLUMN IF NOT EXISTS create_task B
 // Reminder represents a row from the reminders table.
 type Reminder struct {
 	ID             int64
+	RequestID      string
 	UserID         int64
 	Title          string
 	ScheduleType   string
@@ -92,11 +93,7 @@ func CreateReminder(ctx context.Context, pool *pgxpool.Pool,
 		return nil, fmt.Errorf("marshal params: %w", err)
 	}
 
-	row := pool.QueryRow(ctx, `
-		INSERT INTO reminders (user_id, title, schedule_type, schedule_params, next_fire_at, create_task)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING id, user_id, title, schedule_type, schedule_params, next_fire_at, is_active, create_task
-	`, userID, title, scheduleType, paramsJSON, nextFireAt, createTask)
+	row := pool.QueryRow(ctx, createReminderSQL, userID, title, scheduleType, paramsJSON, nextFireAt, createTask)
 
 	return scanReminder(ctx, row)
 }
@@ -110,12 +107,7 @@ func UpdateReminder(ctx context.Context, pool *pgxpool.Pool, reminderID, userID 
 	if err != nil {
 		return nil, fmt.Errorf("marshal params: %w", err)
 	}
-	row := pool.QueryRow(ctx, `
-		UPDATE reminders
-		SET title = $3, schedule_type = $4, schedule_params = $5, next_fire_at = $6, create_task = $7
-		WHERE id = $1 AND user_id = $2 AND is_active = TRUE
-		RETURNING id, user_id, title, schedule_type, schedule_params, next_fire_at, is_active, create_task
-	`, reminderID, userID, title, scheduleType, paramsJSON, nextFireAt, createTask)
+	row := pool.QueryRow(ctx, updateReminderSQL, reminderID, userID, title, scheduleType, paramsJSON, nextFireAt, createTask)
 	return scanReminder(ctx, row)
 }
 
@@ -123,12 +115,7 @@ func ListReminders(ctx context.Context, pool *pgxpool.Pool, userID int64) ([]*Re
 	ctx, span := telemetry.StartSpan(ctx)
 	defer span.End()
 
-	rows, err := pool.Query(ctx, `
-		SELECT id, user_id, title, schedule_type, schedule_params, next_fire_at, is_active, create_task
-		FROM reminders
-		WHERE user_id = $1 AND is_active = TRUE
-		ORDER BY next_fire_at ASC
-	`, userID)
+	rows, err := pool.Query(ctx, listRemindersSQL, userID)
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
 	}
@@ -151,11 +138,7 @@ func GetReminder(ctx context.Context, pool *pgxpool.Pool, reminderID, userID int
 	ctx, span := telemetry.StartSpan(ctx)
 	defer span.End()
 
-	row := pool.QueryRow(ctx, `
-		SELECT id, user_id, title, schedule_type, schedule_params, next_fire_at, is_active, create_task
-		FROM reminders
-		WHERE id = $1 AND user_id = $2
-	`, reminderID, userID)
+	row := pool.QueryRow(ctx, getReminderSQL, reminderID, userID)
 	return scanReminder(ctx, row)
 }
 
@@ -183,12 +166,7 @@ func GetDueReminders(ctx context.Context, pool *pgxpool.Pool) ([]*Reminder, erro
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	rows, err := tx.Query(ctx, `
-		SELECT id, user_id, title, schedule_type, schedule_params, next_fire_at, is_active, create_task
-		FROM reminders
-		WHERE is_active = TRUE AND next_fire_at <= NOW()
-		FOR UPDATE SKIP LOCKED
-	`)
+	rows, err := tx.Query(ctx, dueRemindersSQL)
 	if err != nil {
 		return nil, fmt.Errorf("query due: %w", err)
 	}
@@ -247,6 +225,21 @@ func CountActiveReminders(ctx context.Context, pool *pgxpool.Pool) (int64, error
 	return count, err
 }
 
+//go:embed queries/create_reminder.sql
+var createReminderSQL string
+
+//go:embed queries/update_reminder.sql
+var updateReminderSQL string
+
+//go:embed queries/list_reminders.sql
+var listRemindersSQL string
+
+//go:embed queries/get_reminder.sql
+var getReminderSQL string
+
+//go:embed queries/due_reminders.sql
+var dueRemindersSQL string
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }
@@ -257,7 +250,7 @@ func scanReminder(ctx context.Context, row rowScanner) (*Reminder, error) {
 
 	if err := row.Scan(
 		&r.ID, &r.UserID, &r.Title, &r.ScheduleType,
-		&paramsJSON, &r.NextFireAt, &r.IsActive, &r.CreateTask,
+		&paramsJSON, &r.NextFireAt, &r.IsActive, &r.CreateTask, &r.RequestID,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, err // callers distinguish NotFound via errors.Is(pgx.ErrNoRows)

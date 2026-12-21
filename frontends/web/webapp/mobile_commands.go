@@ -228,7 +228,7 @@ func (a *App) prepareCommand(id string, d commanddraft.Draft) func(context.Conte
 			if _, err := a.Core.EnsureNote(ctx, date); err != nil {
 				return false, err
 			}
-			return core.AddTaskOnce(ctx, date, d.Title, "mobile-task:"+id)
+			return core.AddTaskOnce(ctx, date, d.Title, "mobile-task:"+id, "")
 		}
 	case "reminder":
 		// Older clients explicitly promise a reminder without a task.

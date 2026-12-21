@@ -163,7 +163,7 @@ func testAutomationTaskChain(t *testing.T) {
 func testReminderRuleRunsOncePerOccurrence(t *testing.T) {
 	store := testStore(t)
 	ctx := t.Context()
-	require.NoError(t, notifications.EnsureSchema(ctx, store.Pool))
+	require.NoError(t, notifications.MigrateReminderSchedules(ctx, store.Pool))
 	const owner = 101
 	const title = "Same title"
 	when := time.Now().UTC().Truncate(24 * time.Hour).Add(36 * time.Hour)

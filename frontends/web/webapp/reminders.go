@@ -146,7 +146,10 @@ func (a *App) handleUpdateReminder(w http.ResponseWriter, r *http.Request) {
 		a.renderRemindersWithEdit(w, r, "Введите название напоминания", form, id)
 		return
 	}
-	_, err = a.Notifications.UpdateReminder(r.Context(), id, a.Cfg.RootID, title, form.ScheduleType, params, form.CreateTask)
+	_, err = a.Notifications.UpdateReminder(r.Context(), &pb.UpdateReminderRequest{
+		ReminderId: id, UserId: a.Cfg.RootID, Title: title, ScheduleType: form.ScheduleType,
+		ScheduleParams: params, CreateTask: form.CreateTask,
+	})
 	if err != nil {
 		if status.Code(err) == codes.InvalidArgument {
 			a.renderRemindersWithEdit(w, r, "Выбранное время уже прошло — введите другое", form, id)

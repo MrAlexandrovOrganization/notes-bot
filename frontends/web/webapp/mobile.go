@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/web/views"
@@ -248,11 +250,28 @@ func (a *App) mobileNote(w http.ResponseWriter, r *http.Request) {
 
 var mobileOperationID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 
+// An omitted ID keeps the old mobile contract. An explicitly invalid ID must
+// never silently downgrade an offline operation to a non-idempotent request.
+type mobileUUID string
+
+func (id *mobileUUID) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if !mobileOperationID.MatchString(value) || value == uuid.Nil.String() {
+		return errors.New("invalid mobile UUID")
+	}
+	*id = mobileUUID(value)
+	return nil
+}
+
 func (a *App) mobileAddTask(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		ID   string `json:"id"`
-		Date string `json:"date"`
-		Text string `json:"text"`
+		ID     string     `json:"id"`
+		TaskID mobileUUID `json:"task_id"`
+		Date   string     `json:"date"`
+		Text   string     `json:"text"`
 	}
 	if !mobileDecode(w, r, &request) {
 		return
@@ -270,7 +289,7 @@ func (a *App) mobileAddTask(w http.ResponseWriter, r *http.Request) {
 		mobileFailure(w, err)
 		return
 	}
-	stored, err := client.AddTaskOnce(r.Context(), request.Date, request.Text, "mobile-task:"+request.ID)
+	stored, err := client.AddTaskOnce(r.Context(), request.Date, request.Text, "mobile-task:"+request.ID, string(request.TaskID))
 	if err != nil {
 		mobileFailure(w, err)
 		return
@@ -279,7 +298,11 @@ func (a *App) mobileAddTask(w http.ResponseWriter, r *http.Request) {
 		mobileError(w, http.StatusServiceUnavailable)
 		return
 	}
-	mobileJSON(w, http.StatusOK, map[string]any{"id": request.ID, "stored": true})
+	receipt := map[string]any{"id": request.ID, "stored": true}
+	if request.TaskID != "" {
+		receipt["task_id"] = request.TaskID
+	}
+	mobileJSON(w, http.StatusOK, receipt)
 }
 
 func (a *App) mobileAppend(w http.ResponseWriter, r *http.Request) {
@@ -451,6 +474,7 @@ func (a *App) mobileReminders(w http.ResponseWriter, r *http.Request) {
 
 type mobileReminderInfo struct {
 	ID           int64
+	ClientID     string `json:"client_id,omitempty"`
 	UserID       int64
 	Title        string
 	ScheduleType string
@@ -469,7 +493,7 @@ type mobileReminderInfo struct {
 }
 
 func mobileReminderFromInfo(rem *clients.ReminderInfo) mobileReminderInfo {
-	out := mobileReminderInfo{ID: rem.ID, UserID: rem.UserID, Title: rem.Title, ScheduleType: rem.ScheduleType,
+	out := mobileReminderInfo{ID: rem.ID, ClientID: rem.RequestID, UserID: rem.UserID, Title: rem.Title, ScheduleType: rem.ScheduleType,
 		NextFireAt: rem.NextFireAt, IsActive: rem.IsActive, CreateTask: rem.CreateTask}
 	sp := rem.ScheduleParams
 	if sp == nil {
@@ -491,14 +515,40 @@ func mobileReminderFromInfo(rem *clients.ReminderInfo) mobileReminderInfo {
 	return out
 }
 
+func mobileTimestamp(at *time.Time) *timestamppb.Timestamp {
+	if at == nil {
+		return nil
+	}
+	return timestamppb.New(*at)
+}
+
 func (a *App) mobileCreateReminder(w http.ResponseWriter, r *http.Request) {
-	var form views.ReminderFormData
+	var form struct {
+		views.ReminderFormData
+		ClientID    mobileUUID `json:"client_id"`
+		FirstFireAt *time.Time `json:"first_fire_at"`
+	}
 	if !mobileDecode(w, r, &form) {
 		return
 	}
-	params, err := formToScheduleParams(form, a.Cfg.TimezoneOffsetHours)
-	if err != nil || strings.TrimSpace(form.Title) == "" {
+	params, err := formToScheduleParams(form.ReminderFormData, a.Cfg.TimezoneOffsetHours)
+	if err != nil || strings.TrimSpace(form.Title) == "" || (form.FirstFireAt != nil && form.ClientID == "") {
 		mobileError(w, 400)
+		return
+	}
+	if form.ClientID != "" {
+		reminder, err := a.Notifications.CreateReminderOnce(r.Context(), &pb.CreateReminderOnceRequest{
+			RequestId: string(form.ClientID), FirstFireAt: mobileTimestamp(form.FirstFireAt),
+			Reminder: &pb.CreateReminderRequest{
+				UserId: a.Cfg.RootID, Title: form.Title, ScheduleType: form.ScheduleType,
+				ScheduleParams: params, CreateTask: form.CreateTask,
+			},
+		})
+		if err != nil {
+			mobileFailure(w, err)
+			return
+		}
+		mobileJSON(w, http.StatusOK, map[string]any{"reminder": mobileReminderFromInfo(reminder)})
 		return
 	}
 	reminder, err := a.Notifications.CreateReminder(r.Context(), a.Cfg.RootID, form.Title, form.ScheduleType, params, form.CreateTask)
@@ -515,16 +565,22 @@ func (a *App) mobileUpdateReminder(w http.ResponseWriter, r *http.Request) {
 		mobileError(w, 400)
 		return
 	}
-	var form views.ReminderFormData
+	var form struct {
+		views.ReminderFormData
+		FirstFireAt *time.Time `json:"first_fire_at"`
+	}
 	if !mobileDecode(w, r, &form) {
 		return
 	}
-	params, err := formToScheduleParams(form, a.Cfg.TimezoneOffsetHours)
+	params, err := formToScheduleParams(form.ReminderFormData, a.Cfg.TimezoneOffsetHours)
 	if err != nil || strings.TrimSpace(form.Title) == "" {
 		mobileError(w, 400)
 		return
 	}
-	reminder, err := a.Notifications.UpdateReminder(r.Context(), id, a.Cfg.RootID, strings.TrimSpace(form.Title), form.ScheduleType, params, form.CreateTask)
+	reminder, err := a.Notifications.UpdateReminder(r.Context(), &pb.UpdateReminderRequest{
+		ReminderId: id, UserId: a.Cfg.RootID, Title: strings.TrimSpace(form.Title), ScheduleType: form.ScheduleType,
+		ScheduleParams: params, CreateTask: form.CreateTask, FirstFireAt: mobileTimestamp(form.FirstFireAt),
+	})
 	if err != nil {
 		mobileFailure(w, err)
 		return
@@ -534,14 +590,17 @@ func (a *App) mobileUpdateReminder(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) mobileReminderAction(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		ID      int64  `json:"id"`
-		Action  string `json:"action"`
-		Minutes int32  `json:"minutes"`
+		ID       int64      `json:"id"`
+		Action   string     `json:"action"`
+		Minutes  int32      `json:"minutes"`
+		Until    *time.Time `json:"postpone_until"`
+		Expected *time.Time `json:"expected_fire_at"`
 	}
 	if !mobileDecode(w, r, &request) {
 		return
 	}
-	if request.ID <= 0 {
+	if request.ID <= 0 || (request.Expected != nil && request.Until == nil) ||
+		(request.Until != nil && (request.Action != "postpone" || request.Minutes != 0)) {
 		mobileError(w, 400)
 		return
 	}
@@ -550,6 +609,13 @@ func (a *App) mobileReminderAction(w http.ResponseWriter, r *http.Request) {
 	case "delete":
 		_, err = a.Notifications.DeleteReminder(r.Context(), request.ID, a.Cfg.RootID)
 	case "postpone":
+		if request.Until != nil {
+			_, err = a.Notifications.PostponeReminderUntil(r.Context(), &pb.PostponeReminderUntilRequest{
+				ReminderId: request.ID, UserId: a.Cfg.RootID, PostponeUntil: mobileTimestamp(request.Until),
+				ExpectedFireAt: mobileTimestamp(request.Expected),
+			})
+			break
+		}
 		if request.Minutes < 1 || request.Minutes > 525600 {
 			mobileError(w, 400)
 			return

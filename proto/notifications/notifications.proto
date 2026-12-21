@@ -11,6 +11,7 @@ service NotificationsService {
   rpc SaveCalendarEvent(SaveCalendarEventRequest) returns (CalendarEvent);
   rpc DeleteCalendarEvent(DeleteCalendarEventRequest) returns (SuccessResponse);
   rpc CreateReminder(CreateReminderRequest) returns (ReminderResponse);
+  rpc CreateReminderOnce(CreateReminderOnceRequest) returns (ReminderResponse);
   rpc UpdateReminder(UpdateReminderRequest) returns (ReminderResponse);
   rpc ScheduleReminderOnce(ScheduleReminderOnceRequest) returns (ReminderResponse);
   rpc ListReminders(ListRemindersRequest) returns (ListRemindersResponse);
@@ -18,6 +19,7 @@ service NotificationsService {
   rpc GetReminder(GetReminderRequest) returns (ReminderResponse);
   rpc DeleteReminder(DeleteReminderRequest) returns (SuccessResponse);
   rpc PostponeReminder(PostponeReminderRequest) returns (ReminderResponse);
+  rpc PostponeReminderUntil(PostponeReminderUntilRequest) returns (ReminderResponse);
 }
 
 // ScheduleParams carries the typed parameters for a reminder schedule.
@@ -52,6 +54,7 @@ message Reminder {
   bool is_active = 6;
   bool create_task = 7;
   ScheduleParams schedule_params = 8;
+  string request_id = 9;
 }
 
 message CreateReminderRequest {
@@ -62,6 +65,15 @@ message CreateReminderRequest {
   bool create_task = 5;
 }
 
+// Separate RPC so an older deployment cannot silently ignore the key.
+message CreateReminderOnceRequest {
+  CreateReminderRequest reminder = 1;
+  // Canonical UUID scoped to the owner, stable across retries of this form.
+  string request_id = 2;
+  // Original local occurrence for custom_days, even if it already fired.
+  google.protobuf.Timestamp first_fire_at = 3;
+}
+
 message UpdateReminderRequest {
   int64 reminder_id = 1;
   int64 user_id = 2;
@@ -69,6 +81,7 @@ message UpdateReminderRequest {
   string schedule_type = 4;
   ScheduleParams schedule_params = 5;
   bool create_task = 6;
+  google.protobuf.Timestamp first_fire_at = 7;
 }
 
 message ScheduleReminderOnceRequest {
@@ -123,6 +136,14 @@ message PostponeReminderRequest {
   int64 reminder_id = 1;
   int64 user_id = 2;
   int32 postpone_minutes = 3;
+}
+
+message PostponeReminderUntilRequest {
+  int64 reminder_id = 1;
+  int64 user_id = 2;
+  google.protobuf.Timestamp postpone_until = 3;
+  // If known, reject changes to a different occurrence. An exact retry is safe.
+  google.protobuf.Timestamp expected_fire_at = 4;
 }
 
 message ReminderResponse {

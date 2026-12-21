@@ -41,7 +41,9 @@ type SearchService interface {
 // NotificationsService is the interface for the notifications gRPC service.
 type NotificationsService interface {
 	CreateReminder(ctx context.Context, userID int64, title, scheduleType string, scheduleParams *pb.ScheduleParams, createTask bool) (*ReminderInfo, error)
-	UpdateReminder(ctx context.Context, reminderID, userID int64, title, scheduleType string, scheduleParams *pb.ScheduleParams, createTask bool) (*ReminderInfo, error)
+	CreateReminderOnce(context.Context, *pb.CreateReminderOnceRequest) (*ReminderInfo, error)
+	UpdateReminder(context.Context, *pb.UpdateReminderRequest) (*ReminderInfo, error)
+	PostponeReminderUntil(context.Context, *pb.PostponeReminderUntilRequest) (*ReminderInfo, error)
 	ListReminders(ctx context.Context, userID int64) ([]*ReminderInfo, error)
 	GetReminder(ctx context.Context, reminderID, userID int64) (*ReminderInfo, error)
 	DeleteReminder(ctx context.Context, reminderID, userID int64) (bool, error)
@@ -67,7 +69,7 @@ type IdempotentNoteService interface {
 }
 
 type IdempotentTaskService interface {
-	AddTaskOnce(context.Context, string, string, string) (bool, error)
+	AddTaskOnce(context.Context, string, string, string, string) (bool, error)
 }
 
 type DeleteTaskService interface {

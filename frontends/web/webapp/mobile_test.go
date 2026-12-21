@@ -29,7 +29,10 @@ func (f *mobileCore) AppendToNoteOnce(_ context.Context, date, text, id string) 
 func (f *mobileCore) AppendToNoteByPathOnce(_ context.Context, path, text, id string) (bool, error) {
 	return f.appendOnce(path, text, id)
 }
-func (f *mobileCore) AddTaskOnce(_ context.Context, date, text, id string) (bool, error) {
+func (f *mobileCore) AddTaskOnce(_ context.Context, date, text, id, taskID string) (bool, error) {
+	if taskID != "" {
+		text += "\x00" + taskID
+	}
 	return f.appendOnce("task:"+date, text, id)
 }
 func (f *mobileCore) DeleteTask(_ context.Context, date string, index int, text, id, hash string) (bool, error) {
@@ -112,6 +115,61 @@ func TestMobileUpdateReminderUsesTypedScheduleAndReturnsEditableDetails(t *testi
 	require.Contains(t, listed.Body.String(), `"Minute":10`)
 }
 
+func TestMobileOfflineReminders(t *testing.T) {
+	a := testApp(t)
+	a.Cfg.RootID = 101
+	a.Cfg.TimezoneOffsetHours = 3
+	const id = "515a14ac-5cba-4b4c-a540-71cd0cd12345"
+	const base = "/mobile/v1/reminders"
+	reminder := &clients.ReminderInfo{ID: 42, RequestID: id, UserID: 101, Title: "Вода", ScheduleType: "custom_days", IsActive: true,
+		ScheduleParams: &notificationspb.ScheduleParams{Hour: 8, Minute: 10, TzOffset: 3,
+			Extra: &notificationspb.ScheduleParams_CustomDays{CustomDays: &notificationspb.ScheduleParams_CustomDaysExtra{IntervalDays: 3}}}}
+	service := &fakeNotifications{reminders: []*clients.ReminderInfo{reminder}, created: reminder}
+	a.Notifications = service
+	token := a.signSession("android-"+newSessionID(), time.Now().Add(time.Hour))
+	handler := a.NewMobileRouter()
+	post := func(suffix, body string) *httptest.ResponseRecorder {
+		return mobileRequest(handler, "POST", base+suffix, token, body)
+	}
+	const form = `{"client_id":"` + id + `","Title":"Вода","ScheduleType":"custom_days","Hour":8,"Minute":10,"IntervalDays":3,"first_fire_at":"2027-01-05T05:10:00Z"}`
+	for _, invalid := range []string{`null`, `""`, `"bad"`, `"00000000-0000-0000-0000-000000000000"`} {
+		require.Equal(t, 400, post("", strings.Replace(form, `"`+id+`"`, invalid, 1)).Code)
+	}
+	require.Nil(t, service.createdOnce)
+	require.Equal(t, 200, post("", `{"Title":"Legacy","ScheduleType":"daily","Hour":9}`).Code)
+	require.Nil(t, service.createdOnce)
+	created := post("", form)
+	require.Equal(t, 200, created.Code)
+	require.Equal(t, id, service.createdOnce.GetRequestId())
+	require.EqualValues(t, 101, service.createdOnce.GetReminder().GetUserId())
+	require.EqualValues(t, 3, service.createdOnce.GetReminder().GetScheduleParams().GetCustomDays().GetIntervalDays())
+	require.Equal(t, "2027-01-05T05:10:00Z", service.createdOnce.FirstFireAt.AsTime().Format(time.RFC3339))
+	var out struct{ Reminder map[string]any }
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &out))
+	require.Equal(t, id, out.Reminder["client_id"])
+	require.EqualValues(t, 8, out.Reminder["Hour"])
+	require.EqualValues(t, 3, out.Reminder["IntervalDays"])
+	listed := mobileRequest(handler, "GET", base, token, "")
+	var list struct{ Reminders []map[string]any }
+	require.NoError(t, json.Unmarshal(listed.Body.Bytes(), &list))
+	require.Equal(t, []map[string]any{out.Reminder}, list.Reminders)
+	service.createErr = status.Error(codes.AlreadyExists, "private data")
+	conflict := post("", form)
+	require.Equal(t, 409, conflict.Code)
+	require.NotContains(t, conflict.Body.String(), "private data")
+	service.createErr = status.Error(codes.Unimplemented, "old server")
+	require.Equal(t, 503, post("", form).Code)
+	service.createErr = nil
+	const action = `{"action":"postpone","id":42,"postpone_until":"2027-01-05T05:40:00Z","expected_fire_at":"2027-01-05T05:10:00Z"}`
+	require.Equal(t, 400, post("/action", strings.Replace(action, `"id":42`, `"id":42,"minutes":30`, 1)).Code)
+	require.Equal(t, 200, post("/action", action).Code)
+	require.Equal(t, "2027-01-05T05:40:00Z", service.postponedUntil.PostponeUntil.AsTime().Format(time.RFC3339))
+	require.Equal(t, "2027-01-05T05:10:00Z", service.postponedUntil.ExpectedFireAt.AsTime().Format(time.RFC3339))
+	require.Zero(t, service.postponedMins)
+	require.Equal(t, 200, post("/action", `{"action":"postpone","id":42,"minutes":30}`).Code)
+	require.EqualValues(t, 30, service.postponedMins)
+}
+
 func TestMobileAppendRetryAndConflict(t *testing.T) {
 	a := testApp(t)
 	core := &mobileCore{fakeCore: newFakeCore(), seen: map[string]string{}}
@@ -161,6 +219,30 @@ func TestMobileAddTaskRetryAndValidation(t *testing.T) {
 	require.Equal(t, 400, mobileRequest(h, "POST", "/mobile/v1/task/add", token, strings.Replace(body, "Задача", " ", 1)).Code)
 	a.Core = newFakeCore()
 	require.Equal(t, 503, mobileRequest(a.NewMobileRouter(), "POST", "/mobile/v1/task/add", token, body).Code)
+}
+
+func TestMobileAddTaskWithPermanentID(t *testing.T) {
+	a := testApp(t)
+	core := &mobileCore{fakeCore: newFakeCore(), seen: map[string]string{}}
+	a.Core = core
+	token := a.signSession("android-"+newSessionID(), time.Now().Add(time.Hour))
+	h := a.NewMobileRouter()
+	const id = "515a14ac-5cba-4b4c-a540-71cd0cd12345"
+	const body = `{"id":"` + id + `","date":"08-Dec-2026","text":"Задача","task_id":"` + id + `"}`
+	post := func(body string) *httptest.ResponseRecorder {
+		return mobileRequest(h, "POST", "/mobile/v1/task/add", token, body)
+	}
+	for range 2 {
+		w := post(body)
+		require.Equal(t, 200, w.Code)
+		require.JSONEq(t, `{"id":"`+id+`","stored":true,"task_id":"`+id+`"}`, w.Body.String())
+	}
+	require.Equal(t, "task:08-Dec-2026\x00Задача\x00"+id, core.seen["mobile-task:"+id])
+	for _, invalid := range []string{`null`, `""`, `"bad"`, `"00000000-0000-0000-0000-000000000000"`, `"` + strings.ToUpper(id) + `"`} {
+		require.Equal(t, 400, post(strings.Replace(body, `"task_id":"`+id+`"`, `"task_id":`+invalid, 1)).Code)
+	}
+	require.Equal(t, 409, post(strings.Replace(body, `"task_id":"5`, `"task_id":"7`, 1)).Code)
+	require.Equal(t, 1, core.appends)
 }
 
 func TestMobileDeleteTask(t *testing.T) {

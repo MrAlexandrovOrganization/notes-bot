@@ -57,6 +57,7 @@ func reminderToProto(r *Reminder) *pb.Reminder {
 		IsActive:       r.IsActive,
 		CreateTask:     r.CreateTask,
 		ScheduleParams: scheduleParamsFromMap(r.ScheduleParams),
+		RequestId:      r.RequestID,
 	}
 }
 
@@ -244,7 +245,7 @@ func (s *NotificationsServer) UpdateReminder(ctx context.Context, req *pb.Update
 		return nil, status.Error(codes.InvalidArgument, "title is required")
 	}
 	params := scheduleParamsToMap(req.GetScheduleParams())
-	next, err := nextReminderFire(ctx, req.GetScheduleType(), params, s.cfg.TimezoneOffsetHours)
+	next, err := s.nextFormFire(ctx, req.GetScheduleType(), params, req.GetFirstFireAt())
 	if err != nil {
 		return nil, err
 	}
