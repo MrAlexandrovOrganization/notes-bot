@@ -4,60 +4,45 @@ import "fmt"
 
 templ Planner(today string) {
 	@Page("Календарь", "calendar") {
-		<link rel="stylesheet" href="/static/planner.css?v=3"/>
-		<script defer src="/static/planner.js?v=3"></script>
+		<link rel="stylesheet" href="/static/planner.css?v=4"/>
+		<script defer src="/static/planner.js?v=4"></script>
 		<section class="planner" aria-label="Календарь">
-			<div class="pl-row">
-				<a id="pl-journal" data-today={ today } data-embedded={ fmt.Sprint(embeddedAutomations(ctx)) }></a>
-				if !embeddedAutomations(ctx) {
-					<noscript><a href="/calendar?simple=1">Выбрать день</a></noscript>
-				}
-				<small id="pl-zone"></small>
-			</div>
-			<div class="pl-row">
-				<h1>Календарь</h1>
-				<button id="pl-add" class="pl-solid" disabled>
-					@Icon("plus")
-					Событие
-				</button>
-			</div>
-			<div class="pl-row pl-wrap">
-				<div class="pl-group">
-					<button id="pl-prev" aria-label="Назад">‹</button>
-					<input type="date" id="pl-date" aria-label="Выбрать дату" required/>
-					<button id="pl-next" aria-label="Вперёд">›</button>
-				</div>
-				<button id="pl-today">Сегодня</button>
-				<div class="pl-group">
-					<button id="pl-day">День</button>
-					<button id="pl-week">Неделя</button>
-					<button id="pl-month">Месяц</button>
-				</div>
-			</div>
-			<div class="pl-row pl-controls">
+			<div class="pl-top">
 				<details id="pl-filters">
-					<summary>Фильтры</summary>
+					<summary aria-label="Меню календаря" title="Меню календаря">
+						<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+							<path d="M2 5h16M2 10h16M2 15h16"></path>
+						</svg>
+					</summary>
 					<div>
+						<a id="pl-journal" data-today={ today } data-embedded={ fmt.Sprint(embeddedAutomations(ctx)) }></a>
 						<label><input type="checkbox" id="pl-events-on" checked/> События</label>
 						<label><input type="checkbox" id="pl-alarms-on" checked/> Напоминания</label>
 						<label><input type="checkbox" id="pl-done-on" checked/> Выполненные задачи</label>
+						<small id="pl-zone"></small>
 					</div>
 				</details>
-				<div id="pl-zoom" role="group" aria-label="Масштаб времени">
-					<button id="pl-minus" aria-label="Уменьшить масштаб">−</button>
-					<button id="pl-reset" aria-label="Сбросить масштаб" title="Сбросить масштаб">100%</button>
-					<button id="pl-plus" aria-label="Увеличить масштаб">+</button>
-				</div>
+				<label class="pl-picker">
+					<span id="pl-period">Календарь</span>
+					<input type="date" id="pl-date" aria-label="Выбрать дату" required/>
+				</label>
+				<button id="pl-prev" aria-label="Назад">‹</button>
+				<button id="pl-next" aria-label="Вперёд">›</button>
+				<button id="pl-today">Сегодня</button>
+				<button id="pl-add" class="pl-solid" disabled aria-label="Добавить событие" title="Добавить событие">@Icon("plus")</button>
+			</div>
+			if !embeddedAutomations(ctx) {
+				<noscript><a href="/calendar?simple=1">Выбрать день</a></noscript>
+			}
+			<div class="pl-group">
+				<button id="pl-day">День</button>
+				<button id="pl-week">Неделя</button>
+				<button id="pl-month">Месяц</button>
 			</div>
 			<p id="pl-status" role="status">Загружаем расписание…</p>
-			<div class="pl-row pl-wrap" id="pl-caption" hidden>
-				<h2 id="pl-period"></h2>
-				<small>Выберите число, чтобы открыть дневник. Точка отмечает дни с заметками.</small>
-			</div>
 			<div id="pl-scroll" hidden>
 				<div id="pl-grid"></div>
 			</div>
-			<small id="pl-hint">Нажми на свободное время, чтобы добавить событие. Перетащи карточку, чтобы перенести его, или потяни за нижний край, чтобы изменить длительность.</small>
 			<div id="pl-tasks"></div>
 			<div id="pl-completed"></div>
 			<dialog id="pl-details" aria-labelledby="pl-details-heading">

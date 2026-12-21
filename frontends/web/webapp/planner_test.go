@@ -178,6 +178,9 @@ func TestCalendarJournalEntry(t *testing.T) {
 	}
 	page := get("/calendar?date=2026-12-21")
 	require.Contains(t, page, "pl-journal")
+	require.Contains(t, page, "pl-filters")
+	require.Contains(t, page, "pl-date")
+	require.NotContains(t, page, "pl-zoom")
 	require.Contains(t, page, "data-embedded=\"false\"")
 	require.NotContains(t, page, "‹ Автоматизации")
 	month := get("/automations/planner/data?date=2026-12-21&view=month")

@@ -9,15 +9,16 @@
   const seconds = value => Date.parse(value + "Z") / 1000;
   const now = () => Math.floor(Date.now() / 1000) + shift;
   const midnight = value => seconds(value + "T00:00");
+  // Keep the palette and Unicode scalar hash in sync with CalendarTint in Notes.
   const categories = ["Личное", "Работа", "Спорт", "Учёба", "Здоровье", "Отдых"];
-  const colors = ["#9261dc", "#4386dc", "#1aaf92", "#ca8b21", "#df5f75", "#3da8c7"];
+  const colors = ["#ba9be7", "#88b5fa", "#6dd1b6", "#f4ca68", "#fa9287", "#66c6d3"];
   function color(name) {
     if (!name) return colors[0];
     const index = categories.indexOf(name);
     if (index >= 0) return colors[index];
     let hash = 0;
-    for (const c of name) hash = (hash * 31 + c.codePointAt(0)) % 360;
-    return "hsl(" + hash + " 60% 50%)";
+    for (const c of name) hash = (hash * 31 + c.codePointAt(0)) % colors.length;
+    return colors[hash];
   }
   function append(parent, tag, className, text = "") {
     const node = document.createElement(tag);
@@ -60,7 +61,7 @@
   function remember(key, value) {
     try { localStorage.setItem("planner." + key, value); } catch { /* Storage is optional in embedded browsers. */ }
   }
-  const baseHeight = 76;
+  const baseHeight = 64;
   let zoom = 100;
   function scale(value, y = scroll.clientHeight / 2) {
     const next = Math.min(300, Math.max(50, Math.round(value)));
@@ -69,9 +70,6 @@
     const top = (scroll.scrollTop + anchor) * next / zoom - anchor;
     zoom = next;
     grid.style.setProperty("--hour", (baseHeight * zoom / 100) + "px");
-    $("reset").textContent = zoom + "%";
-    $("minus").disabled = zoom === 50;
-    $("plus").disabled = zoom === 300;
     if (days && selected) {
       for (const column of grid.querySelectorAll(".pl-column")) {
         column.querySelectorAll(".pl-alarm").forEach(node => node.remove());
@@ -84,10 +82,7 @@
     scale(value, y);
     remember("scale", zoom);
   }
-  scale(Number(preference("scale")) || 100);
-  $("minus").onclick = () => changeZoom(zoom - 25);
-  $("plus").onclick = () => changeZoom(zoom + 25);
-  $("reset").onclick = () => changeZoom(100);
+  scale(Number(preference("scale")) || 65);
   scroll.addEventListener("wheel", e => {
     if (!days || !e.ctrlKey) return;
     e.preventDefault();
@@ -131,7 +126,7 @@
 
   function updateFilters() {
     const n = [showEvents(),showAlarms(),showDone()].filter(Boolean).length;
-    $("filters").querySelector("summary").textContent = n === 3 ? "Фильтры" : "Фильтры · " + n + "/3";
+    $("filters").classList.toggle("filtered", n < 3);
   }
   for (const key of ["events-on", "alarms-on", "done-on"]) {
     $(key).checked = preference(key) !== "false";
@@ -203,6 +198,41 @@
     }
   }
 
+  function monthRows(t, key) {
+    const rows = [];
+    if (showEvents()) for (const event of events) {
+      const start = event.start_unix + shift, end = event.end_unix + shift;
+      if (start >= t + day || end <= t) continue;
+      const label = (start < t ? stamp(start) : clock(start)) + "–" +
+        (end >= t + day ? stamp(end) : clock(end)) + " · " + event.title;
+      rows.push({start, label, title:event.title, tone:color(event.category), open:() => edit(event)});
+    }
+    for (const alarm of daySignals(t)) {
+      const start = alarm.fire_unix + shift;
+      rows.push({start, label:clock(start) + " · " + alarm.title, title:alarm.title,
+        tone:colors[3], open:() => showSignals([alarm])});
+    }
+    rows.sort((a,b) => a.start - b.start);
+    if (showDone()) for (const item of completed) {
+      if (item.date === key) rows.push({label:"✓ " + item.title, title:item.title, tone:colors[1], done:true});
+    }
+    return rows;
+  }
+
+  function showDay(t, rows) {
+    const panel = $("signals");
+    panel.replaceChildren();
+    $("details-heading").textContent = dayLabel(t);
+    for (const row of rows) {
+      const item = append(panel, row.open ? "button" : "p", "pl-agenda", row.label);
+      item.style.setProperty("--tone", row.tone);
+      if (row.open) item.onclick = () => { $("details").close(); row.open(); };
+    }
+    const timeline = append(panel, "button", "pl-timeline", "Показать день");
+    timeline.onclick = () => { $("details").close(); days = 1; load(date(t)); };
+    $("details").showModal();
+  }
+
   function renderMonth() {
     const first = midnight(selected.slice(0, 7) + "-01");
     const start = first - (new Date(first * 1000).getUTCDay() + 6) % 7 * day;
@@ -212,26 +242,34 @@
       const key = date(t);
       const outside = key.slice(0, 7) !== selected.slice(0, 7);
       if (i >= 28 && i % 7 === 0 && outside) break;
-      const cell = append(grid, "button", "pl-cell", String(Number(key.slice(-2))));
+      const cell = append(grid, "div", "pl-cell");
       cell.classList.toggle("outside", outside);
       cell.classList.toggle("current", key === selected);
-      const items = (showEvents() ? events : []).filter(e => e.start_unix + shift < t + day && e.end_unix + shift > t)
-        .sort((a,b) => a.start_unix - b.start_unix);
-      for (const item of items.slice(0, 3)) {
-        const label = append(cell, "span", "", item.title);
-        label.style.setProperty("--tone", color(item.category));
-      }
-      if (items.length > 3) append(cell,"small","","+" + (items.length-3));
-      const count = showDone() ? completed.filter(c => c.date === key).length : 0;
-      const signals = daySignals(t).length;
-      if (signals || count) append(cell,"small","pl-count", [signals ? "🔔" + signals : "", count ? "✓ " + count : ""].filter(Boolean).join("  "));
-      cell.setAttribute("aria-label", key + ", событий: " + items.length + ", напоминаний: " + signals + ", выполнено: " + count);
       cell.classList.toggle("has-note", noteDays.has(key));
-      cell.title = (journal ? "Открыть дневник за " : "Расписание на ") + dayLabel(t) + (noteDays.has(key) ? " · Есть заметка" : "");
+      const number = append(cell, "button", "pl-number");
+      number.dataset.day = String(Number(key.slice(-2)));
+      number.title = (journal ? "Открыть дневник за " : "Расписание на ") + dayLabel(t) + (noteDays.has(key) ? " · Есть заметка" : "");
+      number.setAttribute("aria-label", number.title);
       cell.onclick = () => {
         if (journal) location.assign(journalURL(key));
         else { days = 1; load(key); }
       };
+      const rows = monthRows(t, key);
+      cell.setAttribute("aria-label", key + ", записей: " + rows.length);
+      const visible = rows.length > 5 ? 4 : 5;
+      for (const row of rows.slice(0, visible)) {
+        const chip = append(cell, "button", "pl-chip", row.title);
+        chip.style.setProperty("--tone", row.tone);
+        chip.classList.toggle("finished", row.done === true);
+        chip.title = row.label;
+        chip.setAttribute("aria-label", row.label);
+        chip.onclick = e => { e.stopPropagation(); showDay(t, rows); };
+      }
+      if (rows.length > visible) {
+        const more = append(cell, "button", "pl-more", "+" + (rows.length - visible));
+        more.setAttribute("aria-label", "Все записи за " + dayLabel(t));
+        more.onclick = e => { e.stopPropagation(); showDay(t, rows); };
+      }
     }
     scroll.scrollTop = scroll.scrollLeft = 0;
   }
@@ -239,14 +277,13 @@
   function render() {
     journalLink.href = journalURL(selected);
     journalLink.textContent = "Дневник · " + dayLabel(midnight(selected));
-    $("caption").hidden = !journal || days !== 0;
     $("period").textContent = new Date(midnight(selected) * 1000).toLocaleDateString("ru", {
-      month: "long", year: "numeric", timeZone: "UTC"
+      month: "long", timeZone: "UTC"
     });
+    $("period").textContent += " " + selected.slice(0,4);
     grid.replaceChildren();
+    grid.classList.toggle("pl-week", days === 7);
     grid.classList.toggle("pl-month", days === 0);
-    $("hint").hidden = days === 0;
-    $("zoom").hidden = days === 0;
     $("month").setAttribute("aria-pressed", days === 0);
     $("day").setAttribute("aria-pressed", days === 1);
     $("week").setAttribute("aria-pressed", days === 7);
@@ -266,7 +303,9 @@
       const caption = new Date(t * 1000).toLocaleDateString("ru", {
         weekday: days === 1 ? "long" : "short", day: "numeric", month: "short", timeZone: "UTC"
       });
-      const head = append(grid, "button", "pl-head", caption);
+      const head = append(grid, "button", "pl-head", days === 1 ? caption : ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"][(t-monday)/day]);
+      head.setAttribute("aria-label", caption);
+      if (days === 7) append(head, "strong", "", String(new Date(t * 1000).getUTCDate()));
       head.classList.toggle("current", t === start);
       head.onclick = () => { days = 1; load(date(t)); };
     }
@@ -294,7 +333,6 @@
       if (showEvents()) layout(col, t);
       renderSignals(col, t);
     }
-    if (days === 7) scroll.scrollLeft = Math.max(0, (weekday + .5) * grid.lastChild.offsetWidth - scroll.clientWidth / 2 + rail.offsetWidth);
   }
 
   function daySignals(t) {
@@ -342,9 +380,9 @@
       const marker = append(column, "button", "pl-alarm");
       marker.classList.toggle("past", group.every(a => a.fired || a.fire_unix + shift < now()));
       const y = (fire - t) * baseHeight * zoom / 100 / 3600;
-      marker.style.top = "clamp(13px, " + percent(fire - t) + ", 100% - 13px)";
+      marker.style.top = "clamp(11px, " + percent(fire - t) + ", 100% - 11px)";
       // Leave room for a tappable dot beside short or overlapping cards.
-      const center = Math.min(Math.max(13, y), column.offsetHeight - 13);
+      const center = Math.min(Math.max(11, y), column.offsetHeight - 11);
       for (const card of cards) {
         if (card.offsetTop < center + 13 && card.offsetTop + card.offsetHeight > center - 13) {
           marker.classList.add("dot");
@@ -353,9 +391,9 @@
       }
       marker.title = group.map(a => clock(a.fire_unix + shift) + " " + a.title).join(" · ");
       marker.setAttribute("aria-label", "Напоминание · " + marker.title);
-      append(marker, "b", "", clock(fire));
+      append(marker, "b", "pl-clock", clock(fire));
       append(marker, "span", "", first.title);
-      if (group.length > 1) append(marker, "b", "", "+" + (group.length - 1));
+      if (group.length > 1) append(marker, "b", "pl-extra", "+" + (group.length - 1));
       marker.onclick = () => showSignals(group);
     }
   }
@@ -411,7 +449,8 @@
     const start = event.start_unix + shift, end = event.end_unix + shift;
     const from = Math.max(start, t), to = Math.min(end, t + day);
     const time = (start < t ? "← " : "") + clock(start) + "–" + clock(end) + (end > t + day ? " →" : "");
-    const button = append(column, "button", "pl-event", event.title);
+    const button = append(column, "button", "pl-event");
+    append(button, "strong", "", event.title);
     const fire = start - event.reminder_minutes * 60;
     const bell = showAlarms() && event.reminder_minutes >= 0 ?
       "🔔 " + (date(fire) === date(start) ? clock(fire) : stamp(fire)) : "";
