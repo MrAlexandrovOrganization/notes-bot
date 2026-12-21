@@ -105,6 +105,44 @@
     if (gestureZoom) remember("scale", zoom);
     gestureZoom = 0;
   });
+  // Reserve the screen edges for system navigation and event cards for dragging.
+  let swipe;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  function cancelSwipe() {
+    swipe = null;
+    grid.style.removeProperty("translate");
+  }
+  scroll.addEventListener("touchstart", e => {
+    cancelSwipe();
+    if (busy || e.touches.length !== 1 || e.target.closest(".pl-event")) return;
+    const finger = e.touches[0];
+    if (finger.clientX < 24 || finger.clientX > innerWidth - 24) return;
+    swipe = {x:finger.clientX, y:finger.clientY, horizontal:false};
+  }, {passive:true});
+  scroll.addEventListener("touchmove", e => {
+    if (!swipe || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - swipe.x;
+    const dy = e.touches[0].clientY - swipe.y;
+    if (!swipe.horizontal) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 9) return;
+      if (Math.abs(dx) < 1.5 * Math.abs(dy)) return cancelSwipe();
+      swipe.horizontal = true;
+    }
+    if (e.cancelable) e.preventDefault();
+    if (!reducedMotion.matches) grid.style.translate = Math.max(-28, Math.min(28, dx / 5)) + "px";
+  }, {passive:false});
+  scroll.addEventListener("touchend", e => {
+    if (!swipe) return;
+    const dx = e.changedTouches[0].clientX - swipe.x;
+    const dy = e.changedTouches[0].clientY - swipe.y;
+    const horizontal = swipe.horizontal;
+    cancelSwipe();
+    if (!horizontal) return;
+    if (e.cancelable) e.preventDefault();
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > 1.5 * Math.abs(dy)) step(dx < 0 ? 1 : -1);
+  }, {passive:false});
+  scroll.addEventListener("touchcancel", cancelSwipe);
+
   function gap([a,b]) { return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
   scroll.addEventListener("touchstart", e => {
     if (!days || e.touches.length !== 2) return;
@@ -151,9 +189,13 @@
     return result;
   }
 
-  async function load(value, focus) {
+  let pendingDate = "", preferredDay = 0;
+  async function load(value, focus, paging = false) {
     const id = ++requestID;
     if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) value = "";
+    if (!paging) preferredDay = 0;
+    pendingDate = value && Number.isFinite(midnight(value)) ? value : "";
+    scroll.setAttribute("aria-busy", "true");
     $("status").textContent = "";
     $("add").disabled = true;
     if (journal && days === 0) {
@@ -195,6 +237,11 @@
       if (id !== requestID) return;
       $("status").textContent = "Не удалось обновить расписание. " + error.message;
       $("date").value = selected;
+    } finally {
+      if (id === requestID) {
+        pendingDate = "";
+        scroll.removeAttribute("aria-busy");
+      }
     }
   }
 
@@ -210,7 +257,7 @@
     for (const alarm of daySignals(t)) {
       const start = alarm.fire_unix + shift;
       rows.push({start, label:clock(start) + " · " + alarm.title, title:alarm.title,
-        tone:colors[3], open:() => showSignals([alarm])});
+        tone:colors[0], open:() => showSignals([alarm])});
     }
     rows.sort((a,b) => a.start - b.start);
     if (showDone()) for (const item of completed) {
@@ -248,6 +295,7 @@
       cell.classList.toggle("has-note", noteDays.has(key));
       const number = append(cell, "button", "pl-number");
       number.dataset.day = String(Number(key.slice(-2)));
+      if (key === date(now())) number.setAttribute("aria-current", "date");
       number.title = (journal ? "Открыть дневник за " : "Расписание на ") + dayLabel(t) + (noteDays.has(key) ? " · Есть заметка" : "");
       number.setAttribute("aria-label", number.title);
       cell.onclick = () => {
@@ -277,10 +325,22 @@
   function render() {
     journalLink.href = journalURL(selected);
     journalLink.textContent = "Дневник · " + dayLabel(midnight(selected));
-    $("period").textContent = new Date(midnight(selected) * 1000).toLocaleDateString("ru", {
-      month: "long", timeZone: "UTC"
-    });
-    $("period").textContent += " " + selected.slice(0,4);
+    const dateValue = new Date(midnight(selected) * 1000);
+    const period = days === 0 ? ["Предыдущий месяц","Следующий месяц"] :
+      days === 7 ? ["Предыдущая неделя","Следующая неделя"] : ["Предыдущий день","Следующий день"];
+    $("prev").setAttribute("aria-label", period[0]);
+    $("next").setAttribute("aria-label", period[1]);
+    if (days === 7) {
+      const first = weekStart(midnight(selected));
+      const last = first + 6 * day;
+      const left = date(first).slice(0,7) === date(last).slice(0,7) ?
+        Number(date(first).slice(-2)) : dayLabel(first);
+      $("period").textContent = left + "–" + dayLabel(last) + " " + date(last).slice(0,4);
+    } else {
+      $("period").textContent = dateValue.toLocaleDateString("ru", {
+        month:"long", timeZone:"UTC"
+      }) + " " + selected.slice(0,4);
+    }
     grid.replaceChildren();
     grid.classList.toggle("pl-week", days === 7);
     grid.classList.toggle("pl-month", days === 0);
@@ -292,10 +352,13 @@
     renderTasks();
   }
 
+  function weekStart(t) {
+    return t - (new Date(t * 1000).getUTCDay() + 6) % 7 * day;
+  }
+
   function renderHours() {
     const start = midnight(selected);
-    const weekday = (new Date(start * 1000).getUTCDay() + 6) % 7;
-    const monday = days === 1 ? start : start - weekday * day;
+    const monday = days === 1 ? start : weekStart(start);
     const dates = Array.from({length: days}, (_, i) => monday + i * day);
     grid.style.setProperty("--days", days);
     append(grid, "div", "pl-head");
@@ -307,6 +370,7 @@
       head.setAttribute("aria-label", caption);
       if (days === 7) append(head, "strong", "", String(new Date(t * 1000).getUTCDate()));
       head.classList.toggle("current", t === start);
+      if (date(t) === date(now())) head.setAttribute("aria-current", "date");
       head.onclick = () => { days = 1; load(date(t)); };
     }
     const rail = append(grid, "div", "pl-rail");
@@ -378,6 +442,7 @@
     for (const group of groups) {
       const first = group[0], fire = first.fire_unix + shift;
       const marker = append(column, "button", "pl-alarm");
+      marker.style.setProperty("--tone", colors[0]);
       marker.classList.toggle("past", group.every(a => a.fired || a.fire_unix + shift < now()));
       const y = (fire - t) * baseHeight * zoom / 100 / 3600;
       marker.style.top = "clamp(11px, " + percent(fire - t) + ", 100% - 11px)";
@@ -619,11 +684,15 @@
   $("add").onclick = () => edit(null, defaultStart());
   $("date").onchange = () => { if ($("date").value) load($("date").value); };
   function step(direction) {
-    if (!selected) return;
-    if (days) return load(date(midnight(selected) + direction * days * day));
-    const first = new Date(selected.slice(0, 7) + "-01T00:00:00Z");
-    first.setUTCMonth(first.getUTCMonth() + direction);
-    load(first.toISOString().slice(0,10));
+    const key = pendingDate || selected;
+    if (!key || busy) return;
+    if (days) return load(date(midnight(key) + direction * days * day), undefined, true);
+    // Keep the intended day when paging through a shorter month, e.g. Jan 31 → Feb 28 → Mar 31.
+    preferredDay ||= Number(key.slice(-2));
+    const target = new Date(midnight(key) * 1000);
+    target.setUTCMonth(target.getUTCMonth() + direction + 1, 0);
+    target.setUTCDate(Math.min(preferredDay, target.getUTCDate()));
+    load(target.toISOString().slice(0,10), undefined, true);
   }
   $("prev").onclick = () => step(-1);
   $("next").onclick = () => step(1);

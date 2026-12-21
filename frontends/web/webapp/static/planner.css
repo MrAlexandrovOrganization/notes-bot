@@ -64,7 +64,7 @@
 #pl-filters.filtered summary {color:var(--accent);background:var(--accent-wash)}
 #pl-filters div {position:absolute;z-index:6;top:44px;left:0;box-shadow:var(--shadow);background:var(--surface);padding:10px 16px;width:max-content;border-radius:16px}
 #pl-journal {display:block;padding:8px 0;border-bottom:1px solid var(--line)}
-#pl-scroll {height:max(330px,calc(100dvh - 190px));overflow:auto;border-radius:14px;background:var(--surface);margin-bottom:10px}
+#pl-scroll {touch-action:pan-y;height:max(330px,calc(100dvh - 190px));overflow:auto;border-radius:14px;background:var(--surface);margin-bottom:10px}
 .notes-embedded #pl-scroll {height:max(300px,calc(100dvh - 128px))}
 #pl-grid {display:grid;grid-template-columns:var(--rail) repeat(var(--days),minmax(0,1fr));width:100%}
 .planner .pl-head {position:sticky;top:0;z-index:3;min-height:36px;padding:0;background:var(--surface);color:var(--muted);border-radius:0;border-bottom:1px solid var(--line);text-align:center;font-size:.83rem;font-weight:550}
@@ -83,7 +83,7 @@
 @container (height < 34px) or (width < 108px) {.pl-event span {display:none}}
 .pl-event i {position:absolute;bottom:0;left:0;width:100%;height:min(30%,12px);cursor:ns-resize}
 .pl-event:hover i {background:rgb(0 0 0 / .1)}
-.planner .pl-alarm {--tone:#f4ca68;position:absolute;right:2px;transform:translateY(-50%);z-index:1;width:calc(100% - 3px);padding:0 6px;min-height:20px;height:20px;gap:5px;font-size:.76rem;justify-content:flex-start;white-space:nowrap}
+.planner .pl-alarm {position:absolute;right:2px;transform:translateY(-50%);z-index:1;width:calc(100% - 3px);padding:0 6px;min-height:20px;height:20px;gap:5px;font-size:.76rem;justify-content:flex-start;white-space:nowrap}
 .pl-alarm b {flex:none}
 .pl-alarm.past {background:color-mix(in srgb,var(--tone) 76%,var(--surface))}
 .planner .pl-event.last-lane.with-alarm {--alarm-gap:20px}
@@ -126,4 +126,16 @@
  .pl-cell {padding:1px}
  .planner .pl-chip {font-size:10px;padding-inline:2px;text-overflow:clip}
  .pl-rail {font-size:10px}
+}
+
+#pl-scroll[aria-busy=true] {opacity:.68}
+.pl-week .pl-head[aria-current] strong,.pl-number[aria-current]::before {box-shadow:inset 0 0 0 1px var(--accent)}
+@media (pointer:coarse) {
+ .pl-top {gap:4px}
+ .pl-top button,#pl-filters summary {min-height:42px;min-width:40px}
+ .pl-top :is(#pl-prev,#pl-next):not(:focus-visible) {
+   position:absolute;width:1px;height:1px;min-width:0;min-height:0;clip-path:inset(50%);overflow:hidden;
+ }
+ .pl-picker {font-size:clamp(.87rem,4.35vw,1.12rem)}
+ #pl-add {width:40px;min-height:40px}
 }

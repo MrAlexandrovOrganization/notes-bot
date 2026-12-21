@@ -4,8 +4,8 @@ import "fmt"
 
 templ Planner(today string) {
 	@Page("Календарь", "calendar") {
-		<link rel="stylesheet" href="/static/planner.css?v=4"/>
-		<script defer src="/static/planner.js?v=4"></script>
+		<link rel="stylesheet" href="/static/planner.css?v=5"/>
+		<script defer src="/static/planner.js?v=5"></script>
 		<section class="planner" aria-label="Календарь">
 			<div class="pl-top">
 				<details id="pl-filters">
@@ -23,7 +23,7 @@ templ Planner(today string) {
 					</div>
 				</details>
 				<label class="pl-picker">
-					<span id="pl-period">Календарь</span>
+					<span id="pl-period" aria-live="polite" aria-atomic="true">Календарь</span>
 					<input type="date" id="pl-date" aria-label="Выбрать дату" required/>
 				</label>
 				<button id="pl-prev" aria-label="Назад">‹</button>
@@ -40,7 +40,7 @@ templ Planner(today string) {
 				<button id="pl-month">Месяц</button>
 			</div>
 			<p id="pl-status" role="status">Загружаем расписание…</p>
-			<div id="pl-scroll" hidden>
+			<div id="pl-scroll" aria-label="Расписание" hidden>
 				<div id="pl-grid"></div>
 			</div>
 			<div id="pl-tasks"></div>
