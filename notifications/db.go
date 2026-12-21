@@ -216,11 +216,11 @@ func GetDueReminders(ctx context.Context, pool *pgxpool.Pool) ([]*Reminder, erro
 //go:embed queries/advance_reminder.sql
 var advanceReminder string
 
-func UpdateNextFire(ctx context.Context, pool *pgxpool.Pool, reminderID int64, firedAt time.Time, nextFireAt *time.Time) error {
+func UpdateNextFire(ctx context.Context, pool *pgxpool.Pool, reminderID int64, scheduledAt time.Time, nextFireAt *time.Time) error {
 	ctx, span := telemetry.StartSpan(ctx)
 	defer span.End()
 
-	_, err := pool.Exec(ctx, advanceReminder, reminderID, firedAt, nextFireAt)
+	_, err := pool.Exec(ctx, advanceReminder, reminderID, scheduledAt, nextFireAt)
 	if err != nil {
 		return fmt.Errorf("update next fire: %w", err)
 	}

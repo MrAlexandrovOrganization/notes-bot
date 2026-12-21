@@ -65,8 +65,54 @@ func TestCalendarAlarmStorage(t *testing.T) {
 	require.True(t, out.Alarms[1].Fired)
 	require.True(t, out.Alarms[0].Fired)
 	require.True(t, out.Alarms[0].CreateTask)
-	require.Greater(t, out.Alarms[0].FireUnix, past.Unix())
+	require.Equal(t, past.Unix(), out.Alarms[0].FireUnix)
+	require.Equal(t, second.Unix(), out.Alarms[1].FireUnix)
 	require.Equal(t, "Урок", out.Alarms[2].Title)
 	require.Empty(t, out.Alarms[2].EventId)
 	require.Equal(t, future.Unix(), out.Alarms[2].FireUnix)
+}
+
+func TestCalendarDelayedHistoryMigration(t *testing.T) {
+	ctx := t.Context()
+	pool := reminderScheduleTestPool(t)
+	require.NoError(t, EnsureSchema(ctx, pool))
+	// All processed at 23:19 UTC+3. Only the completed one-shot still
+	// holds its exact due timestamp, here on the previous calendar day.
+	_, err := pool.Exec(ctx, `
+		INSERT INTO reminders(user_id, title, schedule_type, schedule_params,
+		                      next_fire_at, last_fired_at, created_at, is_active)
+		SELECT 42, name, kind, params::jsonb, due::timestamptz,
+		       '2026-12-20 23:19+03', '2026-12-01 10:00+03', active
+		FROM (VALUES
+			('once','once','{}','2026-12-19 23:55+03',false),
+			('daily','daily','{"hour":11,"minute":30,"tz_offset":3}','2026-12-21 11:30+03',true),
+			('monthly','monthly','{"hour":15,"minute":0,"day_of_month":20,"tz_offset":3}','2027-01-20 15:00+03',true),
+			('edited','daily','{"hour":8,"minute":0,"tz_offset":3}','2026-12-21 09:00+03',true),
+			('unknown','weekly','{}','2026-12-27 15:00+03',true)
+		) t(name,kind,params,due,active)`)
+	require.NoError(t, err)
+	require.NoError(t, MigrateReminderSchedules(ctx, pool))
+	require.NoError(t, MigrateReminderSchedules(ctx, pool))
+	service := NewNotificationsServer(pool, &Config{TimezoneOffsetHours: 3})
+	start := utc("2026-12-19 21:00")
+	previous, err := service.calendarAlarms(ctx, 42, start.Add(-24*time.Hour), start)
+	require.NoError(t, err)
+	require.Len(t, previous, 1)
+	require.Equal(t, utc("2026-12-19 20:55").Unix(), previous[0].FireUnix)
+	rows, err := service.calendarAlarms(ctx, 42, start, start.Add(24*time.Hour))
+	require.NoError(t, err)
+	got := map[string]int64{}
+	for _, row := range rows {
+		if row.Fired {
+			got[row.Title] = row.FireUnix
+		}
+	}
+	require.Equal(t, map[string]int64{
+		"daily": utc("2026-12-20 08:30").Unix(), "monthly": utc("2026-12-20 12:00").Unix(),
+		"edited": utc("2026-12-20 20:19").Unix(), "unknown": utc("2026-12-20 20:19").Unix(),
+	}, got)
+	var intact int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM calendar_firings
+		WHERE fired_at = '2026-12-20 23:19+03'`).Scan(&intact))
+	require.Equal(t, 5, intact)
 }

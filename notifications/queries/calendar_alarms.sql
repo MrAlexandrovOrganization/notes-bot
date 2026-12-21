@@ -1,8 +1,8 @@
 -- Read immutable history and current schedules in the same statement snapshot.
 SELECT f.reminder_id, f.title, '' AS schedule_type, NULL::jsonb AS schedule_params,
-       f.fired_at, true AS fired, f.create_task, COALESCE(f.event_id::text, '')
+       COALESCE(f.scheduled_at, f.fired_at), true AS fired, f.create_task, COALESCE(f.event_id::text, '')
 FROM calendar_firings f
-WHERE f.user_id = $1 AND f.fired_at >= $2 AND f.fired_at < $3
+WHERE f.user_id = $1 AND COALESCE(f.scheduled_at, f.fired_at) >= $2 AND COALESCE(f.scheduled_at, f.fired_at) < $3
 UNION ALL
 SELECT r.id, r.title, r.schedule_type, r.schedule_params, r.next_fire_at,
        false, r.create_task, COALESCE(e.id::text, '')

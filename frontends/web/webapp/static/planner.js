@@ -424,7 +424,7 @@
       append(item, "p", "", stamp(t) + " · " + state);
       if (alarm.create_task) append(item, "small", "", "При срабатывании создаётся задача");
     }
-    if (group.some(a => a.fired)) append($("signals"), "small", "", "Сработало на сервере. Доставка на устройство не подтверждена.");
+    if (group.some(a => a.fired)) append($("signals"), "small", "", "Время указано по расписанию, для старых записей возможно время обработки. Точное время доставки на устройство неизвестно.");
     $("details").showModal();
   }
   $("dismiss").onclick = () => $("details").close();
