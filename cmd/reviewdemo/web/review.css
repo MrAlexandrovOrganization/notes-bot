@@ -43,3 +43,23 @@ button:disabled { opacity:.55 }
 #count { color:var(--muted); font-size:15px; margin:-8px 0 16px }
 #outcomes button { margin-top:10px; background:var(--accent-wash) }
 .notes-tabs .notes-tab { font-size:clamp(10px,2.7vw,12px); letter-spacing:-.02em; white-space:nowrap }
+.preview { width:100%; min-height:115px; padding:0; border-radius:14px; background:var(--canvas); position:relative; overflow:hidden }
+.preview img { display:block; width:100%; height:auto; max-height:40dvh; object-fit:contain }
+.preview span { position:absolute; bottom:9px; right:9px; border-radius:16px; padding:5px 10px; font-size:13px; color:white; background:#14141bbb }
+#notes blockquote { margin:12px 0 0; padding:1px 0 1px 12px; border-left:3px solid var(--accent-wash); white-space:pre-line; line-height:1.42 }
+#notes button { padding:0; font-size:15px; text-align:left }
+#hint:empty { display:none }
+#hint:not(:empty) { margin-top:4px }
+#material { width:min(92vw,38rem); max-width:100%; max-height:92dvh; border:0; border-radius:20px; padding:0; color:var(--ink); background:var(--surface) }
+#material::backdrop { background:#11111bd1 }
+body:has(#material[open]) { overflow:hidden }
+#material .between { padding:6px 16px; border-bottom:1px solid var(--line); margin:0 }
+#material-body { overflow:auto; max-height:76dvh; overscroll-behavior:contain }
+.note #material-body { white-space:pre-wrap; padding:20px; font-size:17px; line-height:1.6 }
+#material.image { width:min(98vw,78rem) }
+.image #material-body { background:#121216 }
+.zoom { display:block; width:100%; padding:0; cursor:zoom-in!important }
+.zoom img { width:100%; max-height:75dvh; object-fit:contain; display:block }
+.zoom.enlarged { width:max(180%,1100px); cursor:zoom-out!important }
+.zoom.enlarged img { max-height:none }
+mark { background:var(--accent-wash); color:var(--ink); border-radius:3px }

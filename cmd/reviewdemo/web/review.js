@@ -17,6 +17,117 @@ function startReview() {
   let session, retry, busy = false, epoch = 0;
   const labels = new Map([["diary","Дневник"], ["location","Локации"], ["gallery","Галерея"], ["pilot","Пилот"]]);
 
+  const dialog = byID("material");
+  const content = byID("material-body");
+  let restorePhoto, reading;
+  function closeMaterial() {
+    reading?.abort();
+    restorePhoto?.();
+    restorePhoto = null;
+    content.replaceChildren();
+    dialog.close();
+  }
+  dialog.oncancel = event => { event.preventDefault(); closeMaterial(); };
+  byID("close-material").onclick = closeMaterial;
+
+  function openMaterial(title, kind) {
+    dialog.className = kind;
+    byID("material-title").textContent = title;
+    dialog.showModal();
+    content.scrollTop = content.scrollLeft = 0;
+  }
+
+  async function readNote(note) {
+    reading?.abort();
+    reading = new AbortController();
+    const signal = reading.signal;
+    content.textContent = "Загружаем заметку…";
+    try {
+      const response = await fetch("/api/evidence/note/" + note.ref, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]), redirect:"error"
+      });
+      if (!response.ok) throw response.status;
+      const {text} = await response.json();
+      if (!text?.trim()) throw new Error();
+      if (signal.aborted) return;
+      const start = note.caption ? text.indexOf(note.caption) : -1;
+      if (start < 0) {
+        content.textContent = text;
+        return;
+      }
+      const mark = document.createElement("mark");
+      mark.textContent = note.caption;
+      content.replaceChildren(text.slice(0, start), mark, text.slice(start + note.caption.length));
+      mark.scrollIntoView({block:"center"});
+    } catch {
+      if (signal.aborted) return;
+      content.textContent = "Не удалось открыть заметку. ";
+      const retryNote = document.createElement("button");
+      retryNote.textContent = "Повторить";
+      retryNote.onclick = () => readNote(note);
+      content.append(retryNote);
+    }
+  }
+
+  function showPhoto(photo, alt) {
+    const preview = document.createElement("button");
+    preview.className = "preview";
+    const image = new Image();
+    image.alt = alt || photo.caption;
+    const label = document.createElement("span");
+    function load() {
+      preview.disabled = true;
+      preview.textContent = "Загружаем изображение…";
+      image.src = "/api/evidence/image/" + photo.ref;
+    }
+    image.onerror = () => {
+      preview.disabled = false;
+      preview.textContent = "Изображение недоступно · Повторить";
+      preview.onclick = load;
+    };
+    image.onload = () => {
+      preview.disabled = false;
+      label.textContent = "Увеличить";
+      preview.replaceChildren(image, label);
+      preview.onclick = () => {
+        // Reuse the decoded image. Opening it does not fetch another copy.
+        const zoom = document.createElement("button");
+        zoom.className = "zoom";
+        zoom.setAttribute("aria-label","Изменить масштаб");
+        zoom.onclick = () => zoom.classList.toggle("enlarged");
+        zoom.append(image);
+        content.replaceChildren(zoom);
+        restorePhoto = () => preview.prepend(image);
+        openMaterial(photo.title, "image");
+      };
+    };
+    byID("photos").append(preview);
+    load();
+  }
+
+  function materials(card) {
+    closeMaterial();
+    byID("photos").replaceChildren();
+    byID("notes").replaceChildren();
+    if (!card) return;
+    const items = (card.materials || []).filter(m => /^[a-z0-9-]+$/.test(m.ref));
+    const [date, ...description] = card.context.split("\n");
+    byID("context").textContent = items.some(m => m.kind === "image") ? date : card.context;
+    for (const item of items) {
+      if (item.kind === "image") showPhoto(item, description.join(" "));
+      if (item.kind !== "note") continue;
+      const quote = document.createElement("blockquote");
+      const link = document.createElement("button");
+      quote.textContent = item.caption;
+      link.textContent = "Открыть заметку · " + item.title;
+      link.onclick = () => {
+        openMaterial("Дневник · " + item.title, "note");
+        readNote(item);
+      };
+      byID("notes").append(quote, link);
+    }
+  }
+
   function draw(s) {
     const card = s.card;
     const changed = !session || session.card?.id !== card?.id ||
@@ -29,6 +140,11 @@ function startReview() {
       s.offline ? "Ответы будут отправлены при подключении" : "";
     byID("card").hidden = byID("defer").hidden = !card;
     byID("pause").hidden = Boolean(card);
+    if (changed) {
+      materials(card);
+      input.value = "";
+      window.scrollTo(0,0);
+    }
     if (!card) {
       const title = byID("pause").querySelector("h2");
       title.textContent = s.skipped ? "Остались только пропущенные вопросы" : "Пока вопросов нет";
@@ -40,7 +156,6 @@ function startReview() {
     if (!changed) return;
     byID("source").textContent = labels.get(card.provider) || card.provider;
     byID("question").textContent = card.question;
-    byID("context").textContent = card.context;
     byID("hint").textContent = card.hypothesis;
     byID("map").hidden = card.provider !== "location" || card.evidence !== "demo:visit-01";
     byID("options").className = card.renderer;
@@ -61,7 +176,6 @@ function startReview() {
     byID("other").hidden = card.renderer === "binary";
     byID("other").open = card.renderer === "text";
     byID("other").querySelector("summary").hidden = card.renderer === "text";
-    input.value = "";
     byID("question").focus({preventScroll:true});
   }
 

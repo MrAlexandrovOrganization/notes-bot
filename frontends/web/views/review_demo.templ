@@ -1,4 +1,5 @@
 package views
+
 templ ReviewDemo() {
 	@Page("Уточнения", "review") {
 		<section class="review" aria-labelledby="heading">
@@ -15,7 +16,9 @@ templ ReviewDemo() {
 				<div class="source" id="source"></div>
 				<h2 id="question" tabindex="-1"></h2>
 				<p id="context"></p>
+				<div id="photos"></div>
 				<img id="map" src="/web/visit.svg" alt="Схема двух кофеен у моста. Маяк возле остановки, Зёрна через дорогу." hidden/>
+				<div id="notes"></div>
 				<p id="hint"></p>
 				<div id="options"></div>
 				<details id="other">
@@ -28,6 +31,13 @@ templ ReviewDemo() {
 				<div id="outcomes"></div>
 				<button id="unknown">Не знаю</button>
 			</section>
+			<dialog id="material" aria-labelledby="material-title">
+				<div class="between">
+					<strong id="material-title"></strong>
+					<button id="close-material">Закрыть</button>
+				</div>
+				<div id="material-body"></div>
+			</dialog>
 			<div id="pause" hidden>
 				<h2 tabindex="-1"></h2>
 				<button id="resume" class="submit"></button>

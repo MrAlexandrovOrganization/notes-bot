@@ -16,15 +16,19 @@ func handler(q *review.Queue, token, pilot string) http.Handler {
 	sessionID := rand.Text()
 	user := http.NewServeMux()
 	pages(user)
-	user.HandleFunc("GET /api/session", func(w http.ResponseWriter, _ *http.Request) { result(w, q.Session(), nil) })
+	user.HandleFunc("GET /api/session", func(w http.ResponseWriter, _ *http.Request) { result(w, withMaterials(q.Session()), nil) })
+	user.HandleFunc("GET /api/evidence/{kind}/{ref}", evidenceHandler(q))
 	user.HandleFunc("GET /api/history", func(w http.ResponseWriter, _ *http.Request) { result(w, q.History(), nil) })
-	user.HandleFunc("POST /api/action", post(func(a review.Action) (any, error) { return q.Act(a) }))
+	user.HandleFunc("POST /api/action", post(func(a review.Action) (any, error) {
+		s, err := q.Act(a)
+		return withMaterials(s), err
+	}))
 	user.HandleFunc("POST /api/mock", post(func(m struct{ Offline *bool }) (any, error) {
 		if m.Offline == nil {
 			return nil, review.ErrInvalid
 		}
 		q.SetOffline(*m.Offline)
-		return q.Session(), nil
+		return withMaterials(q.Session()), nil
 	}))
 	owner := http.NewServeMux()
 	owner.HandleFunc("POST /api/provider/cards", post(func(c review.Card) (any, error) {
