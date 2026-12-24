@@ -23,7 +23,7 @@ function startReview() {
 
   const dialog = byID("material");
   const content = byID("material-body");
-  let restorePhoto, reading;
+  let restorePhoto, reading, prefetch;
   function closeMaterial() {
     reading?.abort();
     restorePhoto?.();
@@ -125,6 +125,7 @@ function startReview() {
       quote.textContent = item.caption;
       link.textContent = "Открыть заметку · " + item.title;
       link.onclick = () => {
+        if (login && (busy || retry)) return;
         openMaterial("Дневник · " + item.title, "note");
         readNote(item);
       };
@@ -183,9 +184,31 @@ function startReview() {
     byID("question").focus({preventScroll:true});
   }
 
+  // Only keep the next excerpt in memory. It never authorizes a note read.
+  async function preload(current, requestID) {
+    if (!login || !current.card) return;
+    prefetch = new AbortController();
+    try {
+      const response = await fetch("/api/preview", {
+        headers:headers(), redirect:"error",
+        signal:AbortSignal.any([prefetch.signal, AbortSignal.timeout(timeout)])
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (requestID === epoch && data.mode === "diary" && data.card?.id === current.card.id &&
+          data.card.turn === current.card.turn && data.card.revision === current.card.revision) {
+        current.preview = data.preview;
+      }
+    } catch {
+      // If the optional read fails, wait for the usual confirmed response.
+    }
+  }
+
   async function send(path = "/api/session", body) {
     if (busy || (login && !key)) return;
     const requestID = ++epoch;
+    prefetch?.abort();
+    const previous = session;
     busy = Boolean(body);
     const root = document.querySelector(".review");
     if (login && root.hidden) {
@@ -193,6 +216,12 @@ function startReview() {
       byID("login-error").textContent = "Проверяем доступ и загружаем абзац…";
     }
     if (body) root.inert = true;
+    const advance = login && previous?.preview &&
+      ["answer", "unknown", "none", "skip", "later"].includes(body?.op);
+    if (advance) {
+      draw({...previous, card:previous.preview, preview:null});
+      byID("pending").textContent = "Сохраняем ответ…";
+    }
     byID("error").hidden = true;
     try {
       const request = body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {};
@@ -210,6 +239,7 @@ function startReview() {
       root.inert = false;
       draw(next);
       retry = null;
+      preload(next, requestID);
     } catch (status) {
       if (requestID !== epoch) return;
       if (login && root.hidden) {
@@ -217,6 +247,10 @@ function startReview() {
         byID("login-error").textContent = status === 401 ? "Проверь ключ пилота." :
           "Не удалось загрузить дневник. Попробуй ещё раз.";
         return;
+      }
+      if (advance) {
+        previous.preview = null;
+        draw(previous);
       }
       const rejected = status === 409 || status === 400;
       retry = rejected ? () => send() : () => send(path, body);
@@ -256,6 +290,8 @@ function startReview() {
     window.addEventListener("pagehide", () => {
       key = "";
       epoch++;
+      prefetch?.abort();
+      session = null;
       closeMaterial();
       byID("notes").replaceChildren();
       document.querySelector(".review").hidden = true;

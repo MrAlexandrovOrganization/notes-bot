@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -132,6 +133,28 @@ func createDiary(path string, fragments []Fragment) error {
 }
 
 func (d *Diary) Session() Session { return d.queue.Session() }
+
+// Preview projects the next card using the same persisted order as Session.
+// Even a day rollover affects only the local copy. No action or receipt is made.
+func (d *Diary) Preview() (Session, *Card) {
+	q := d.queue
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := q.now()
+	view := Queue{data: q.data}
+	view.data.Items = slices.Clone(q.data.Items)
+	current := view.session(now)
+	if current.Card == nil {
+		return current, nil
+	}
+	for i, it := range view.data.Items {
+		if it.Card.ID == current.Card.ID {
+			view.data.Items[i].State = "skip"
+		}
+	}
+	return current, view.session(now).Card
+}
+
 func (d *Diary) History() []Event { return d.queue.History() }
 func (d *Diary) Fragment(id string) (Fragment, bool) {
 	f, ok := d.fragments[id]

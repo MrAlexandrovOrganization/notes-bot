@@ -157,3 +157,112 @@ func TestPrivatePilotHTTP(t *testing.T) {
 		t.Fatal("stored diary text")
 	}
 }
+
+func TestDiaryPreviewAccessAndStaleness(t *testing.T) {
+	const date = "2024-10-11"
+	day := sampleText + "\n\nЕщё один синтетический абзац с обсуждением будущей поездки.\n\n#idea PRIVATE_TRAILER"
+	d, err := review.OpenDiary(t.TempDir(), candidates(date, day))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	p := &diaryPilot{queue: d, read: func(_ context.Context, dates ...string) (map[string]string, error) {
+		reads++
+		return map[string]string{dates[0]: day}, nil
+	}}
+	h := p.handler("synthetic")
+	get := func(path string, auth bool, code int) []byte {
+		t.Helper()
+		r := httptest.NewRequest("GET", "http://"+diaryAddr+path, nil)
+		if auth {
+			r.Header.Set("Authorization", "Bearer synthetic")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != code || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal(path, w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	get("/api/preview", false, 401)
+	raw := get("/api/session", true, 200)
+	if reads != 1 || bytes.Contains(raw, []byte(`"preview"`)) {
+		t.Fatal("first render waited for preview")
+	}
+	current, next := d.Preview()
+	day += " changed"
+	get("/api/preview", true, 409)
+	day = strings.TrimSuffix(day, " changed")
+	for range 2 {
+		raw = get("/api/preview", true, 200)
+		var view diarySession
+		if json.Unmarshal(raw, &view) != nil || view.Card == nil || view.Card.ID != current.Card.ID || view.Preview == nil || view.Preview.ID != next.ID || len(view.Preview.Materials) != 1 || bytes.Contains(raw, []byte("PRIVATE_TRAILER")) {
+			t.Fatal("unexpected preview")
+		}
+	}
+	if len(d.History()) != 0 || d.Session().Done != 0 || d.Session().Card.ID != current.Card.ID {
+		t.Fatal("preview advanced queue")
+	}
+	path := "/api/evidence/note/" + next.Evidence
+	get(path, true, 404)
+	c := current.Card
+	confirmed, err := p.act(t.Context(), review.Action{ID: c.ID, Revision: c.Revision, Key: uuid.NewString(), Op: "answer", Value: "idea"})
+	if err != nil || confirmed.Card.ID != next.ID || confirmed.Done != 1 {
+		t.Fatal(err)
+	}
+	get(path, true, 200)
+	raw = get("/api/preview", true, 200)
+	if bytes.Contains(raw, []byte(`"preview"`)) {
+		t.Fatal("last card got preview")
+	}
+}
+
+func TestSlowPreviewNeverBlocksAnAnswer(t *testing.T) {
+	const date = "2024-10-11"
+	day := sampleText + "\n\nВторой абзац про организацию встречи с друзьями в новом году."
+	d, err := review.OpenDiary(t.TempDir(), candidates(date, day))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type previewKey struct{}
+	started, release := make(chan struct{}), make(chan struct{})
+	p := &diaryPilot{queue: d, read: func(ctx context.Context, dates ...string) (map[string]string, error) {
+		if ctx.Value(previewKey{}) != nil {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return map[string]string{dates[0]: day}, nil
+	}}
+	h := p.handler("synthetic")
+	request := func(ctx context.Context, method, path string, body []byte) int {
+		r := httptest.NewRequestWithContext(ctx, method, "http://"+diaryAddr+path, bytes.NewReader(body))
+		r.Header.Set("Authorization", "Bearer synthetic")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	result := make(chan int, 1)
+	go func() { result <- request(context.WithValue(ctx, previewKey{}, true), "GET", "/api/preview", nil) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("preview did not start")
+	}
+	c := d.Session().Card
+	action, _ := json.Marshal(review.Action{ID: c.ID, Revision: c.Revision, Key: uuid.NewString(), Op: "skip"})
+	status := request(ctx, "POST", "/api/action", action)
+	close(release)
+	if status != 200 || ctx.Err() != nil {
+		t.Fatal("answer blocked by preview")
+	}
+	if <-result != 409 {
+		t.Fatal("stale preview delivered")
+	}
+}

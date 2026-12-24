@@ -210,3 +210,33 @@ func TestDiaryFailedWriteNeverAcknowledged(t *testing.T) {
 		t.Fatal("failed retry after recovery")
 	}
 }
+
+func TestDiaryPreviewDoesNotAdvance(t *testing.T) {
+	dir := t.TempDir()
+	d := openDiaryTest(t, dir, sampleFragments(3))
+	first := d.Session()
+	for _, op := range []string{"skip", "later", "none", "unknown", "answer"} {
+		original := d.Session()
+		history := d.History()
+		now, next := d.Preview()
+		if next == nil || next.ID == first.Card.ID || !reflect.DeepEqual(now, original) {
+			t.Fatal(now, next)
+		}
+		next.Options[0].Label = "client copy"
+		_, fresh := d.Preview()
+		if fresh.Options[0].Label == "client copy" || fresh.ID != next.ID || !reflect.DeepEqual(d.Session(), original) || !reflect.DeepEqual(history, d.History()) {
+			t.Fatal("preview mutated queue")
+		}
+		value := ""
+		if op == "answer" {
+			value = "idea"
+		}
+		s, err := d.Act(diaryAction(now.Card, op, value))
+		mustOK(t, err)
+		if !reflect.DeepEqual(s.Card, fresh) {
+			t.Fatal("preview differs from confirmed card")
+		}
+		_, err = d.Act(Action{Key: uuid.NewString(), Op: "undo", ID: s.Undo})
+		mustOK(t, err)
+	}
+}

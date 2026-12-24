@@ -18,14 +18,16 @@ import (
 const diaryAddr = "127.0.0.1:18765"
 
 type diaryPilot struct {
-	mu    sync.Mutex
-	queue *review.Diary
-	read  loadDays
+	mu       sync.Mutex
+	prefetch sync.Mutex
+	queue    *review.Diary
+	read     loadDays
 }
 
 type diarySession struct {
 	displaySession
-	Mode string `json:"mode"`
+	Mode    string       `json:"mode"`
+	Preview *displayCard `json:"preview,omitempty"`
 }
 
 func openPilot(ctx context.Context, dir string, read loadDays) (*diaryPilot, *os.File, error) {
@@ -59,8 +61,8 @@ func openPilot(ctx context.Context, dir string, read loadDays) (*diaryPilot, *os
 	return &diaryPilot{queue: d, read: read}, lock, nil
 }
 
-// Fetch just the current day. No paragraph text or note body enters the journal.
-func (p *diaryPilot) inspect(ctx context.Context, c *review.Card) (string, string, error) {
+// Read one day without mutating the queue, even if a preview is stale.
+func (p *diaryPilot) readFragment(ctx context.Context, c *review.Card) (string, string, error) {
 	f, ok := p.queue.Fragment(c.ID)
 	if !ok {
 		return "", "", review.ErrInvalid
@@ -74,12 +76,52 @@ func (p *diaryPilot) inspect(ctx context.Context, c *review.Card) (string, strin
 		return "", "", errSource
 	}
 	if digest(body) != f.NoteHash || f.End > len(body) || digest(body[f.Start:f.End]) != f.Hash {
-		if err = p.queue.Stale(c.ID); err != nil {
-			return "", "", err
-		}
 		return "", "", review.ErrConflict
 	}
 	return body, body[f.Start:f.End], nil
+}
+
+func (p *diaryPilot) inspect(ctx context.Context, c *review.Card) (string, string, error) {
+	body, excerpt, err := p.readFragment(ctx, c)
+	if errors.Is(err, review.ErrConflict) {
+		if revoke := p.queue.Stale(c.ID); revoke != nil {
+			return "", "", revoke
+		}
+	}
+	return body, excerpt, err
+}
+
+func diaryDisplay(c review.Card, excerpt string) *displayCard {
+	date, _ := time.Parse(time.DateOnly, c.Context)
+	c.Context = date.Format("02.01.2006")
+	return &displayCard{Card: c, Materials: []material{{Kind: "note", Ref: c.Evidence, Title: c.Context, Caption: excerpt}}}
+}
+
+func (p *diaryPilot) preview(ctx context.Context) (diarySession, error) {
+	if !p.prefetch.TryLock() {
+		return diarySession{}, review.ErrConflict
+	}
+	defer p.prefetch.Unlock()
+	session, next := p.queue.Preview()
+	out := diarySession{displaySession: displaySession{Session: session}, Mode: "diary"}
+	if session.Card != nil {
+		out.Card = &displayCard{Card: *session.Card}
+	}
+	if next == nil {
+		return out, nil
+	}
+	_, excerpt, err := p.readFragment(ctx, next)
+	if err != nil {
+		return diarySession{}, err
+	}
+	// A concurrent answer is allowed while the optional source read is in flight.
+	latest, following := p.queue.Preview()
+	if latest.Card == nil || latest.Card.ID != session.Card.ID || latest.Card.Turn != session.Card.Turn ||
+		following == nil || following.ID != next.ID || following.Turn != next.Turn {
+		return diarySession{}, review.ErrConflict
+	}
+	out.Preview = diaryDisplay(*next, excerpt)
+	return out, nil
 }
 
 func (p *diaryPilot) show(ctx context.Context) (diarySession, error) {
@@ -96,10 +138,7 @@ func (p *diaryPilot) show(ctx context.Context) (diarySession, error) {
 		if err != nil {
 			return diarySession{}, err
 		}
-		c := *s.Card
-		date, _ := time.Parse(time.DateOnly, c.Context)
-		c.Context = date.Format("02.01.2006")
-		out.Card = &displayCard{Card: c, Materials: []material{{Kind: "note", Ref: c.Evidence, Title: c.Context, Caption: excerpt}}}
+		out.Card = diaryDisplay(*s.Card, excerpt)
 		return out, nil
 	}
 }
@@ -165,6 +204,12 @@ func (p *diaryPilot) handler(token string) http.Handler {
 		}
 		if !equal(r.Header.Get("Authorization"), "Bearer "+token) {
 			w.WriteHeader(401)
+			return
+		}
+		// Prefetch cannot hold up an answer, evidence read or first render.
+		if r.Method == http.MethodGet && r.URL.Path == "/api/preview" {
+			s, err := p.preview(r.Context())
+			result(w, s, err)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
