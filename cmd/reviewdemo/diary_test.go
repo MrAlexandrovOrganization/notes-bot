@@ -266,3 +266,34 @@ func TestSlowPreviewNeverBlocksAnAnswer(t *testing.T) {
 		t.Fatal("stale preview delivered")
 	}
 }
+
+func TestPreviewSkipsEditedDayWithoutMutatingQueue(t *testing.T) {
+	var fragments []review.Fragment
+	for _, date := range []string{"2024-10-11", "2024-10-12", "2024-10-13"} {
+		fragments = append(fragments, candidates(date, sampleText)...)
+	}
+	d, err := review.OpenDiary(t.TempDir(), fragments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, stale := d.Preview()
+	p := &diaryPilot{queue: d, read: func(_ context.Context, dates ...string) (map[string]string, error) {
+		text := sampleText
+		if dates[0] == stale.Context {
+			text += " changed"
+		}
+		return map[string]string{dates[0]: text}, nil
+	}}
+	got, err := p.preview(t.Context())
+	if err != nil || got.Preview == nil || got.Preview.ID == stale.ID || got.Preview.ID == current.Card.ID {
+		t.Fatal("no eligible preview", err)
+	}
+	_, unchanged := d.Preview()
+	if unchanged.ID != stale.ID || len(d.History()) != 0 {
+		t.Fatal("preview mutated queue")
+	}
+	approved, err := p.act(t.Context(), review.Action{ID: current.Card.ID, Revision: current.Card.Revision, Key: uuid.NewString(), Op: "skip"})
+	if err != nil || approved.Card.ID != got.Preview.ID {
+		t.Fatal("preview differs from confirmed action", err)
+	}
+}

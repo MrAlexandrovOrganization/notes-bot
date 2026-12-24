@@ -136,7 +136,7 @@ func (d *Diary) Session() Session { return d.queue.Session() }
 
 // Preview projects the next card using the same persisted order as Session.
 // Even a day rollover affects only the local copy. No action or receipt is made.
-func (d *Diary) Preview() (Session, *Card) {
+func (d *Diary) Preview(skipDays ...string) (Session, *Card) {
 	q := d.queue
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -148,7 +148,7 @@ func (d *Diary) Preview() (Session, *Card) {
 		return current, nil
 	}
 	for i, it := range view.data.Items {
-		if it.Card.ID == current.Card.ID {
+		if it.Card.ID == current.Card.ID || slices.Contains(skipDays, it.Card.Context) {
 			view.data.Items[i].State = "skip"
 		}
 	}

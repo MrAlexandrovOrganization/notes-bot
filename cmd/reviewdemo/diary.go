@@ -110,18 +110,31 @@ func (p *diaryPilot) preview(ctx context.Context) (diarySession, error) {
 	if next == nil {
 		return out, nil
 	}
-	_, excerpt, err := p.readFragment(ctx, next)
-	if err != nil {
-		return diarySession{}, err
+	// Several cards can point into one edited day. Skip those in the projection
+	// only. The regular action path revalidates the journal before advancing.
+	var skipDays []string
+	for {
+		_, excerpt, err := p.readFragment(ctx, next)
+		if err != nil && !errors.Is(err, review.ErrConflict) {
+			return diarySession{}, err
+		}
+		if err != nil {
+			skipDays = append(skipDays, next.Context)
+		}
+		latest, following := p.queue.Preview(skipDays...)
+		if latest.Card == nil || latest.Card.ID != session.Card.ID || latest.Card.Turn != session.Card.Turn || following == nil {
+			return diarySession{}, review.ErrConflict
+		}
+		if err != nil {
+			next = following
+			continue
+		}
+		if following.ID != next.ID || following.Turn != next.Turn {
+			return diarySession{}, review.ErrConflict
+		}
+		out.Preview = diaryDisplay(*next, excerpt)
+		return out, nil
 	}
-	// A concurrent answer is allowed while the optional source read is in flight.
-	latest, following := p.queue.Preview()
-	if latest.Card == nil || latest.Card.ID != session.Card.ID || latest.Card.Turn != session.Card.Turn ||
-		following == nil || following.ID != next.ID || following.Turn != next.Turn {
-		return diarySession{}, review.ErrConflict
-	}
-	out.Preview = diaryDisplay(*next, excerpt)
-	return out, nil
 }
 
 func (p *diaryPilot) show(ctx context.Context) (diarySession, error) {
