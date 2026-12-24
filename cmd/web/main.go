@@ -17,6 +17,7 @@ import (
 	"notes-bot/frontends/web/webapp"
 	"notes-bot/internal/applog"
 	"notes-bot/internal/commandstore"
+	"notes-bot/internal/diaryreview"
 	"notes-bot/internal/finance"
 	"notes-bot/internal/grpcutil"
 	"notes-bot/internal/health"
@@ -63,6 +64,9 @@ func main() {
 		commands := &commandstore.Store{Pool: pool}
 		if err := commands.Migrate(dbCtx); err != nil {
 			logger.Fatal("command migration failed")
+		}
+		if err := diaryreview.New(pool).Migrate(dbCtx); err != nil {
+			logger.Fatal("diary review migration failed")
 		}
 		return
 	}

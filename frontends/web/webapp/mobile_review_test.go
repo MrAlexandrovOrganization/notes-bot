@@ -1,0 +1,147 @@
+package webapp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"notes-bot/internal/diaryreview"
+	"notes-bot/internal/diarytext"
+)
+
+type testReviewStore struct {
+	seen   map[string]diaryreview.Action
+	hidden map[string]bool
+}
+
+func (s testReviewStore) Blocked(context.Context, []string) (map[string]bool, error) {
+	return s.hidden, nil
+}
+func (s testReviewStore) Replay(_ context.Context, a diaryreview.Action) (bool, error) {
+	prev, ok := s.seen[a.Key]
+	if ok && prev != a {
+		return false, diaryreview.ErrConflict
+	}
+	return ok, nil
+}
+func (s testReviewStore) Apply(_ context.Context, a diaryreview.Action) error {
+	s.seen[a.Key] = a
+	s.hidden[a.ID] = a.Op != "undo"
+	return nil
+}
+
+func TestReviewMobile(t *testing.T) {
+	a := testApp(t)
+	core := &noteEditingCore{fakeCore: newFakeCore(), revision: "source"}
+	core.existingDates = []string{"01-Jan-2026", "02-Jan-2026", "bad", "30-Dec-2025", "30-Dec-2025"}
+	const prose = "Рассказ про вечерний поход с друзьями в театр"
+	for i := range 39 {
+		core.content += fmt.Sprintf("%s номер %03d.\n\n", prose, i)
+	}
+	core.content += "#idea " + prose
+	store := testReviewStore{map[string]diaryreview.Action{}, map[string]bool{}}
+	a.Core = core
+	a.Review = store
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	const path = "/mobile/v1/review/"
+	for _, endpoint := range []string{"cards", "action"} {
+		method := http.MethodGet
+		if endpoint == "action" {
+			method = http.MethodPost
+		}
+		require.Equal(t, 401, mobileRequest(router, method, path+endpoint, "", "").Code)
+		req := httptest.NewRequest(method, path+endpoint, nil)
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: a.signSession(newSessionID(), time.Now().Add(time.Hour))})
+		web := httptest.NewRecorder()
+		a.NewRouter().ServeHTTP(web, req)
+		require.Equal(t, 404, web.Code)
+	}
+	for _, bad := range []string{"?limit=-1", "?limit=0", "?limit=102", "?cursor=abc", "?limit=abc"} {
+		require.Equal(t, 400, mobileRequest(router, "GET", path+"cards"+bad, token, "").Code)
+	}
+	load := func(query string) reviewPage {
+		t.Helper()
+		response := mobileRequest(router, "GET", path+"cards"+query, token, "")
+		require.Equal(t, 200, response.Code)
+		require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+		require.NotContains(t, response.Body.String(), "#idea")
+		var page reviewPage
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &page))
+		return page
+	}
+	first := load("")
+	require.Len(t, first.Cards, 31)
+	require.True(t, first.More)
+	require.NotEmpty(t, first.Cursor)
+	card := first.Cards[11]
+	require.Equal(t, "30-Dec-2025", card.Date)
+	require.Equal(t, diarytext.Digest(core.content), card.Revision)
+	act := func(action diaryreview.Action, want int) {
+		t.Helper()
+		data, err := json.Marshal(action)
+		require.NoError(t, err)
+		response := mobileRequest(router, "POST", path+"action", token, string(data))
+		require.Equal(t, want, response.Code)
+		require.NotContains(t, response.Body.String(), prose)
+		if want == 200 {
+			require.JSONEq(t, `{"stored":true}`, response.Body.String())
+		}
+	}
+	a1 := diaryreview.Action{Key: uuid.NewString(), Op: "answer", Value: "none", ID: card.ID, Revision: card.Revision, Date: card.Date}
+	act(a1, 200)
+	second := load("?cursor=" + first.Cursor)
+	require.Len(t, second.Cards, 8)
+	require.False(t, second.More)
+	for _, x := range second.Cards {
+		require.NotContains(t, first.Cards, x)
+	}
+	all := load("?limit=101")
+	require.Len(t, all.Cards, 38)
+	require.NotContains(t, all.Cards, card)
+	core.content += "\n\nдругая запись"
+	act(a1, 200)
+	changed := a1
+	changed.Value = "unknown"
+	act(changed, 409)
+	changed.Key = uuid.NewString()
+	act(changed, 409)
+	changed.Revision = diarytext.Digest(core.content)
+	changed.ID = strings.Repeat("a", 64)
+	act(changed, 409)
+	changed.Value = prose
+	act(changed, 400)
+	require.Len(t, store.seen, 1)
+	act(diaryreview.Action{Key: uuid.NewString(), Op: "undo", Target: a1.Key, ID: card.ID, Date: card.Date, Revision: card.Revision}, 200)
+	require.Len(t, load("?limit=101").Cards, 39)
+	require.Equal(t, "source", core.revision)
+}
+
+func TestReviewPagedEmptyDays(t *testing.T) {
+	a := testApp(t)
+	core := &noteEditingCore{fakeCore: newFakeCore()}
+	for i := 1; i <= 26; i++ {
+		core.existingDates = append(core.existingDates, fmt.Sprintf("%02d-Dec-2025", i))
+	}
+	a.Core = core
+	a.Review = testReviewStore{}
+	cursor, ok := parseReviewCursor("")
+	require.True(t, ok)
+	for i := range 3 {
+		page, err := a.reviewBatch(t.Context(), cursor, 31)
+		require.NoError(t, err)
+		require.Empty(t, page.Cards)
+		require.Equal(t, i < 2, page.More)
+		if page.More {
+			cursor, ok = parseReviewCursor(page.Cursor)
+			require.True(t, ok)
+		}
+	}
+}

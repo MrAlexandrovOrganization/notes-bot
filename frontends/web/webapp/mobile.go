@@ -35,6 +35,8 @@ func (a *App) NewMobileRouter() http.Handler {
 	a.registerAppUpdates(protected)
 	a.registerMobileVoice(protected)
 	a.registerCommands(protected)
+	protected.HandleFunc("GET /mobile/v1/review/cards", a.mobileReviewCards)
+	protected.HandleFunc("POST /mobile/v1/review/action", a.mobileReviewAction)
 	protected.HandleFunc("POST /mobile/v1/health/apple", a.mobileHealthApple)
 	protected.HandleFunc("GET /mobile/v1/pomodoro", a.mobilePomodoro)
 	protected.HandleFunc("POST /mobile/v1/pomodoro", a.mobilePomodoro)

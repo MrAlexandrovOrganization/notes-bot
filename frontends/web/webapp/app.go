@@ -18,6 +18,7 @@ import (
 
 // App holds shared dependencies for all HTTP handlers.
 type App struct {
+	Review         diaryReviewStore
 	Health         appleHealthStore
 	Calendar       calendarClient
 	Finance        *finance.Store

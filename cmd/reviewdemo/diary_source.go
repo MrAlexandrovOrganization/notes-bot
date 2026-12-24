@@ -2,18 +2,15 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math/rand/v2"
 	"os/exec"
-	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"notes-bot/internal/diarytext"
 	review "notes-bot/internal/reviewdemo"
 )
 
@@ -51,41 +48,13 @@ func serverDays(ctx context.Context, dates ...string) (map[string]string, error)
 	return days, nil
 }
 
-func digest(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+func digest(text string) string { return diarytext.Digest(text) }
 
-var excluded = regexp.MustCompile("(?im)(^([[:blank:]]*([-+*>]|[0-9]+[.)] |---)|[[:blank:]]{4})|[#@`<>]|~~~|://|www[.]|\\[\\[|!\\[|\\]\\(|::|[[:digit:]]{7})")
-var paragraphGap = regexp.MustCompile("\\n[ \\t]*\\n+")
-
-// Prefer untagged prose, skip ambiguous duplicates, technical blocks and links.
 func candidates(date, text string) []review.Fragment {
 	var out []review.Fragment
 	hash := digest(text)
-	start := 0
-	inFence := ""
-	gaps := paragraphGap.FindAllStringIndex(text, -1)
-	for _, gap := range append(gaps, []int{len(text), len(text)}) {
-		block := text[start:gap[0]]
-		offset := start
-		start = gap[1]
-		fenced := inFence != ""
-		for line := range strings.SplitSeq(block, "\n") {
-			line = strings.TrimSpace(line)
-			if inFence != "" {
-				if strings.HasPrefix(line, inFence) {
-					inFence = ""
-				}
-			} else if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
-				inFence = line[:3]
-				fenced = true
-			}
-		}
-		p := strings.TrimSpace(block)
-		length := utf8.RuneCountInString(p)
-		if fenced || length < 35 || length > 800 || excluded.MatchString(block) || strings.Count(text, p) != 1 {
-			continue
-		}
-		pos := offset + strings.Index(block, p)
-		out = append(out, review.Fragment{Date: date, NoteHash: hash, Hash: digest(p), Start: pos, End: pos + len(p)})
+	for _, p := range diarytext.Paragraphs(text) {
+		out = append(out, review.Fragment{Date: date, NoteHash: hash, Hash: digest(p.Text), Start: p.Start, End: p.End})
 	}
 	return out
 }

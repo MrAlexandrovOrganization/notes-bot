@@ -10,6 +10,7 @@ import (
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/web/webapp"
 	"notes-bot/internal/commandstore"
+	"notes-bot/internal/diaryreview"
 	"notes-bot/internal/env"
 	"notes-bot/internal/mobilevoice"
 	"notes-bot/internal/pomodoro"
@@ -50,6 +51,12 @@ func startVoice(ctx context.Context, app *webapp.App, core *clients.CoreClient, 
 			return nil, nil, err
 		}
 		app.Commands = commands
+		reviews := diaryreview.New(pool)
+		if err := reviews.CheckSchema(dbCtx); err != nil {
+			pool.Close()
+			return nil, nil, err
+		}
+		app.Review = reviews
 		if model := os.Getenv("NOTES_COMMAND_MODEL"); model != "" {
 			app.CommandModel = clients.NewLLMClient(app.Cfg.LLMHost, app.Cfg.LLMPort, model)
 		}
