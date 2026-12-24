@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"notes-bot/frontends/telegram/clients"
 	"notes-bot/internal/diaryreview"
 	"notes-bot/internal/diarytext"
 )
@@ -135,7 +136,7 @@ func TestReviewPagedEmptyDays(t *testing.T) {
 	cursor, ok := parseReviewCursor("")
 	require.True(t, ok)
 	for i := range 3 {
-		page, err := a.reviewBatch(t.Context(), cursor, 31)
+		page, err := a.reviewBatch(t.Context(), cursor, 31, reviewTags)
 		require.NoError(t, err)
 		require.Empty(t, page.Cards)
 		require.Equal(t, i < 2, page.More)
@@ -144,4 +145,80 @@ func TestReviewPagedEmptyDays(t *testing.T) {
 			require.True(t, ok)
 		}
 	}
+}
+
+func TestReviewDayKindsAndLegacyQueue(t *testing.T) {
+	a := testApp(t)
+	core := &noteEditingCore{fakeCore: newFakeCore(), revision: "original"}
+	core.existingDates = []string{"30-Dec-2025", "01-Jan-2026"}
+	core.content = "С Ириной на работе обсуждали, как завтра попасть в зал. Ещё вспомнили кафе «Волна»."
+	core.dirs["Tags/People"] = []clients.DirEntry{{Name: "Ирина А.md"}, {Name: "Ирина Б.md"}, {Name: "Ирина В.txt"}, {Name: "Ирина Г.md", IsDir: true}}
+	store := testReviewStore{map[string]diaryreview.Action{}, map[string]bool{}}
+	a.Core = core
+	a.Review = store
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	const path = "/mobile/v1/review/"
+	get := func(q string) reviewPage {
+		t.Helper()
+		r := mobileRequest(router, "GET", path+"cards?"+q, token, "")
+		require.Equal(t, 200, r.Code)
+		var page reviewPage
+		require.NoError(t, json.Unmarshal(r.Body.Bytes(), &page))
+		return page
+	}
+	send := func(action diaryreview.Action, code int) {
+		t.Helper()
+		b, err := json.Marshal(action)
+		require.NoError(t, err)
+		require.Equal(t, code, mobileRequest(router, "POST", path+"action", token, string(b)).Code)
+	}
+	require.Equal(t, 400, mobileRequest(router, "GET", path+"cards?kinds=bad", token, "").Code)
+	tags := get("").Cards
+	require.Len(t, tags, 1)
+	require.Empty(t, tags[0].Kind)
+	require.Equal(t, tags, get("kinds=tags").Cards)
+	people := get("kinds=people").Cards
+	places := get("kinds=places").Cards
+	require.Len(t, people, 1)
+	require.Len(t, places, 1)
+	p, m := people[0], places[0]
+	require.Equal(t, "people", p.Kind)
+	require.Equal(t, "places", m.Kind)
+	require.NotEqual(t, p.ID, m.ID)
+	require.Equal(t, []string{"Ирина А", "Ирина Б"}, p.Options)
+	require.Equal(t, []string{"Работа", "Спортзал", "Волна"}, m.Options)
+	var seen []reviewCard
+	q := "kinds=all&limit=1"
+	for range 3 {
+		page := get(q)
+		require.Len(t, page.Cards, 1)
+		seen = append(seen, page.Cards[0])
+		q = "kinds=all&limit=1&cursor=" + page.Cursor
+	}
+	require.ElementsMatch(t, []reviewCard{tags[0], p, m}, seen)
+	act := diaryreview.Action{Key: uuid.NewString(), Op: "answer", Date: p.Date, Revision: p.Revision, ID: p.ID, Kind: m.Kind, Value: `["Ирина Б","Лена"]`}
+	send(act, 409)
+	act.Kind = p.Kind
+	send(act, 200)
+	send(act, 200)
+	require.ElementsMatch(t, []reviewCard{tags[0], m}, get("kinds=all").Cards)
+	place := diaryreview.Action{Key: uuid.NewString(), Op: "answer", Date: m.Date, Revision: m.Revision, ID: m.ID, Kind: m.Kind, Value: `["Работа","Своя площадка"]`}
+	send(place, 200)
+	require.Equal(t, tags, get("kinds=all").Cards)
+	send(diaryreview.Action{Key: uuid.NewString(), Op: "undo", Date: m.Date, Revision: m.Revision, ID: m.ID, Kind: m.Kind, Target: place.Key}, 200)
+	require.Equal(t, places, get("kinds=places").Cards)
+	core.content += "\nЕщё одна строка."
+	send(act, 200)
+	place.Key = uuid.NewString()
+	send(place, 409)
+	refreshed := get("kinds=people").Cards
+	require.Len(t, refreshed, 1)
+	require.NotEqual(t, p.ID, refreshed[0].ID)
+	core.content = "#idea Быть дома"
+	require.Empty(t, get("").Cards)
+	require.Len(t, get("kinds=all").Cards, 2)
+	core.content = " \n"
+	require.Empty(t, get("kinds=all").Cards)
+	require.Equal(t, "original", core.revision)
 }

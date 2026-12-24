@@ -1,4 +1,4 @@
-// Package diaryreview records explicit paragraph labels for the single Notes
+// Package diaryreview records paragraph tags and daily answers for the Notes
 // owner. The mobile handler checks the source revision before a new decision.
 package diaryreview
 
@@ -21,6 +21,8 @@ var (
 	version string
 	//go:embed migrations/001.sql
 	initial string
+	//go:embed migrations/002.sql
+	daily string
 	//go:embed sql/lock.sql
 	lock string
 	//go:embed sql/replay.sql
@@ -45,15 +47,21 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, prepare); err != nil {
 			return err
 		}
-		var v int
-		if err := tx.QueryRow(ctx, version).Scan(&v); err != nil {
+		var base, extension int
+		if err := tx.QueryRow(ctx, version).Scan(&base, &extension); err != nil {
 			return err
 		}
-		switch v {
-		case 0:
-			_, err := tx.Exec(ctx, initial)
+		if base == 0 && extension == 0 {
+			if _, err := tx.Exec(ctx, initial); err != nil {
+				return err
+			}
+			base = 1
+		}
+		switch {
+		case base == 1 && extension == 0:
+			_, err := tx.Exec(ctx, daily)
 			return err
-		case 1:
+		case base == 1 && extension == 2:
 			return nil
 		default:
 			return errSchema
@@ -62,8 +70,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 }
 
 func (s *Store) CheckSchema(ctx context.Context) error {
-	var v int
-	if err := s.pool.QueryRow(ctx, version).Scan(&v); err != nil || v != 1 {
+	var base, extension int
+	if err := s.pool.QueryRow(ctx, version).Scan(&base, &extension); err != nil || base != 1 || extension != 2 {
 		return errSchema
 	}
 	return nil
@@ -74,12 +82,17 @@ type Action struct {
 	ID       string `json:"id"`
 	Date     string `json:"date"`
 	Revision string `json:"revision"`
+	Kind     string `json:"kind,omitempty"`
 	Op       string `json:"op"`
 	Value    string `json:"value"`
 	Target   string `json:"target"`
 }
 
-const dateLayout = "02-Jan-2006"
+const (
+	dateLayout = "02-Jan-2006"
+	KindPeople = "people"
+	KindPlaces = "places"
+)
 
 func validKey(key string) bool {
 	id, err := uuid.Parse(key)
@@ -91,14 +104,25 @@ func Validate(a Action) error {
 	if err != nil || day.Year() == 0 || day.Format(dateLayout) != a.Date || !validKey(a.Key) || !hash.MatchString(a.ID) || !hash.MatchString(a.Revision) {
 		return ErrInvalid
 	}
+	if a.Kind != "" && a.Kind != KindPeople && a.Kind != KindPlaces {
+		return ErrInvalid
+	}
 	switch a.Op {
 	case "answer":
 		if a.Target != "" {
 			return ErrInvalid
 		}
 		switch a.Value {
-		case "thought", "idea", "reflection", "coolstory", "none", "unknown":
+		case "none", "unknown":
 			return nil
+		case "thought", "idea", "reflection", "coolstory":
+			if a.Kind == "" {
+				return nil
+			}
+		default:
+			if a.Kind != "" && validDailyAnswer(a.Value) {
+				return nil
+			}
 		}
 	case "later":
 		if a.Value == "" && a.Target == "" {
@@ -114,7 +138,7 @@ func Validate(a Action) error {
 
 func (a Action) args() []any {
 	day, _ := time.Parse(dateLayout, a.Date) // Validated before any query.
-	return []any{a.Key, a.ID, day, a.Revision, a.Op, a.Value, a.Target}
+	return []any{a.Key, a.ID, day, a.Revision, a.Op, a.Value, a.Target, a.Kind}
 }
 
 // Replay recognizes an already committed action even after the underlying
