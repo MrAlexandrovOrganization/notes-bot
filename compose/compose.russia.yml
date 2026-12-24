@@ -11,6 +11,20 @@ services:
     image: ${NOTES_POSTGRES_IMAGE:?Set the migrated PostgreSQL image digest}
   postgres-search:
     image: ${NOTES_SEARCH_POSTGRES_IMAGE:?Set the migrated pgvector image digest}
+  postgres-english:
+    healthcheck:
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+      start_interval: 5s
+  english:
+    healthcheck: &english-probe
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+      start_interval: 5s
   english-reporting:
     image: haproxy:${HAPROXY_VERSION:?Run via make}
     container_name: ${CONTAINER_NAME_PREFIX:-}notes-bot-english-reporting
@@ -26,10 +40,8 @@ services:
     volumes:
       - ./ops/english/reporting.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     healthcheck:
+      <<: *english-probe
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8404/health >/dev/null"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
     extends:
       file: compose/docker-compose.base.yml
       service: base
