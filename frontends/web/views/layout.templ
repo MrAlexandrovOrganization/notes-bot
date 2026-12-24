@@ -7,9 +7,11 @@ templ AppHead(title string) {
 	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f2f7"/>
 	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141416"/>
 	<title>{ title } — Notes</title>
-	<link rel="manifest" href="/static/notes.webmanifest"/>
+	if !reviewDemo(ctx) {
+		<link rel="manifest" href="/static/notes.webmanifest"/>
+		<link rel="stylesheet" href="/static/tailwind.css"/>
+	}
 	<link rel="apple-touch-icon" href="/static/notes-icon.png"/>
-	<link rel="stylesheet" href="/static/tailwind.css"/>
 	<link rel="stylesheet" href="/static/notes.css?v=4-tabs"/>
 	<link rel="stylesheet" href="/static/note-markdown.css"/>
 	<link rel="stylesheet" href="/static/english-tools.css"/>
@@ -25,7 +27,10 @@ templ Page(title string, active string) {
 			if active == "finance" || active == "inbox" {
 				<link rel="stylesheet" href="/static/finance.css"/>
 			}
-			if !embedded {
+			if reviewDemo(ctx) {
+				<link rel="stylesheet" href="/web/review.css"/>
+				<script src="/web/review.js" defer></script>
+			} else if !embedded {
 				<script src="/static/htmx.min.js" defer></script>
 				<script src="/static/notes.js" defer></script>
 				<link rel="stylesheet" href="/static/pomodoro.css"/>
@@ -39,6 +44,9 @@ templ Page(title string, active string) {
 			<div class="notes-shell">
 				if !embedded {
 					<header class="notes-toolbar">
+						if reviewDemo(ctx) {
+							<a class="demo-brand" href="/day">Notes <span>Демо</span></a>
+						}
 						<button type="button" class="notes-pill" data-pomodoro-open id="pomodoro-chip" aria-haspopup="dialog" hidden>
 							@Icon("timer")
 							<span></span>
@@ -55,6 +63,9 @@ templ Page(title string, active string) {
 								<a href="/smart">Быстрый ввод</a>
 								<button type="button" id="pomodoro-menu" data-pomodoro-open aria-haspopup="dialog" hidden>Помодоро</button>
 								<a href="/finance">Финансы</a>
+								if reviewDemo(ctx) {
+									<a href="/review">Уточнения</a>
+								}
 								<a href="/inbox">Журнал уведомлений</a>
 								<a href="/automations/places">Локации</a>
 								<a href="/logout">Выйти</a>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="510" height="144" viewBox="0 0 510 144">
+<rect width="510" height="144" fill="#eee9df"/>
+<path fill="#d4e5cf" d="M0 85L112 70L142 144H0ZM356 0H510V30L375 45Z"/>
+<path d="M-20 46Q118 -10 187 86T530 78" stroke="#abd7e6" stroke-width="42" fill="none"/>
+<g fill="none" stroke="white" stroke-width="11"><path d="M40 -20L98 165M-20 125L520 9M401 -15L449 160M330 -15L359 160"/><path d="M232 -20L276 158" stroke="#bdb6a9" stroke-width="23"/><path d="M232 -20L276 158" stroke-width="18"/></g>
+<g fill="#7044be" stroke="#fff" stroke-width="3"><circle cx="203" cy="46" r="8"/><circle cx="290" cy="79" r="8"/></g>
+<g font-family="system-ui,sans-serif" font-size="16" font-weight="600" fill="#403153" stroke="white" stroke-width="4" paint-order="stroke"><text x="146" y="46">Маяк</text><text x="304" y="86">Зёрна</text></g>
+<rect x="218" y="19" width="16" height="16" rx="4" fill="#346aa3"/><path d="M222 23h8v7h-8z" fill="#fff"/><path stroke="#346aa3" stroke-width="2" d="M223 26h6"/>
+</svg>

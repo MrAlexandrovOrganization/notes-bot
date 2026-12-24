@@ -364,3 +364,15 @@ include makefiles/observability.mk
 include makefiles/geo.mk
 
 include makefiles/automations.mk
+
+# Isolated synthetic review. Never linked into a production router.
+.PHONY: review-demo review-check review-views
+review-views: proto-generate
+	templ generate -path frontends/web/views
+
+review-demo: review-views
+	go run ./cmd/reviewdemo $(if $(REVIEW_DEMO_STATE),-state "$(REVIEW_DEMO_STATE)")
+
+review-check: review-views
+	go vet ./cmd/reviewdemo ./internal/reviewdemo ./frontends/web/views
+	go test -race ./cmd/reviewdemo ./internal/reviewdemo ./frontends/web/views

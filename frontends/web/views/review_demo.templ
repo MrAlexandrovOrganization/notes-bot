@@ -1,0 +1,48 @@
+package views
+templ ReviewDemo() {
+	@Page("Уточнения", "review") {
+		<section class="review" aria-labelledby="heading">
+			<div class="between">
+				<h1 id="heading" class="notes-title">Уточнения</h1>
+				<button id="undo" hidden>↶ Отменить</button>
+			</div>
+			<p id="count"></p>
+			<div role="alert" id="error" hidden>
+				<span></span>
+				<button id="retry">Повторить</button>
+			</div>
+			<section id="card" hidden>
+				<div class="source" id="source"></div>
+				<h2 id="question" tabindex="-1"></h2>
+				<p id="context"></p>
+				<img id="map" src="/web/visit.svg" alt="Схема двух кофеен у моста. Маяк возле остановки, Зёрна через дорогу." hidden/>
+				<p id="hint"></p>
+				<div id="options"></div>
+				<details id="other">
+					<summary>Свой вариант</summary>
+					<form id="custom">
+						<input aria-label="Свой ответ" placeholder="Свой ответ" autocomplete="off" maxlength="400" required/>
+						<button class="submit">Ответить</button>
+					</form>
+				</details>
+				<div id="outcomes"></div>
+				<button id="unknown">Не знаю</button>
+			</section>
+			<div id="pause" hidden>
+				<h2 tabindex="-1"></h2>
+				<button id="resume" class="submit"></button>
+				<a href="/day">К дневнику</a>
+			</div>
+			<div class="between" id="defer" hidden>
+				<button id="skip">Пропустить</button>
+				<button id="later">До завтра</button>
+			</div>
+			<p id="pending" role="status"></p>
+			<details class="simulation">
+				<summary>Настройки демо</summary>
+				<p>Примеры вымышлены. «Не знаю» оставляет вопрос без определённого ответа. Пропущенные вопросы можно вернуть в конце, отложенные появятся завтра.</p>
+				<label><input type="checkbox" id="offline"/> Источники недоступны</label>
+			</details>
+		</section>
+	}
+}
