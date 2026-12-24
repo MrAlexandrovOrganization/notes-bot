@@ -1,9 +1,8 @@
-// Package reviewdemo is a single-user, single-process synthetic review queue.
+// Package reviewdemo implements a single-user, single-process review queue.
 package reviewdemo
 
 import (
 	"errors"
-
 	"slices"
 	"strings"
 	"sync"
@@ -93,6 +92,7 @@ type item struct {
 }
 
 type snapshot struct {
+	Diary   *diaryIndex `json:"diary,omitempty"`
 	Items   []item
 	Events  []Event
 	Actions map[string]Action

@@ -1,0 +1,159 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	review "notes-bot/internal/reviewdemo"
+)
+
+const sampleText = "Проверочный абзац с уникальной меткой CHECK_MARKER для синтетической проверки."
+
+func TestDiaryReadOnlySource(t *testing.T) {
+	dir := t.TempDir()
+	note := "---\r\ntags: daily\r\n---\r\n- [ ] Task\r\n---\r\n" + sampleText + "\r\n<!-- notes-bot:append:" + strings.Repeat("a", 64) + ":" + strings.Repeat("b", 64) + " -->\r\nВторой абзац про организацию встречи с друзьями в новом году.\r\n\r\n" + sampleText + " #idea уже есть"
+	path := filepath.Join(dir, "12-Oct-2024.md")
+	if err := os.WriteFile(path, []byte(note), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the same Python program with a fixture-only root.
+	root, _ := json.Marshal(dir)
+	cmd := exec.Command("python3", "-I", "-B", "-", "2024-10-12", "2024-10-13")
+	cmd.Stdin = strings.NewReader(strings.Replace(diaryReader, `"/home/maxim/Yandex.Disk/notes/Daily"`, string(root), 1))
+	data, err := cmd.Output()
+	var days map[string]string
+	if err != nil || json.Unmarshal(data, &days) != nil {
+		t.Fatal("reader failed")
+	}
+	body := days["2024-10-12"]
+	if strings.Contains(body, "Task") || strings.Contains(body, "append") || strings.Contains(body, "daily") || days["2024-10-13"] != "" {
+		t.Fatal("metadata leak")
+	}
+	got := candidates("2024-10-12", body)
+	if len(got) != 1 || !strings.HasPrefix(body[got[0].Start:got[0].End], "Второй") {
+		t.Fatal("expected second paragraph only (first ambiguous)")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != note {
+		t.Fatal("source changed")
+	}
+}
+
+func TestExcludeTaggedAndStructuredFragments(t *testing.T) {
+	for _, s := range []string{"#idea " + sampleText, "- [ ] " + sampleText, sampleText + "\n#thought", "~~~\n\n" + sampleText + "\n\n~~~", "> " + sampleText, sampleText + " https://example.org", sampleText + "\n\n" + sampleText} {
+		if len(candidates("2024-10-12", s)) != 0 {
+			t.Fatal("ineligible fragment")
+		}
+	}
+	d, err := selectSample(t.Context(), func(_ context.Context, dates ...string) (map[string]string, error) {
+		if len(dates) != 7 || dates[0] != "2024-10-11" {
+			t.Fatal(dates)
+		}
+		return map[string]string{dates[0]: sampleText}, nil
+	}, time.Date(2024, 10, 12, 10, 0, 0, 0, time.UTC))
+	if err != nil || len(d) != 1 || d[0].End != len(sampleText) {
+		t.Fatal(err)
+	}
+}
+
+func TestPrivatePilotHTTP(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	const date = "2024-10-11"
+	body := sampleText + "\n\n#idea Уже размечено"
+	offline := false
+	source := func(ctx context.Context, dates ...string) (map[string]string, error) {
+		if offline {
+			return nil, errSource
+		}
+		return map[string]string{dates[0]: body}, nil
+	}
+	f := candidates(date, body)
+	if _, err := review.OpenDiary(dir, f); err != nil {
+		t.Fatal(err)
+	}
+	p, lock, err := openPilot(t.Context(), dir, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if _, other, e := openPilot(t.Context(), dir, source); e == nil {
+		other.Close()
+		t.Fatal("second process allowed")
+	}
+	h := p.handler("local-key")
+	call := func(path string, a *review.Action, want int) []byte {
+		t.Helper()
+		var b bytes.Buffer
+		method := "GET"
+		if a != nil {
+			method = "POST"
+			_ = json.NewEncoder(&b).Encode(a)
+		}
+		req := httptest.NewRequest(method, "http://"+diaryAddr+path, &b)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer local-key")
+		resp := httptest.NewRecorder()
+		h.ServeHTTP(resp, req)
+		if resp.Code != want || resp.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("got %d want %d", resp.Code, want)
+		}
+		return resp.Body.Bytes()
+	}
+	bare := httptest.NewRecorder()
+	h.ServeHTTP(bare, httptest.NewRequest("GET", "http://"+diaryAddr+"/api/session", nil))
+	if bare.Code != 401 || bare.Body.Len() > 0 {
+		t.Fatal("access without key")
+	}
+	if bytes.Contains(call("/", nil, 200), []byte("CHECK_MARKER")) {
+		t.Fatal("public data")
+	}
+	call("/api/history", nil, 404)
+	call("/api/provider/decisions", nil, 404)
+	call("/api/mock", &review.Action{}, 404)
+	var shown diarySession
+	raw := call("/api/session", nil, 200)
+	if json.Unmarshal(raw, &shown) != nil || shown.Mode != "diary" || shown.Card == nil || shown.Card.Materials[0].Caption != sampleText || bytes.Contains(raw, []byte("Уже размечено")) {
+		t.Fatal("incorrect excerpt")
+	}
+	c := shown.Card
+	path := "/api/evidence/note/" + c.Evidence
+	if !bytes.Contains(call(path, nil, 200), []byte("Уже размечено")) {
+		t.Fatal("missing full note")
+	}
+	call("/api/evidence/note/other", nil, 404)
+	a := review.Action{ID: c.ID, Revision: c.Revision, Key: uuid.NewString(), Op: "answer", Value: "idea"}
+	offline = true
+	call("/api/action", &a, 503)
+	if p.queue.Session().Done != 0 {
+		t.Fatal("accepted without revalidation")
+	}
+	offline = false
+	call("/api/action", &a, 200)
+	call("/api/action", &a, 200)
+	call(path, nil, 404)
+	if p.queue.Session().Done != 1 {
+		t.Fatal("duplicate response")
+	}
+	call("/api/action", &review.Action{ID: a.Key, Op: "undo", Key: uuid.NewString()}, 200)
+	a.Turn = p.queue.Session().Card.Turn
+	a.Key = uuid.NewString()
+	body += " changed"
+	call("/api/action", &a, 409)
+	if p.queue.Session().Card != nil || p.queue.Session().Done != 0 {
+		t.Fatal("stale response")
+	}
+	stored, err := os.ReadFile(filepath.Join(dir, "diary.json"))
+	if err != nil || bytes.Contains(stored, []byte("CHECK_MARKER")) {
+		t.Fatal("stored diary text")
+	}
+}

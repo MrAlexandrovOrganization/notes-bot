@@ -13,6 +13,10 @@ if (document.querySelector(".review")) startReview();
 
 function startReview() {
   const byID = id => document.getElementById(id);
+  const login = byID("unlock");
+  let key = "";
+  const headers = () => key ? {Authorization:"Bearer " + key} : {};
+  const timeout = login ? 20000 : 8000;
   const input = byID("custom").querySelector("input");
   let session, retry, busy = false, epoch = 0;
   const labels = new Map([["diary","Дневник"], ["location","Локации"], ["gallery","Галерея"], ["pilot","Пилот"]]);
@@ -44,7 +48,7 @@ function startReview() {
     content.textContent = "Загружаем заметку…";
     try {
       const response = await fetch("/api/evidence/note/" + note.ref, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]), redirect:"error"
+        headers:headers(), signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]), redirect:"error"
       });
       if (!response.ok) throw response.status;
       const {text} = await response.json();
@@ -173,31 +177,47 @@ function startReview() {
       button.onclick = () => act(outcome.id);
       byID("outcomes").append(button);
     }
-    byID("other").hidden = card.renderer === "binary";
+    byID("other").hidden = card.renderer === "binary" || card.kind === "paragraph.hashtag";
     byID("other").open = card.renderer === "text";
     byID("other").querySelector("summary").hidden = card.renderer === "text";
     byID("question").focus({preventScroll:true});
   }
 
   async function send(path = "/api/session", body) {
-    if (busy) return;
+    if (busy || (login && !key)) return;
     const requestID = ++epoch;
     busy = Boolean(body);
     const root = document.querySelector(".review");
+    if (login && root.hidden) {
+      login.inert = true;
+      byID("login-error").textContent = "Проверяем доступ и загружаем абзац…";
+    }
     if (body) root.inert = true;
     byID("error").hidden = true;
     try {
       const request = body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {};
-      const response = await fetch(path, {...request, signal:AbortSignal.timeout(8000)});
-      if (response.status === 401) { location.replace("/"); return; }
+      const response = await fetch(path, {...request, headers:{...request.headers, ...headers()}, redirect:"error", signal:AbortSignal.timeout(timeout)});
+      if (response.status === 401 && !(login && root.hidden)) { location.replace("/"); return; }
       if (!response.ok) throw response.status;
       const next = await response.json();
       if (requestID !== epoch) return;
+      if (login) {
+        if (next.mode !== "diary") throw new Error();
+        root.hidden = false;
+        login.hidden = true;
+        byID("leave").hidden = false;
+      }
       root.inert = false;
       draw(next);
       retry = null;
     } catch (status) {
       if (requestID !== epoch) return;
+      if (login && root.hidden) {
+        key = "";
+        byID("login-error").textContent = status === 401 ? "Проверь ключ пилота." :
+          "Не удалось загрузить дневник. Попробуй ещё раз.";
+        return;
+      }
       const rejected = status === 409 || status === 400;
       retry = rejected ? () => send() : () => send(path, body);
       byID("error").querySelector("span").textContent = status === 409 ?
@@ -206,7 +226,7 @@ function startReview() {
       byID("retry").textContent = rejected ? "Обновить" : "Повторить";
       byID("error").hidden = false;
     } finally {
-      if (requestID === epoch) { busy = false; root.inert = false; }
+      if (requestID === epoch) { busy = false; root.inert = false; if (login) login.inert = false; }
     }
   }
 
@@ -225,6 +245,23 @@ function startReview() {
   };
   byID("offline").onchange = e => send("/api/mock", {offline:e.target.checked});
   const refresh = () => { if (!document.hidden && !retry) send(); };
+  if (login) {
+    login.onsubmit = event => {
+      event.preventDefault();
+      key = byID("key").value.trim();
+      byID("key").value = "";
+      if (key) send();
+    };
+    byID("leave").onclick = () => location.reload();
+    window.addEventListener("pagehide", () => {
+      key = "";
+      epoch++;
+      closeMaterial();
+      byID("notes").replaceChildren();
+      document.querySelector(".review").hidden = true;
+    });
+    window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
+  }
   document.addEventListener("visibilitychange", refresh);
   window.addEventListener("pageshow", refresh);
   setInterval(() => { if (session?.pending && !session.offline) refresh(); }, 3000);

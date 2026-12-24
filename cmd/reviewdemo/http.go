@@ -109,6 +109,8 @@ func result(w http.ResponseWriter, v any, err error) {
 		w.WriteHeader(400)
 	case errors.Is(err, review.ErrConflict):
 		w.WriteHeader(409)
+	case errors.Is(err, errSource):
+		w.WriteHeader(503)
 	case err != nil:
 		w.WriteHeader(500)
 	case v == nil:

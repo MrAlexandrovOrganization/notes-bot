@@ -2,57 +2,104 @@ package views
 
 templ ReviewDemo() {
 	@Page("Уточнения", "review") {
-		<section class="review" aria-labelledby="heading">
-			<div class="between">
-				<h1 id="heading" class="notes-title">Уточнения</h1>
-				<button id="undo" hidden>↶ Отменить</button>
-			</div>
-			<p id="count"></p>
-			<div role="alert" id="error" hidden>
-				<span></span>
-				<button id="retry">Повторить</button>
-			</div>
-			<section id="card" hidden>
-				<div class="source" id="source"></div>
-				<h2 id="question" tabindex="-1"></h2>
-				<p id="context"></p>
-				<div id="photos"></div>
-				<img id="map" src="/web/visit.svg" alt="Схема двух кофеен у моста. Маяк возле остановки, Зёрна через дорогу." hidden/>
-				<div id="notes"></div>
-				<p id="hint"></p>
-				<div id="options"></div>
-				<details id="other">
-					<summary>Свой вариант</summary>
-					<form id="custom">
-						<input aria-label="Свой ответ" placeholder="Свой ответ" autocomplete="off" maxlength="400" required/>
-						<button class="submit">Ответить</button>
-					</form>
-				</details>
-				<div id="outcomes"></div>
-				<button id="unknown">Не знаю</button>
-			</section>
-			<dialog id="material" aria-labelledby="material-title">
-				<div class="between">
-					<strong id="material-title"></strong>
-					<button id="close-material">Закрыть</button>
-				</div>
-				<div id="material-body"></div>
-			</dialog>
-			<div id="pause" hidden>
-				<h2 tabindex="-1"></h2>
-				<button id="resume" class="submit"></button>
-				<a href="/day">К дневнику</a>
-			</div>
-			<div class="between" id="defer" hidden>
-				<button id="skip">Пропустить</button>
-				<button id="later">До завтра</button>
-			</div>
-			<p id="pending" role="status"></p>
-			<details class="simulation">
-				<summary>Настройки демо</summary>
-				<p>Примеры вымышлены. «Не знаю» оставляет вопрос без определённого ответа. Пропущенные вопросы можно вернуть в конце, отложенные появятся завтра.</p>
-				<label><input type="checkbox" id="offline"/> Источники недоступны</label>
-			</details>
-		</section>
+		@reviewContent(false)
 	}
+}
+
+templ DiaryPilot() {
+	<!DOCTYPE html>
+	<html lang="ru">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+			<title>Уточнения · Дневник</title>
+			<link rel="stylesheet" href="/static/notes.css"/>
+			<link rel="stylesheet" href="/web/review.css"/>
+			<script src="/web/review.js" defer></script>
+		</head>
+		<body class="notes-app diary-pilot">
+			<main class="notes-shell">
+				<header class="between">
+					<div class="demo-brand">Notes <span>Дневник · Пилот</span></div>
+					<button id="leave" hidden>Выйти</button>
+				</header>
+				<form id="unlock" autocomplete="off">
+					<h1 class="notes-title">Уточнения</h1>
+					<p>Выбери тег для абзаца из дневника. Ответы сохранятся на этом Mac. Записи в Notes останутся без изменений.</p>
+					<label for="key">Ключ пилота</label>
+					<input id="key" type="password" autocomplete="off" required placeholder="Отдельный ключ, не пароль Notes"/>
+					<button class="submit">Открыть дневник</button>
+					<p role="alert" id="login-error"></p>
+				</form>
+				@reviewContent(true)
+			</main>
+		</body>
+	</html>
+}
+
+templ reviewContent(diary bool) {
+	<section class="review" hidden?={ diary } aria-labelledby="heading">
+		<div class="between">
+			<h1 id="heading" class="notes-title">Уточнения</h1>
+			<button id="undo" hidden>↶ Отменить</button>
+		</div>
+		<p id="count"></p>
+		if diary {
+			<p class="private-info">Ответы сохраняются на этом Mac. Дневник не меняется.</p>
+		}
+		<div role="alert" id="error" hidden>
+			<span></span>
+			<button id="retry">Повторить</button>
+		</div>
+		<section id="card" hidden>
+			<div class="source" id="source"></div>
+			<h2 id="question" tabindex="-1"></h2>
+			<p id="context"></p>
+			<div id="photos"></div>
+			<img
+				id="map"
+				if !diary {
+					src="/web/visit.svg"
+				}
+				alt="Схема двух кофеен у моста. Маяк возле остановки, Зёрна через дорогу."
+				hidden
+			/>
+			<div id="notes"></div>
+			<p id="hint"></p>
+			<div id="options"></div>
+			<details id="other">
+				<summary>Свой вариант</summary>
+				<form id="custom">
+					<input aria-label="Свой ответ" placeholder="Свой ответ" autocomplete="off" maxlength="400" required/>
+					<button class="submit">Ответить</button>
+				</form>
+			</details>
+			<div id="outcomes"></div>
+			<button id="unknown">Не знаю</button>
+		</section>
+		<dialog id="material" aria-labelledby="material-title">
+			<div class="between">
+				<strong id="material-title"></strong>
+				<button id="close-material">Закрыть</button>
+			</div>
+			<div id="material-body"></div>
+		</dialog>
+		<div id="pause" hidden>
+			<h2 tabindex="-1"></h2>
+			<button id="resume" class="submit"></button>
+			if !diary {
+				<a href="/day">К дневнику</a>
+			}
+		</div>
+		<div class="between" id="defer" hidden>
+			<button id="skip">Пропустить</button>
+			<button id="later">До завтра</button>
+		</div>
+		<p id="pending" role="status"></p>
+		<details class="simulation" hidden?={ diary }>
+			<summary>Настройки демо</summary>
+			<p>Примеры вымышлены. «Не знаю» оставляет вопрос без определённого ответа. Пропущенные вопросы можно вернуть в конце, отложенные появятся завтра.</p>
+			<label><input type="checkbox" id="offline"/> Источники недоступны</label>
+		</details>
+	</section>
 }

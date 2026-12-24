@@ -376,3 +376,7 @@ review-demo: review-views
 review-check: review-views
 	go vet ./cmd/reviewdemo ./internal/reviewdemo ./frontends/web/views
 	go test -race ./cmd/reviewdemo ./internal/reviewdemo ./frontends/web/views
+
+.PHONY: review-diary
+review-diary: review-views
+	go run ./cmd/reviewdemo -diary

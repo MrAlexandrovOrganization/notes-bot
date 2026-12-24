@@ -12,6 +12,11 @@ import (
 
 // New opens a private demo snapshot. An empty path keeps state in memory.
 func New(path string, now func() time.Time) (*Queue, error) {
+	return loadQueue(path, now, false)
+}
+
+// A demo runner must never get access to a private diary journal or its ACKs.
+func loadQueue(path string, now func() time.Time, diary bool) (*Queue, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -23,7 +28,10 @@ func New(path string, now func() time.Time) (*Queue, error) {
 			if err = json.Unmarshal(b, &q.data); err != nil {
 				return nil, err
 			}
-		case !os.IsNotExist(err):
+			if (q.data.Diary != nil) != diary {
+				return nil, ErrConflict
+			}
+		case diary || !os.IsNotExist(err):
 			return nil, err
 		}
 	}
@@ -43,7 +51,7 @@ func (q *Queue) update(fn func(*snapshot, time.Time)) error {
 	next.Actions = maps.Clone(next.Actions)
 	fn(&next, q.now())
 	if q.path != "" {
-		if err := save(q.path, &next); err != nil {
+		if err := save(q.path, &next, false); err != nil {
 			return err
 		}
 	}
@@ -51,7 +59,7 @@ func (q *Queue) update(fn func(*snapshot, time.Time)) error {
 	return nil
 }
 
-func save(path string, data *snapshot) error {
+func save(path string, data *snapshot, exclusive bool) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".review-*")
 	if err != nil {
 		return err
@@ -65,6 +73,13 @@ func save(path string, data *snapshot) error {
 		err = closeErr
 	}
 	if err != nil {
+		return err
+	}
+	if exclusive {
+		err := os.Link(f.Name(), path)
+		if os.IsExist(err) {
+			return ErrConflict
+		}
 		return err
 	}
 	return os.Rename(f.Name(), path)
