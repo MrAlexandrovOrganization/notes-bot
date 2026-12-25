@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import datetime as dt
+import errno
 import fcntl
 import hashlib
 import json
@@ -87,19 +88,88 @@ def restore_image(database, config):
     return database["image"]
 
 
-def inventory(root):
-    """Includes dotfiles, untracked/ignored files and Git history; never follows symlinks."""
+class VaultChanged(Exception):
+    """Retry a concurrent change, but never swallow read or permission errors."""
+
+
+class HashingReader:
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+
+    def read(self, size):
+        data = self.stream.read(size)
+        if len(data) != size:
+            raise VaultChanged
+        self.digest.update(data)
+        return data
+
+
+def file_version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def walk_error(error):
+    raise error
+
+
+def inventory(root, archive=None):
+    """Hash every file. During export, hash exactly the bytes passed to tar."""
     result = {}
-    for path in sorted(root.rglob("*")):
-        name = path.relative_to(root).as_posix()
-        if path.is_symlink():
-            result[name] = {"type": "link", "target": os.readlink(path)}
-        elif path.is_file():
-            result[name] = {"type": "file", "size": path.stat().st_size, "sha256": checksum(path)}
-        elif path.is_dir():
-            result[name] = {"type": "directory"}
-        else:
-            raise BackupError("Unsupported vault filesystem entry")
+    initial = root.lstat()
+    if not stat.S_ISDIR(initial.st_mode):
+        raise BackupError("Vault must be an existing real directory")
+    visited = False
+    for folder, dirs, files, parent in os.fwalk(root, onerror=walk_error, follow_symlinks=False):
+        if not visited:
+            if not os.path.samestat(initial, os.fstat(parent)):
+                raise VaultChanged
+            visited = True
+        prefix = os.path.relpath(folder, root)
+        prefix = "" if prefix == "." else prefix + "/"
+        dirs.sort()
+        for leaf in sorted(dirs + files):
+            name = prefix + leaf
+            info = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode):
+                try:
+                    fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                except OSError as error:
+                    if error.errno == errno.ELOOP:
+                        raise VaultChanged from error
+                    raise
+                with os.fdopen(fd, "rb") as stream:
+                    opened = os.fstat(fd)
+                    if not stat.S_ISREG(opened.st_mode) or file_version(opened) != file_version(info):
+                        raise VaultChanged
+                    if archive is not None:
+                        member = archive.gettarinfo(arcname=name, fileobj=stream)
+                        if not member.isfile() or member.size != info.st_size:
+                            raise VaultChanged
+                        reader = HashingReader(stream)
+                        archive.addfile(member, reader)
+                        digest = reader.digest.hexdigest()
+                    elif info.st_size <= 65536:
+                        digest = hashlib.sha256(stream.read(65536)).hexdigest()
+                    else:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if file_version(os.fstat(fd)) != file_version(info):
+                        raise VaultChanged
+                result[name] = {"type": "file", "size": info.st_size, "sha256": digest}
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                result[name] = {"type": "link", "target": os.readlink(leaf, dir_fd=parent)}
+            elif stat.S_ISDIR(info.st_mode):
+                result[name] = {"type": "directory"}
+            else:
+                raise BackupError("Unsupported vault filesystem entry")
+            if archive is not None:
+                member = archive.gettarinfo(os.path.join(folder, leaf), arcname=name)
+                if member is None or not (member.isdir() or member.issym()):
+                    raise VaultChanged
+                archive.addfile(member)
+    if not visited or not os.path.samestat(initial, root.lstat()):
+        raise VaultChanged
     return result
 
 
@@ -132,14 +202,13 @@ def snapshot_vault(root, destination):
         raise BackupError("Vault must be an existing real directory")
     for _ in range(3):
         try:
-            before = inventory(root)
-            with tarfile.open(destination, "w:gz", compresslevel=1, dereference=False) as archive:
-                for name in before:
-                    archive.add(root / name, arcname=name, recursive=False)
+            with tarfile.open(destination, "w:gz", compresslevel=1, dereference=False,
+                              copybufsize=256 * 1024) as archive:
+                before = inventory(root, archive)
             if before == archive_inventory(destination) == inventory(root):
                 return {"sha256": fingerprint(before), "entries": len(before),
                         "files": sum(v["type"] == "file" for v in before.values())}
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError, VaultChanged):
             pass  # Concurrent rename/write: retry the whole snapshot, never publish a partial one.
     raise BackupError("Vault changed during all snapshot attempts")
 

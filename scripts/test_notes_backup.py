@@ -121,6 +121,62 @@ class NotesBackupTests(unittest.TestCase):
                 with self.assertRaises(backup.BackupError):
                     backup.snapshot_vault(root, Path(directory) / "vault.tgz")
 
+    def test_streaming_snapshot_retries_changed_file(self):
+        for mutation in ("truncate", "rewrite", "replace"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "source"
+                root.mkdir()
+                note = root / "note"
+                original = b"a" * (256 * 1024 + 73)
+                note.write_bytes(original)
+                (root / "empty").touch()
+                expected = b"b" if mutation == "truncate" else b"b" * len(original)
+                archive = Path(directory) / "vault.tgz"
+                read = backup.HashingReader.read
+                changed = False
+
+                def mutate(reader, size):
+                    nonlocal changed
+                    data = read(reader, size)
+                    if not changed:
+                        changed = True
+                        if mutation == "replace":
+                            note.rename(root / "previous")
+                        note.write_bytes(expected)
+                    return data
+
+                with patch.object(backup.HashingReader, "read", mutate):
+                    result = backup.snapshot_vault(root, archive)
+                self.assertTrue(changed)
+                self.assertEqual(result["sha256"], backup.fingerprint(backup.inventory(root)))
+                with tarfile.open(archive) as stream:
+                    self.assertEqual(stream.extractfile("note").read(), expected)
+                    self.assertEqual(stream.extractfile("empty").read(), b"")
+
+    def test_streaming_snapshot_fails_closed_after_three_short_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "source"
+            root.mkdir()
+            (root / "note").write_bytes(b"content")
+            with patch.object(backup.HashingReader, "read", side_effect=backup.VaultChanged) as read:
+                with self.assertRaises(backup.BackupError):
+                    backup.snapshot_vault(root, Path(directory) / "vault.tgz")
+                self.assertEqual(read.call_count, 3)
+            with self.assertRaises(backup.VaultChanged):
+                backup.HashingReader(io.BytesIO(b"x")).read(2)
+
+    def test_inventory_does_not_follow_links_or_ignore_io_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "source"
+            root.mkdir()
+            (root / "outside").symlink_to(root.parent, target_is_directory=True)
+            self.assertEqual(backup.inventory(root), {"outside": {"type": "link", "target": str(root.parent)}})
+            with self.assertRaises(backup.BackupError):
+                backup.inventory(root / "outside")
+            with patch.object(backup.os, "open", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    backup.inventory(root)
+
     def test_archive_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "vault.tgz"
