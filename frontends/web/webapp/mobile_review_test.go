@@ -26,6 +26,9 @@ type testReviewStore struct {
 func newTestReviewStore() testReviewStore {
 	return testReviewStore{map[string]diaryreview.Action{}, map[string]bool{}, map[string]map[string]diaryreview.Action{}}
 }
+func (s testReviewStore) PlaceHistory(context.Context, string) ([]diarytext.PlaceStat, error) {
+	return nil, nil
+}
 func (s testReviewStore) Daily(_ context.Context, _ []string) (map[string]map[string]diaryreview.Action, error) {
 	return s.daily, nil
 }

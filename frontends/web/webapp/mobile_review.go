@@ -20,6 +20,7 @@ import (
 )
 
 type diaryReviewStore interface {
+	PlaceHistory(context.Context, string) ([]diarytext.PlaceStat, error)
 	Daily(context.Context, []string) (map[string]map[string]diaryreview.Action, error)
 	EditDay(context.Context, diaryreview.Action, string) error
 	Blocked(context.Context, []string) (map[string]bool, error)

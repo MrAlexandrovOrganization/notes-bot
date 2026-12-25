@@ -91,6 +91,12 @@ func (a *App) loadDayReview(ctx context.Context, date string) (dayReview, error)
 	if err != nil {
 		return dayReview{}, err
 	}
+	// Suggestions are optional. A slow history lookup must not block editing.
+	historyCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if history, err := a.Review.PlaceHistory(historyCtx, date); err == nil {
+		places.Options = diarytext.RankPlaces(content, places.Options, history)
+	}
 	return dayReview{Date: date, Revision: diarytext.Digest(content), Directory: directory, People: people, Places: places}, nil
 }
 

@@ -2,12 +2,15 @@ package diaryreview
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"notes-bot/internal/diarytext"
 )
 
 func validDailyAnswer(value string) bool {
@@ -85,6 +88,30 @@ func (s *Store) Daily(ctx context.Context, dates []string) (map[string]map[strin
 			result[a.Date] = make(map[string]Action)
 		}
 		result[a.Date][a.Kind] = a
+	}
+	return result, rows.Err()
+}
+
+//go:embed sql/place_history.sql
+var placeHistory string
+
+func (s *Store) PlaceHistory(ctx context.Context, date string) ([]diarytext.PlaceStat, error) {
+	day, ok := parseDate(date)
+	if !ok {
+		return nil, ErrInvalid
+	}
+	rows, err := s.pool.Query(ctx, placeHistory, day)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []diarytext.PlaceStat
+	for rows.Next() {
+		var p diarytext.PlaceStat
+		if err := rows.Scan(&p.Label, &p.Visits, &p.NearestDays, &p.SameWeekday); err != nil {
+			return nil, err
+		}
+		result = append(result, p)
 	}
 	return result, rows.Err()
 }

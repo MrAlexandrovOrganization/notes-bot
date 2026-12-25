@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/internal/diaryreview"
+	"notes-bot/internal/diarytext"
 	pb "notes-bot/proto/notes"
 )
 
@@ -136,4 +137,50 @@ func TestReviewProgress(t *testing.T) {
 	last := get(first.Cursor)
 	require.False(t, last.More)
 	require.Equal(t, []dayProgress{{d1, "none", "selected"}, {d2, "later", "unknown"}}, last.Days)
+}
+
+type reviewWithHistory struct {
+	testReviewStore
+	history []diarytext.PlaceStat
+	err     error
+}
+
+func (s reviewWithHistory) PlaceHistory(_ context.Context, date string) ([]diarytext.PlaceStat, error) {
+	if date != "30-Dec-2025" {
+		return nil, diaryreview.ErrInvalid
+	}
+	return s.history, s.err
+}
+
+func TestDayPlaceOptions(t *testing.T) {
+	a := testApp(t)
+	core := &noteEditingCore{fakeCore: newFakeCore(), revision: "original"}
+	a.Core = core
+	s := reviewWithHistory{testReviewStore: newTestReviewStore(), history: []diarytext.PlaceStat{
+		{Label: "Дом", Visits: 10, NearestDays: 2},
+		{Label: "Аксиом", Visits: 1, NearestDays: 50},
+	}}
+	a.Review = s
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	get := func() dayReview {
+		t.Helper()
+		res := mobileRequest(router, "GET", "/mobile/v1/review/day?date=30-Dec-2025", token, "")
+		require.Equal(t, 200, res.Code)
+		var day dayReview
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &day))
+		return day
+	}
+	blank := get()
+	require.Equal(t, []string{"Дом", "Аксиом"}, blank.Places.Options)
+	require.Empty(t, blank.Places.Values)
+	require.Equal(t, "empty", blank.Places.State)
+	core.content = "Вечером был в Аксиоме и в кафе «Волна»."
+	day := get()
+	require.Equal(t, []string{"Аксиом", "Дом", "Волна"}, day.Places.Options)
+	require.Empty(t, day.People.Options)
+	require.Empty(t, s.seen)
+	s.err = context.DeadlineExceeded
+	a.Review = s
+	require.Equal(t, []string{"Аксиоме", "Волна"}, get().Places.Options)
 }
