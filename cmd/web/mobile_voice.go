@@ -12,6 +12,7 @@ import (
 	"notes-bot/internal/commandstore"
 	"notes-bot/internal/diaryreview"
 	"notes-bot/internal/env"
+	"notes-bot/internal/learning"
 	"notes-bot/internal/mobilevoice"
 	"notes-bot/internal/pomodoro"
 	"notes-bot/internal/voicejobs"
@@ -57,6 +58,12 @@ func startVoice(ctx context.Context, app *webapp.App, core *clients.CoreClient, 
 			return nil, nil, err
 		}
 		app.Review = reviews
+		study := learning.New(pool, app.Cfg.RootID)
+		if err := study.CheckSchema(dbCtx); err == nil {
+			app.Learning = study
+		} else {
+			app.Logger.Warn("learning is unavailable, check make migrate-learning")
+		}
 		if model := os.Getenv("NOTES_COMMAND_MODEL"); model != "" {
 			app.CommandModel = clients.NewLLMClient(app.Cfg.LLMHost, app.Cfg.LLMPort, model)
 		}
