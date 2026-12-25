@@ -73,10 +73,22 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return err
 		}
 		if v == 0 {
-			_, err := tx.Exec(ctx, peopleMigration)
-			return err
+			if _, err := tx.Exec(ctx, peopleMigration); err != nil {
+				return err
+			}
+			v = 3
 		}
 		if v != 3 {
+			return errSchema
+		}
+		if err := tx.QueryRow(ctx, metadataVersion).Scan(&v); err != nil {
+			return err
+		}
+		if v == 0 {
+			_, err := tx.Exec(ctx, metadataMigration)
+			return err
+		}
+		if v != 4 {
 			return errSchema
 		}
 		return nil
@@ -90,6 +102,9 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	}
 	var v int
 	if err := s.pool.QueryRow(ctx, peopleVersion).Scan(&v); err != nil || v != 3 {
+		return errSchema
+	}
+	if err := s.pool.QueryRow(ctx, metadataVersion).Scan(&v); err != nil || v != 4 {
 		return errSchema
 	}
 	return nil
@@ -218,6 +233,10 @@ func (s *Store) record(ctx context.Context, a Action, expected *string) error {
 		if err == nil && tag.RowsAffected() == 1 && a.Kind == KindPeople && a.Op == "answer" && a.Value != "unknown" && a.Value != "none" {
 			day, _ := parseDate(a.Date)
 			_, err = tx.Exec(ctx, peopleEnqueue, a.Key, day, a.Value)
+		}
+		if err == nil && tag.RowsAffected() == 1 && a.Kind != "" {
+			day, _ := parseDate(a.Date)
+			_, err = tx.Exec(ctx, metadataEnqueue, day)
 		}
 		if err != nil || tag.RowsAffected() == 1 {
 			return err

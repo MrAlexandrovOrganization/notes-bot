@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"notes-bot/internal/diarymeta"
 	apb "notes-bot/proto/automation/v1"
 	pb "notes-bot/proto/notes"
 )
@@ -125,4 +126,31 @@ func TestNoteEditorCASAndEmptyMarkdown(t *testing.T) {
 		_, err := s.ReadNoteEdit(ctx, &pb.NoteEditTarget{Target: &pb.NoteEditTarget_Relpath{Relpath: invalid}})
 		require.Error(t, err)
 	}
+}
+
+func TestMetadataDoesNotInvalidatePendingBodyEdit(t *testing.T) {
+	vault := setupRealConfig(t)
+	s := &NotesServer{}
+	ctx := t.Context()
+	const path = "Daily/12-Dec-2026.md"
+	require.NoError(t, os.MkdirAll(filepath.Join(vault, "Daily"), 0755))
+	target := &pb.NoteEditTarget{Target: &pb.NoteEditTarget_Relpath{Relpath: path}}
+	raw := "---\ntags: []\n---\n---\nДень"
+	require.NoError(t, os.WriteFile(filepath.Join(vault, path), []byte(raw), 0600))
+	first, err := s.ReadNoteEdit(ctx, target)
+	require.NoError(t, err)
+	next, err := diarymeta.Write(raw, diarymeta.Day{People: diarymeta.Field{State: "none", Key: "00000000-0000-4000-8000-000000000001"}})
+	require.NoError(t, err)
+	_, err = s.ReplaceMarkdown(ctx, &pb.ReplaceMarkdownRequest{Relpath: path, ExpectedRevision: first.Revision, Content: next})
+	require.NoError(t, err)
+	saved, err := s.SaveNoteEdit(ctx, &pb.SaveNoteEditRequest{Note: target, ExpectedRevision: first.Revision, Content: "Правка"})
+	require.NoError(t, err)
+	current, err := s.ReadNoteEdit(ctx, target)
+	require.NoError(t, err)
+	require.Equal(t, saved.Revision, current.Revision)
+	got, err := os.ReadFile(filepath.Join(vault, path))
+	require.NoError(t, err)
+	require.Equal(t, strings.Replace(next, "День", "Правка", 1), string(got))
+	_, err = s.SaveNoteEdit(ctx, &pb.SaveNoteEditRequest{Note: target, ExpectedRevision: first.Revision, Content: "старое"})
+	require.Equal(t, codes.Aborted, status.Code(err))
 }

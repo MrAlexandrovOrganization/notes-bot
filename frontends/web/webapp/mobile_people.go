@@ -62,6 +62,9 @@ func (a *App) afterDiary(ctx context.Context, action diaryreview.Action, err err
 	if err == nil && action.Kind == diaryreview.KindPeople && action.Op == "answer" && action.Value != "none" && action.Value != "unknown" {
 		a.syncPeople(ctx, nil, true)
 	}
+	if err == nil && action.Kind != "" {
+		a.syncMetadata(ctx, action.Date)
+	}
 	return err
 }
 
@@ -115,11 +118,29 @@ func (a *App) RunPeople(ctx context.Context) {
 	for ctx.Err() == nil {
 		cycle, cancel := context.WithTimeout(ctx, 30*time.Second)
 		a.syncGalleryPeople(cycle)
+		a.syncMetadata(cycle, "")
 		cancel()
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+// A failed projection never invalidates a committed decision. The next
+// worker pass retries it, including decisions made before a file existed.
+func (a *App) syncMetadata(ctx context.Context, date string) {
+	store, ok := a.Review.(interface {
+		SyncMetadata(context.Context, diaryreview.DiaryVault, string) error
+	})
+	vault, available := a.Core.(diaryreview.DiaryVault)
+	if !ok || !available {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	if err := store.SyncMetadata(ctx, vault, date); err != nil && a.Logger != nil {
+		a.Logger.Warn("diary metadata pending, check for conflicting properties")
 	}
 }

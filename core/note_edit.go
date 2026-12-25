@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"notes-bot/internal/diarymeta"
 	pb "notes-bot/proto/notes"
 )
 
@@ -94,6 +95,9 @@ func (file noteEditFile) read(ctx context.Context) (editableNote, error) {
 		note.revision += ":" + taskContentHash([]byte(content))
 	}
 	if file.date != "" {
+		if !note.missing {
+			note.revision = file.editorRevision(content, raw.Revision)
+		}
 		// The diary task and rating readers share this delimiter layout.
 		parts := strings.SplitN(content, "---", 4)
 		if len(parts) != 4 {
@@ -205,5 +209,16 @@ func (s *NotesServer) SaveNoteEdit(ctx context.Context, req *pb.SaveNoteEditRequ
 	if err := writeFileAtomic(file.path, updated, note.mode); err != nil {
 		return nil, status.Error(codes.Internal, "unable to save note")
 	}
-	return &pb.ReadMarkdownResponse{Content: text, Revision: taskContentHash(updated)}, nil
+	return &pb.ReadMarkdownResponse{Content: text, Revision: file.editorRevision(string(updated), taskContentHash(updated))}, nil
+}
+
+// The diary editor never owns review properties. Preserve its revision
+// across changes to those alone. Raw Markdown CAS still covers every byte.
+func (file noteEditFile) editorRevision(content, rawRevision string) string {
+	if file.date != "" && (strings.Contains(content, "notes_people:") || strings.Contains(content, "notes_places:")) {
+		if clean, err := diarymeta.Write(content, diarymeta.Day{}); err == nil {
+			return taskContentHash([]byte(clean))
+		}
+	}
+	return rawRevision
 }

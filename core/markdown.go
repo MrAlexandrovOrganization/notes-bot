@@ -109,6 +109,11 @@ func (s *NotesServer) ReplaceMarkdown(ctx context.Context, req *pb.ReplaceMarkdo
 		return nil, status.Error(codes.Internal, "unable to lock Markdown file")
 	}
 	defer unlock()
+	if filepath.Dir(req.GetRelpath()) == "Daily" {
+		if err := recoverTaskIntent(ctx, path); err != nil {
+			return nil, status.Error(codes.FailedPrecondition, "unable to recover diary task change")
+		}
+	}
 	current, mode, err := readMarkdown(path)
 	if err != nil {
 		return nil, err

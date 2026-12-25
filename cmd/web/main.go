@@ -52,6 +52,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if len(os.Args) >= 2 && os.Args[1] == "diary-metadata" {
+		if err := diaryMetadataCommand(ctx, cfg.CoreGRPCHost, cfg.CoreGRPCPort, os.Args[2:]); err != nil {
+			logger.Fatal("diary metadata operation stopped; verify revisions and planned batch")
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate-learning" {
 		dbCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

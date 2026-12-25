@@ -20,6 +20,7 @@ import (
 
 	"notes-bot/core"
 	"notes-bot/frontends/telegram/clients"
+	"notes-bot/internal/diarymeta"
 	"notes-bot/internal/diaryreview"
 	"notes-bot/internal/galleryreview"
 	pb "notes-bot/proto/notes"
@@ -96,6 +97,14 @@ func TestMobilePersonRoundTrip(t *testing.T) {
 	d1, d2 := get("01-Jan-2024"), get("02-Jan-2024")
 	edit := editDayRequest{Key: uuid.NewString(), Date: d1.Date, Revision: d1.Revision, Kind: "people", Value: new(`["Ира"]`)}
 	post("day", edit, 200)
+	beforeRename, _, err := client.ReadDiaryMarkdown(ctx, d1.Date)
+	require.NoError(t, err)
+	initial, err := diarymeta.Read(beforeRename)
+	require.NoError(t, err)
+	require.Equal(t, []string{"Ира"}, initial.People.Values)
+	require.Len(t, initial.People.IDs, 1)
+	require.NotEmpty(t, initial.People.IDs[0])
+	require.Contains(t, beforeRename, "[[Tags/People/Ира]]")
 	original := filepath.Join(vault, "Tags/People/Ира.md")
 	data, err := os.ReadFile(original)
 	require.NoError(t, err)
@@ -131,6 +140,7 @@ func TestMobilePersonRoundTrip(t *testing.T) {
 	require.NoError(t, os.Rename(original, updated))
 	require.NoError(t, os.WriteFile(updated, append(data, []byte("\nНовый факт")...), 0644))
 	a.syncGalleryPeople(ctx)
+	a.syncMetadata(ctx, "")
 	require.Equal(t, map[string]any{"key": key, "ordinal": float64(0), "from": "Ира", "to": "Ирина Б"}, change)
 	post("day", edit, 200)
 	post("action", review, 200)
@@ -150,5 +160,13 @@ func TestMobilePersonRoundTrip(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(vault, "Tags/People/Конфликт.md"))
 	got, err := os.ReadFile(filepath.Join(vault, "Daily/01-Jan-2024.md"))
 	require.NoError(t, err)
-	require.Equal(t, body, string(got))
+	marks, err := diarymeta.Read(string(got))
+	require.NoError(t, err)
+	require.Equal(t, initial.People.IDs, marks.People.IDs)
+	require.Equal(t, []string{"Ирина Б"}, marks.People.Values)
+	require.Contains(t, string(got), "[[Tags/People/Ирина Б]]")
+	unchanged, err := diarymeta.Write(string(got), diarymeta.Day{})
+	require.NoError(t, err)
+	require.Equal(t, body, unchanged)
+	require.Equal(t, d1.Revision, get(d1.Date).Revision)
 }

@@ -21,3 +21,11 @@ check: mobile-release-check
 .PHONY: migrate-learning
 migrate-learning: assert-active mobile-config-check
 	$(MOBILE_COMPOSE) run --rm --no-deps --pull missing mobile /web migrate-learning
+
+# No automatic backfill. The token must be the exact plan checked by the operator.
+.PHONY: diary-metadata-plan diary-metadata-apply diary-metadata-rollback
+diary-metadata-plan:
+	$(MOBILE_COMPOSE) exec -T mobile /web diary-metadata plan
+diary-metadata-apply diary-metadata-rollback: assert-active
+	@printf '%s\n' "$$DIARY_BATCH" | grep -Eq '^[0-9a-f]{64}$$' && test "$${#DIARY_BATCH}" = 64
+	$(MOBILE_COMPOSE) exec -T mobile /web diary-metadata $(@:diary-metadata-%=%) "$$DIARY_BATCH"
