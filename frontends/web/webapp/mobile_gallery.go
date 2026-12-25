@@ -64,7 +64,7 @@ func (a *App) galleryCards(w http.ResponseWriter, r *http.Request) error {
 	}
 	var names []string
 	if kind != "places" && len(page.Cards) > 0 {
-		// People cards are optional hints. Never send the directory to Gallery.
+		// The mobile picker can use names without a UUID. Only RunPeople publishes a filtered snapshot.
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		names = a.reviewDirectory(ctx)

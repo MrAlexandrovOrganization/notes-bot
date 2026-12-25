@@ -86,7 +86,7 @@ func (a *App) afterGallery(ctx context.Context, action galleryreview.Action) err
 	return nil
 }
 
-func (a *App) syncGalleryPeople(ctx context.Context) {
+func (a *App) syncGalleryPeople(ctx context.Context) (diaryreview.People, bool) {
 	var links []diaryreview.PersonLink
 	if a.Gallery != nil {
 		read, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -98,15 +98,16 @@ func (a *App) syncGalleryPeople(ctx context.Context) {
 		}
 	}
 	directory, ok := a.syncPeople(ctx, links, true)
-	if !ok {
-		return
+	if !ok || a.Gallery == nil {
+		return diaryreview.People{}, false
 	}
 	for _, change := range directory.Changes {
 		if err := a.Gallery.RenamePerson(ctx, change); err != nil {
 			a.warnPeople()
-			return
+			break
 		}
 	}
+	return directory, true
 }
 
 // One owner, one mobile process. No new daemon or client update is required.
@@ -117,8 +118,16 @@ func (a *App) RunPeople(ctx context.Context) {
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		cycle, cancel := context.WithTimeout(ctx, 30*time.Second)
-		a.syncGalleryPeople(cycle)
+		directory, ok := a.syncGalleryPeople(cycle)
 		a.syncMetadata(cycle, "")
+		if ok {
+			publish, done := context.WithTimeout(cycle, 5*time.Second)
+			err := a.Gallery.PublishDirectory(publish, directory)
+			done()
+			if err != nil {
+				a.warnPeople()
+			}
+		}
 		cancel()
 		select {
 		case <-ctx.Done():
