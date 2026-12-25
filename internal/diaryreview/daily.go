@@ -1,9 +1,11 @@
 package diaryreview
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -49,4 +51,40 @@ func validSurrogates(value string) bool {
 		i += 5
 	}
 	return !high
+}
+
+// Daily returns the latest action by date and kind across all source revisions.
+// Missing pairs have no history. Undo and expired deferrals retain their keys
+// so the day editor can distinguish an unchanged day from a concurrent edit.
+func (s *Store) Daily(ctx context.Context, dates []string) (map[string]map[string]Action, error) {
+	result := make(map[string]map[string]Action)
+	if len(dates) == 0 {
+		return result, nil
+	}
+	days := make([]time.Time, 0, len(dates))
+	for _, date := range dates {
+		day, ok := parseDate(date)
+		if !ok {
+			return nil, ErrInvalid
+		}
+		days = append(days, day)
+	}
+	rows, err := s.pool.Query(ctx, latestDaily, days)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var day time.Time
+		var a Action
+		if err := rows.Scan(&day, &a.Kind, &a.Key, &a.ID, &a.Revision, &a.Op, &a.Value, &a.Target, &a.Deferred); err != nil {
+			return nil, err
+		}
+		a.Date = day.Format(dateLayout)
+		if result[a.Date] == nil {
+			result[a.Date] = make(map[string]Action)
+		}
+		result[a.Date][a.Kind] = a
+	}
+	return result, rows.Err()
 }

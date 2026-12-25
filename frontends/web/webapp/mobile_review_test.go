@@ -20,8 +20,21 @@ import (
 type testReviewStore struct {
 	seen   map[string]diaryreview.Action
 	hidden map[string]bool
+	daily  map[string]map[string]diaryreview.Action
 }
 
+func newTestReviewStore() testReviewStore {
+	return testReviewStore{map[string]diaryreview.Action{}, map[string]bool{}, map[string]map[string]diaryreview.Action{}}
+}
+func (s testReviewStore) Daily(_ context.Context, _ []string) (map[string]map[string]diaryreview.Action, error) {
+	return s.daily, nil
+}
+func (s testReviewStore) EditDay(ctx context.Context, a diaryreview.Action, expected string) error {
+	if s.daily[a.Date][a.Kind].Key != expected {
+		return diaryreview.ErrConflict
+	}
+	return s.Apply(ctx, a)
+}
 func (s testReviewStore) Blocked(context.Context, []string) (map[string]bool, error) {
 	return s.hidden, nil
 }
@@ -34,7 +47,15 @@ func (s testReviewStore) Replay(_ context.Context, a diaryreview.Action) (bool, 
 }
 func (s testReviewStore) Apply(_ context.Context, a diaryreview.Action) error {
 	s.seen[a.Key] = a
-	s.hidden[a.ID] = a.Op != "undo"
+	if a.Kind == "" {
+		s.hidden[a.ID] = a.Op != "undo"
+	} else {
+		if s.daily[a.Date] == nil {
+			s.daily[a.Date] = map[string]diaryreview.Action{}
+		}
+		a.Deferred = a.Op == "later"
+		s.daily[a.Date][a.Kind] = a
+	}
 	return nil
 }
 
@@ -47,13 +68,13 @@ func TestReviewMobile(t *testing.T) {
 		core.content += fmt.Sprintf("%s номер %03d.\n\n", prose, i)
 	}
 	core.content += "#idea " + prose
-	store := testReviewStore{map[string]diaryreview.Action{}, map[string]bool{}}
+	store := newTestReviewStore()
 	a.Core = core
 	a.Review = store
 	router := a.NewMobileRouter()
 	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
 	const path = "/mobile/v1/review/"
-	for _, endpoint := range []string{"cards", "action"} {
+	for _, endpoint := range []string{"cards", "action", "day", "progress"} {
 		method := http.MethodGet
 		if endpoint == "action" {
 			method = http.MethodPost
@@ -153,7 +174,7 @@ func TestReviewDayKindsAndLegacyQueue(t *testing.T) {
 	core.existingDates = []string{"30-Dec-2025", "01-Jan-2026"}
 	core.content = "С Ириной на работе обсуждали, как завтра попасть в зал. Ещё вспомнили кафе «Волна»."
 	core.dirs["Tags/People"] = []clients.DirEntry{{Name: "Ирина А.md"}, {Name: "Ирина Б.md"}, {Name: "Ирина В.txt"}, {Name: "Ирина Г.md", IsDir: true}}
-	store := testReviewStore{map[string]diaryreview.Action{}, map[string]bool{}}
+	store := newTestReviewStore()
 	a.Core = core
 	a.Review = store
 	router := a.NewMobileRouter()
@@ -212,12 +233,13 @@ func TestReviewDayKindsAndLegacyQueue(t *testing.T) {
 	send(act, 200)
 	place.Key = uuid.NewString()
 	send(place, 409)
-	refreshed := get("kinds=people").Cards
+	require.Empty(t, get("kinds=people").Cards)
+	refreshed := get("kinds=places").Cards
 	require.Len(t, refreshed, 1)
-	require.NotEqual(t, p.ID, refreshed[0].ID)
+	require.NotEqual(t, m.ID, refreshed[0].ID)
 	core.content = "#idea Быть дома"
 	require.Empty(t, get("").Cards)
-	require.Len(t, get("kinds=all").Cards, 2)
+	require.Len(t, get("kinds=all").Cards, 1)
 	core.content = " \n"
 	require.Empty(t, get("kinds=all").Cards)
 	require.Equal(t, "original", core.revision)

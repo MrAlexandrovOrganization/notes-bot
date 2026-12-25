@@ -43,14 +43,23 @@ func nameForms(first string) []string {
 	return forms
 }
 
-func IndexPeople(names []string) PeopleIndex {
-	idx := make(PeopleIndex)
+// Directory filters card names using the same rules as manual answers.
+func Directory(names []string) []string {
+	result := make([]string, 0, len(names))
 	for _, name := range names {
 		name = norm.NFC.String(strings.TrimSpace(name))
-		fields := strings.Fields(name)
-		if len(fields) == 0 || utf8.RuneCountInString(name) > 120 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-			continue
+		if name != "" && utf8.RuneCountInString(name) <= 120 && strings.IndexFunc(name, unicode.IsControl) < 0 {
+			result = append(result, name)
 		}
+	}
+	slices.Sort(result)
+	return slices.Compact(result)
+}
+
+func IndexPeople(names []string) PeopleIndex {
+	idx := make(PeopleIndex)
+	for _, name := range Directory(names) {
+		fields := strings.Fields(name)
 		for _, form := range nameForms(fold(fields[0])) {
 			idx[form] = append(idx[form], name)
 		}

@@ -20,6 +20,8 @@ import (
 )
 
 type diaryReviewStore interface {
+	Daily(context.Context, []string) (map[string]map[string]diaryreview.Action, error)
+	EditDay(context.Context, diaryreview.Action, string) error
 	Blocked(context.Context, []string) (map[string]bool, error)
 	Replay(context.Context, diaryreview.Action) (bool, error)
 	Apply(context.Context, diaryreview.Action) error
@@ -70,7 +72,7 @@ type reviewSelection struct {
 	people diarytext.PeopleIndex
 }
 
-func (a *App) reviewPeople(ctx context.Context) diarytext.PeopleIndex {
+func (a *App) reviewDirectory(ctx context.Context) []string {
 	// Missing directory or unavailable suggestions must not prevent manual entry.
 	entries, err := a.Core.ListDirectory(ctx, "Tags/People")
 	if err != nil {
@@ -82,47 +84,58 @@ func (a *App) reviewPeople(ctx context.Context) diarytext.PeopleIndex {
 			names = append(names, strings.TrimSuffix(entry.Name, ".md"))
 		}
 	}
-	return diarytext.IndexPeople(names)
+	return diarytext.Directory(names)
 }
 
-func (a *App) reviewDay(ctx context.Context, date string, selection reviewSelection) ([]reviewCard, error) {
+func (a *App) reviewContent(ctx context.Context, date string) (string, error) {
 	core, ok := a.Core.(clients.NoteEditService)
 	if !ok {
-		return nil, errors.New("note editor unavailable")
+		return "", errors.New("note editor unavailable")
 	}
 	note, err := core.ReadNoteEdit(ctx, &pb.NoteEditTarget{Target: &pb.NoteEditTarget_Date{Date: date}})
 	if status.Code(err) == codes.NotFound || status.Code(err) == codes.FailedPrecondition {
-		return nil, nil
+		return "", nil
 	}
+	if err != nil {
+		return "", err
+	}
+	if note == nil || len(note.Content) > 512<<10 || strings.HasPrefix(note.Revision, "missing:") {
+		return "", nil
+	}
+	return note.Content, nil
+}
+
+func dailyCardID(kind, date, revision string) string {
+	return diarytext.Digest(kind + "\x00" + date + "\x00" + revision)
+}
+
+func (a *App) reviewDay(ctx context.Context, date string, selection reviewSelection) ([]reviewCard, error) {
+	content, err := a.reviewContent(ctx, date)
 	if err != nil {
 		return nil, err
 	}
-	if note == nil || len(note.Content) > 512<<10 || strings.HasPrefix(note.Revision, "missing:") {
-		return nil, nil
-	}
-	revision := diarytext.Digest(note.Content)
+	revision := diarytext.Digest(content)
 	var cards []reviewCard
 	if selection.kinds == reviewAll || selection.kinds == reviewTags || selection.kinds == "" {
-		for _, p := range diarytext.Paragraphs(note.Content) {
+		for _, p := range diarytext.Paragraphs(content) {
 			cards = append(cards, reviewCard{ID: diarytext.Digest(date + "\x00" + p.Text), Date: date, Revision: revision, Excerpt: p.Text})
 		}
 	}
-	// Whole-day answers belong to a specific source revision. An edited day
-	// may need another review even when the displayed excerpt has not changed.
-	if strings.TrimSpace(note.Content) != "" {
+	// The ID pins the source shown to the user. Saved answers follow the date.
+	if strings.TrimSpace(content) != "" {
 		for _, kind := range []string{diaryreview.KindPeople, diaryreview.KindPlaces} {
 			if selection.kinds != reviewAll && selection.kinds != kind {
 				continue
 			}
 			var hints diarytext.Hints
 			if kind == diaryreview.KindPeople {
-				hints = selection.people.People(note.Content)
+				hints = selection.people.People(content)
 			} else {
-				hints = selection.people.Places(note.Content)
+				hints = selection.people.Places(content)
 			}
 			cards = append(cards, reviewCard{
-				ID: diarytext.Digest(kind + "\x00" + date + "\x00" + revision), Date: date, Revision: revision,
-				Excerpt: diarytext.Excerpt(note.Content, hints.Focus), Kind: kind, Options: hints.Values,
+				ID: dailyCardID(kind, date, revision), Date: date, Revision: revision,
+				Excerpt: diarytext.Excerpt(content, hints.Focus), Kind: kind, Options: hints.Values,
 			})
 		}
 	}
@@ -130,8 +143,8 @@ func (a *App) reviewDay(ctx context.Context, date string, selection reviewSelect
 }
 
 func completedDay(date string, today time.Time) bool {
-	d, err := time.Parse(reviewDate, date)
-	return err == nil && d.Format(reviewDate) == date && d.Before(today)
+	d, ok := parseReviewDate(date)
+	return ok && d.Before(today)
 }
 
 func (a *App) reviewToday(ctx context.Context) (time.Time, error) {
@@ -167,12 +180,22 @@ func (a *App) reviewBatch(ctx context.Context, cursor reviewCursor, limit int, k
 	}
 	slices.Sort(ranks)
 	selection := reviewSelection{kinds: kinds}
-	if len(ranks) > 0 && (kinds == reviewAll || kinds == diaryreview.KindPeople || kinds == diaryreview.KindPlaces) {
-		selection.people = a.reviewPeople(ctx)
+	const batchSize = 12
+	var daily map[string]map[string]diaryreview.Action
+	if len(ranks) > 0 && kinds != reviewTags && kinds != "" {
+		selection.people = diarytext.IndexPeople(a.reviewDirectory(ctx))
+		var batch []string
+		for _, rank := range ranks[:min(batchSize, len(ranks))] {
+			batch = append(batch, byRank[rank])
+		}
+		daily, err = a.Review.Daily(ctx, batch)
+		if err != nil {
+			return page, err
+		}
 	}
 	// Bound the number of Core reads per page, including empty or fully tagged dates.
 	for i, rank := range ranks {
-		if i == 12 {
+		if i == batchSize {
 			page.More = true
 			page.Cursor = cursor.seed + ":" + ranks[i-1] + ":"
 			return page, nil
@@ -187,7 +210,9 @@ func (a *App) reviewBatch(ctx context.Context, cursor reviewCursor, limit int, k
 		ids := make([]string, 0, len(cards))
 		order := make(map[string]string, len(cards))
 		for _, c := range cards {
-			ids = append(ids, c.ID)
+			if c.Kind == "" {
+				ids = append(ids, c.ID)
+			}
 			order[c.ID] = diarytext.Digest(cursor.seed + c.ID)
 		}
 		blocked, err := a.Review.Blocked(ctx, ids)
@@ -197,6 +222,9 @@ func (a *App) reviewBatch(ctx context.Context, cursor reviewCursor, limit int, k
 		slices.SortFunc(cards, func(x, y reviewCard) int { return strings.Compare(order[x.ID], order[y.ID]) })
 		for j, c := range cards {
 			if rank == cursor.day && order[c.ID] <= cursor.paragraph || blocked[c.ID] {
+				continue
+			}
+			if decision := daily[c.Date][c.Kind]; decision.Op == "answer" || decision.Deferred {
 				continue
 			}
 			page.Cards = append(page.Cards, c)
@@ -290,7 +318,10 @@ func (a *App) mobileReviewAction(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	err := a.applyReview(ctx, action)
+	reviewResult(w, a.applyReview(ctx, action))
+}
+
+func reviewResult(w http.ResponseWriter, err error) {
 	switch {
 	case err == nil:
 		mobileJSON(w, 200, map[string]bool{"stored": true})

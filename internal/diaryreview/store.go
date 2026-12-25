@@ -31,6 +31,8 @@ var (
 	apply string
 	//go:embed sql/blocked.sql
 	blocked string
+	//go:embed sql/daily.sql
+	latestDaily string
 
 	ErrInvalid  = errors.New("invalid diary review action")
 	ErrConflict = errors.New("diary review decision changed")
@@ -86,6 +88,7 @@ type Action struct {
 	Op       string `json:"op"`
 	Value    string `json:"value"`
 	Target   string `json:"target"`
+	Deferred bool   `json:"-"` // Set by Daily while a later action is active.
 }
 
 const (
@@ -99,9 +102,13 @@ func validKey(key string) bool {
 	return err == nil && id != uuid.Nil && id.String() == key
 }
 
+func parseDate(date string) (time.Time, bool) {
+	day, err := time.Parse(dateLayout, date)
+	return day, err == nil && day.Year() != 0 && day.Format(dateLayout) == date
+}
+
 func Validate(a Action) error {
-	day, err := time.Parse(dateLayout, a.Date)
-	if err != nil || day.Year() == 0 || day.Format(dateLayout) != a.Date || !validKey(a.Key) || !hash.MatchString(a.ID) || !hash.MatchString(a.Revision) {
+	if _, ok := parseDate(a.Date); !ok || !validKey(a.Key) || !hash.MatchString(a.ID) || !hash.MatchString(a.Revision) {
 		return ErrInvalid
 	}
 	if a.Kind != "" && a.Kind != KindPeople && a.Kind != KindPlaces {
@@ -137,7 +144,7 @@ func Validate(a Action) error {
 }
 
 func (a Action) args() []any {
-	day, _ := time.Parse(dateLayout, a.Date) // Validated before any query.
+	day, _ := parseDate(a.Date) // Validated before any query.
 	return []any{a.Key, a.ID, day, a.Revision, a.Op, a.Value, a.Target, a.Kind}
 }
 
@@ -162,15 +169,36 @@ func (s *Store) Replay(ctx context.Context, a Action) (bool, error) {
 }
 
 func (s *Store) Apply(ctx context.Context, a Action) error {
+	return s.record(ctx, a, nil)
+}
+
+// EditDay replaces a daily answer only if expected is the latest action key.
+// An empty expected means there is no history, even an undo counts as history.
+// To clear a decision, undo its original card and revision.
+func (s *Store) EditDay(ctx context.Context, a Action, expected string) error {
+	if a.Kind == "" || a.Op != "answer" && a.Op != "undo" || expected != "" && !validKey(expected) {
+		return ErrInvalid
+	}
+	if a.Op == "undo" && a.Target != expected {
+		return ErrInvalid
+	}
+	return s.record(ctx, a, &expected)
+}
+
+func (s *Store) record(ctx context.Context, a Action, expected *string) error {
 	if err := Validate(a); err != nil {
 		return err
 	}
 	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		// A separate statement sees commits made while this transaction waited.
-		if _, err := tx.Exec(ctx, lock, a.ID); err != nil {
+		key := a.ID
+		if a.Kind != "" {
+			key = a.Date + ":" + a.Kind
+		}
+		if _, err := tx.Exec(ctx, lock, key); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, apply, a.args()...)
+		tag, err := tx.Exec(ctx, apply, append(a.args(), expected)...)
 		if err != nil || tag.RowsAffected() == 1 {
 			return err
 		}
