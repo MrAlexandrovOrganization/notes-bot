@@ -97,7 +97,8 @@ def pull(config):
                        "-o", "KexAlgorithms=curve25519-sha256", "-o", "ServerAliveInterval=15",
                        "-o", "ServerAliveCountMax=3", config["user"] + "@" + config["host"], "notes-search-backup"]
             with partial.open("wb") as output:
-                common.run(command, output=output, timeout=900)
+                # Includes WSL dump preparation and transfer. Leave systemd time for validation.
+                common.run(command, output=output, timeout=3000)
             manifest = validate(partial)
             target = root / name
             partial.rename(target)

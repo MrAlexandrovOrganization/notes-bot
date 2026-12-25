@@ -109,6 +109,24 @@ backups. The verify operation restores into an isolated temporary database with
 no network and deletes only that fixture. Schedule this independently of Core
 backups, and verify an initial restore before leaving the migration.
 
+On ASUS, the SSH pull allows 50 minutes for WSL to prepare and send a dump.
+A 203 MB archive at 90 KiB/s takes about 37 minutes to transfer. Install the
+following drop-in alongside the updated pull script. It gives the service five
+more minutes to validate and publish the archive. Keep the existing hourly
+timer and five-minute retry delay. The lock prevents concurrent pulls, and a
+failed transfer leaves the previous archive and `latest.json` in place.
+
+```sh
+sudo install -Dm0644 ops/backup/notes-search-backup.service.d/timeout.conf \
+    /etc/systemd/system/notes-search-backup.service.d/timeout.conf
+sudo systemctl daemon-reload
+systemctl show notes-search-backup.service -p TimeoutStartUSec -p RestartUSec
+```
+
+Confirm the effective timeouts are `55min` and `5min`. After the next pull,
+check the service result and the new `latest.json` timestamp. The separate
+restore verification service keeps its own timeout.
+
 Search manifests include a portable image fingerprint over architecture,
 filesystem layers and non-default runtime configuration. It normalizes the
 empty/default fields which Docker's classic and containerd stores report
