@@ -138,6 +138,13 @@ func TestMobilePersonRoundTrip(t *testing.T) {
 	require.Equal(t, []string{"Ирина Б"}, get(d1.Date).People.Values)
 	require.Equal(t, []string{"Ирина Б", "Петя"}, get(d2.Date).People.Values)
 	require.Contains(t, get(d1.Date).People.Options, "Ирина Б")
+	archive := mobileRequest(router, "GET", path+"progress?review=1", token, "")
+	require.Equal(t, 200, archive.Code)
+	var page reviewProgressPage
+	require.NoError(t, json.Unmarshal(archive.Body.Bytes(), &page))
+	require.Len(t, page.Reviews, 2)
+	require.Equal(t, []string{"Ирина Б", "Петя"}, page.Reviews[0].People.Values)
+	require.Equal(t, []string{"Ирина Б"}, page.Reviews[1].People.Values)
 	edit.Key, edit.Value = uuid.NewString(), new(`["Конфликт"]`)
 	post("day", edit, 409)
 	require.NoFileExists(t, filepath.Join(vault, "Tags/People/Конфликт.md"))

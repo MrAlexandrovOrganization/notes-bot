@@ -235,8 +235,18 @@ func (a *App) mobileDay(w http.ResponseWriter, r *http.Request) {
 		mobileFailure(w, err)
 		return
 	}
-	mobileJSON(w, http.StatusOK, map[string]any{"date": date, "content": content,
-		"images": noteimage.Parse(content), "tasks": tasks, "rating": rating, "has_rating": hasRating})
+	page := map[string]any{"date": date, "content": content,
+		"images": noteimage.Parse(content), "tasks": tasks, "rating": rating, "has_rating": hasRating}
+	if a.Review != nil && r.URL.Query().Get("review") == "1" {
+		// The rendered day and the editable diary section have different
+		// contents. Only the latter can supply a revision for an offline edit.
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if review, err := a.loadDayReview(ctx, date); err == nil && ctx.Err() == nil {
+			page["review"] = review
+		}
+	}
+	mobileJSON(w, http.StatusOK, page)
 }
 
 func (a *App) mobileDirectory(w http.ResponseWriter, r *http.Request) {

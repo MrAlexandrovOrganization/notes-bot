@@ -17,7 +17,7 @@ type dayAnswer struct {
 	State   string   `json:"state"`
 	Key     string   `json:"key"`
 	Values  []string `json:"values"`
-	Options []string `json:"options"`
+	Options []string `json:"options,omitzero"`
 }
 
 type dayReview struct {
@@ -25,7 +25,7 @@ type dayReview struct {
 	Revision  string    `json:"revision"`
 	People    dayAnswer `json:"people"`
 	Places    dayAnswer `json:"places"`
-	Directory []string  `json:"directory"`
+	Directory []string  `json:"directory,omitzero"`
 }
 
 func answerState(action diaryreview.Action) string {
@@ -41,8 +41,8 @@ func answerState(action diaryreview.Action) string {
 	}
 }
 
-func dayField(action diaryreview.Action, hints diarytext.Hints) (dayAnswer, error) {
-	field := dayAnswer{State: answerState(action), Key: action.Key, Values: []string{}, Options: append([]string{}, hints.Values...)}
+func dayField(action diaryreview.Action) (dayAnswer, error) {
+	field := dayAnswer{State: answerState(action), Key: action.Key, Values: []string{}}
 	if field.State == "selected" {
 		if err := json.Unmarshal([]byte(action.Value), &field.Values); err != nil {
 			return dayAnswer{}, err
@@ -72,6 +72,21 @@ func (a *App) editableDay(ctx context.Context, date string) (string, error) {
 	return a.reviewContent(ctx, date)
 }
 
+// dayMarks is the compact, editable snapshot shared by both day endpoints
+// and archive pages. Options and the directory are only for a full day.
+func dayMarks(date, revision string, actions map[string]diaryreview.Action, catalog diaryreview.People) (dayReview, error) {
+	people, err := dayField(actions[diaryreview.KindPeople])
+	if err != nil {
+		return dayReview{}, err
+	}
+	people.Values = catalog.Display(people.Key, people.Values)
+	places, err := dayField(actions[diaryreview.KindPlaces])
+	if err != nil {
+		return dayReview{}, err
+	}
+	return dayReview{Date: date, Revision: revision, People: people, Places: places}, nil
+}
+
 func (a *App) loadDayReview(ctx context.Context, date string) (dayReview, error) {
 	content, err := a.editableDay(ctx, date)
 	if err != nil {
@@ -82,24 +97,21 @@ func (a *App) loadDayReview(ctx context.Context, date string) (dayReview, error)
 		return dayReview{}, err
 	}
 	catalog := a.dayPeople(ctx)
-	directory := append([]string{}, catalog.Names...)
+	day, err := dayMarks(date, diarytext.Digest(content), daily[date], catalog)
+	if err != nil {
+		return dayReview{}, err
+	}
+	day.Directory = append([]string{}, catalog.Names...)
 	index := peopleIndex(catalog)
-	people, err := dayField(daily[date][diaryreview.KindPeople], index.People(content))
-	if err != nil {
-		return dayReview{}, err
-	}
-	people.Values = catalog.Display(people.Key, people.Values)
-	places, err := dayField(daily[date][diaryreview.KindPlaces], index.Places(content))
-	if err != nil {
-		return dayReview{}, err
-	}
+	day.People.Options = append([]string{}, index.People(content).Values...)
+	day.Places.Options = append([]string{}, index.Places(content).Values...)
 	// Suggestions are optional. A slow history lookup must not block editing.
 	historyCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	if history, err := a.Review.PlaceHistory(historyCtx, date); err == nil {
-		places.Options = diarytext.RankPlaces(content, places.Options, history)
+		day.Places.Options = diarytext.RankPlaces(content, day.Places.Options, history)
 	}
-	return dayReview{Date: date, Revision: diarytext.Digest(content), Directory: directory, People: people, Places: places}, nil
+	return day, nil
 }
 
 func (a *App) mobileReviewDay(w http.ResponseWriter, r *http.Request) {
@@ -187,16 +199,17 @@ type dayProgress struct {
 }
 
 type reviewProgressPage struct {
-	Days   []dayProgress `json:"days"`
-	More   bool          `json:"more"`
-	Cursor string        `json:"cursor"`
+	Days    []dayProgress `json:"days"`
+	Reviews []dayReview   `json:"reviews,omitzero"`
+	More    bool          `json:"more"`
+	Cursor  string        `json:"cursor"`
 }
 
 const progressBatchSize = 48
 
 // Match the queue's source and eligibility, including legacy and task-only
-// files. Bound Core fan-out and never return diary text or names in progress.
-func (a *App) reviewProgress(ctx context.Context, cursor string) (reviewProgressPage, error) {
+// files. Never return diary text. Only include names on explicit opt-in.
+func (a *App) reviewProgress(ctx context.Context, cursor string, includeMarks bool) (reviewProgressPage, error) {
 	page := reviewProgressPage{Days: []dayProgress{}}
 	before, err := a.reviewToday(ctx)
 	if err != nil {
@@ -227,13 +240,17 @@ func (a *App) reviewProgress(ctx context.Context, cursor string) (reviewProgress
 	}
 	group, readCtx := errgroup.WithContext(ctx)
 	group.SetLimit(4)
-	valid := make([]string, len(days))
+	datesRead := make([]string, len(days))
+	revisions := make([]string, len(days))
 	for i, d := range days {
 		group.Go(func() error {
 			date := d.Format(reviewDate)
 			content, err := a.reviewContent(readCtx, date)
 			if err == nil && strings.TrimSpace(content) != "" {
-				valid[i] = date
+				datesRead[i] = date
+				if includeMarks {
+					revisions[i] = diarytext.Digest(content)
+				}
 			}
 			return err
 		})
@@ -241,13 +258,40 @@ func (a *App) reviewProgress(ctx context.Context, cursor string) (reviewProgress
 	if err := group.Wait(); err != nil {
 		return page, err
 	}
-	valid = slices.DeleteFunc(valid, func(s string) bool { return s == "" })
+	valid := make([]string, 0, len(days))
+	for _, date := range datesRead {
+		if date != "" {
+			valid = append(valid, date)
+		}
+	}
 	daily, err := a.Review.Daily(ctx, valid)
 	if err != nil {
 		return page, err
 	}
-	for _, date := range valid {
+	var catalog diaryreview.People
+	if includeMarks {
+		page.Reviews = make([]dayReview, 0, len(valid))
+		// One directory snapshot suffices for all affected days. Empty
+		// pages and days without names don't need a directory scan.
+		for _, date := range valid {
+			if answerState(daily[date][diaryreview.KindPeople]) == "selected" {
+				catalog, _ = a.syncPeople(ctx, nil, false)
+				break
+			}
+		}
+	}
+	for i, date := range datesRead {
+		if date == "" {
+			continue
+		}
 		actions := daily[date]
+		if includeMarks {
+			marks, err := dayMarks(date, revisions[i], actions, catalog)
+			if err != nil {
+				return page, err
+			}
+			page.Reviews = append(page.Reviews, marks)
+		}
 		page.Days = append(page.Days, dayProgress{Date: date, People: answerState(actions[diaryreview.KindPeople]), Places: answerState(actions[diaryreview.KindPlaces])})
 	}
 	return page, nil
@@ -260,7 +304,8 @@ func (a *App) mobileReviewProgress(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	page, err := a.reviewProgress(ctx, r.URL.Query().Get("cursor"))
+	query := r.URL.Query()
+	page, err := a.reviewProgress(ctx, query.Get("cursor"), query.Get("review") == "1")
 	if err != nil {
 		reviewResult(w, err)
 		return

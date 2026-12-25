@@ -3,6 +3,7 @@ package webapp
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -183,4 +184,120 @@ func TestDayPlaceOptions(t *testing.T) {
 	s.err = context.DeadlineExceeded
 	a.Review = s
 	require.Equal(t, []string{"Аксиоме", "Волна"}, get().Places.Options)
+}
+
+func TestDayWithInlineReview(t *testing.T) {
+	a := testApp(t)
+	const date = "30-Dec-2025"
+	core := &noteEditingCore{fakeCore: newFakeCore(), revision: "original", content: "С Ириной в Аксиоме."}
+	core.notes[date] = "rendered note"
+	core.dirs["Tags/People"] = []clients.DirEntry{{Name: "Ирина А.md"}}
+	store := reviewWithHistory{testReviewStore: newTestReviewStore(), history: []diarytext.PlaceStat{{Label: "Аксиом", Visits: 3}}}
+	store.daily[date] = map[string]diaryreview.Action{"people": {Key: "saved", Op: "answer", Value: `["Ирина А"]`}}
+	a.Core, a.Review = core, store
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	const day = "/mobile/v1/day?date=" + date
+	get := func(path string) map[string]json.RawMessage {
+		t.Helper()
+		res := mobileRequest(router, "GET", path, token, "")
+		require.Equal(t, 200, res.Code)
+		require.Equal(t, "no-store", res.Header().Get("Cache-Control"))
+		var page map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &page))
+		require.JSONEq(t, `"rendered note"`, string(page["content"]))
+		return page
+	}
+	require.NotContains(t, get(day), "review")
+	require.NotContains(t, get(day+"&review=0"), "review")
+	require.Nil(t, core.last)
+	inline := get(day + "&review=1")
+	standalone := mobileRequest(router, "GET", "/mobile/v1/review/day?date="+date, token, "")
+	require.JSONEq(t, standalone.Body.String(), string(inline["review"]))
+	var review dayReview
+	require.NoError(t, json.Unmarshal(inline["review"], &review))
+	require.Equal(t, diarytext.Digest(core.content), review.Revision)
+	require.Equal(t, []string{"Ирина А"}, review.Directory)
+	require.Equal(t, "saved", review.People.Key)
+	require.Equal(t, []string{"Аксиом"}, review.Places.Options)
+	// A failed review read or a disabled review store still leaves the note usable.
+	store.daily[date]["people"] = diaryreview.Action{Op: "answer", Value: "malformed"}
+	require.NotContains(t, get(day+"&review=1"), "review")
+	a.Review = nil
+	require.NotContains(t, get(day+"&review=1"), "review")
+}
+
+type progressMarksStore struct {
+	testReviewStore
+	reads, scans int
+}
+
+func (s *progressMarksStore) Daily(ctx context.Context, dates []string) (map[string]map[string]diaryreview.Action, error) {
+	s.reads++
+	return s.testReviewStore.Daily(ctx, dates)
+}
+func (s *progressMarksStore) SyncPeople(_ context.Context, _ diaryreview.PersonVault, _ []diaryreview.PersonLink, create bool) (diaryreview.People, error) {
+	if create {
+		panic("a read must never create a file")
+	}
+	s.scans++
+	return diaryreview.People{Names: []string{"private directory"}}, nil
+}
+func (s *progressMarksStore) QueueGalleryPeople(context.Context, string, int) error {
+	panic("unexpected gallery write")
+}
+
+type progressVault struct {
+	*progressCore
+	diaryreview.PersonVault
+	reads atomic.Int32
+}
+
+func (c *progressVault) ReadNoteEdit(ctx context.Context, target *pb.NoteEditTarget) (*pb.ReadMarkdownResponse, error) {
+	c.reads.Add(1)
+	return c.progressCore.ReadNoteEdit(ctx, target)
+}
+
+func TestProgressInlineMarks(t *testing.T) {
+	a := testApp(t)
+	const d1, d2 = "31-Dec-2025", "29-Dec-2025"
+	core := &progressVault{progressCore: &progressCore{&noteEditingCore{fakeCore: newFakeCore()}, map[string]string{d1: "private first", d2: "private last"}}}
+	core.existingDates = []string{d2, "30-Dec-2025", d1}
+	s := &progressMarksStore{testReviewStore: newTestReviewStore()}
+	for _, day := range []string{d1, d2} {
+		s.daily[day] = map[string]diaryreview.Action{"people": {Key: day, Op: "answer", Value: `["Ира"]`}}
+	}
+	s.daily[d2]["places"] = diaryreview.Action{Key: "place", Op: "answer", Value: `["Кафе"]`}
+	a.Core, a.Review = core, s
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	const path = "/mobile/v1/review/progress"
+	get := func(query string) reviewProgressPage {
+		t.Helper()
+		res := mobileRequest(router, "GET", path+query, token, "")
+		require.Equal(t, 200, res.Code)
+		for _, key := range []string{"private", "directory", "options", "excerpt"} {
+			require.NotContains(t, res.Body.String(), key)
+		}
+		var page reviewProgressPage
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &page))
+		return page
+	}
+	page := get("?review=1")
+	require.Equal(t, int32(3), core.reads.Load())
+	require.Equal(t, 1, s.reads)
+	require.Equal(t, 1, s.scans)
+	require.Len(t, page.Reviews, 2)
+	for i, day := range page.Reviews {
+		require.Equal(t, page.Days[i].Date, day.Date)
+		require.Equal(t, diarytext.Digest(core.content[day.Date]), day.Revision)
+		require.Equal(t, day.Date, day.People.Key)
+		require.Equal(t, []string{"Ира"}, day.People.Values)
+	}
+	require.Equal(t, []string{}, page.Reviews[0].Places.Values)
+	require.Equal(t, []string{"Кафе"}, page.Reviews[1].Places.Values)
+	require.Equal(t, "place", page.Reviews[1].Places.Key)
+	require.Nil(t, get("").Reviews)
+	require.Equal(t, []dayReview{}, get("?review=1&cursor="+d2).Reviews)
+	require.Equal(t, 1, s.scans)
 }
