@@ -180,6 +180,13 @@ func main() {
 		if err != nil {
 			logger.Fatal("invalid mobile gallery configuration")
 		}
+		peopleCtx, stopPeople := context.WithCancel(ctx)
+		peopleDone := make(chan struct{})
+		go func() {
+			defer close(peopleDone)
+			app.RunPeople(peopleCtx)
+		}()
+		defer func() { stopPeople(); <-peopleDone }()
 		router = app.NewMobileRouter()
 	} else {
 		app.Finance = finance.New("/var/lib/notes-finance")

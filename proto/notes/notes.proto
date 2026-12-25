@@ -31,6 +31,10 @@ service NotesService {
   rpc AppendToNote(AppendRequest) returns (SuccessResponse);
   rpc AppendToNoteByPath(AppendByPathRequest) returns (SuccessResponse);
   rpc ListDirectory(ListDirectoryRequest) returns (ListDirectoryResponse);
+  // Directory metadata only. Never return private card bodies to review callers.
+  rpc ListPersonCards(google.protobuf.Empty) returns (ListPersonCardsResponse);
+  // Create only. A concurrent external edit must never be replaced.
+  rpc CreatePersonCard(CreatePersonCardRequest) returns (google.protobuf.Empty);
   rpc GetNoteByPath(GetNoteByPathRequest) returns (NoteResponse);
   // For trusted services that edit Markdown while preserving its metadata.
   rpc ReadNoteImage(ReadNoteImageRequest) returns (ReadNoteImageResponse);
@@ -201,6 +205,24 @@ message AppendByPathRequest {
 
 message SuccessResponse {
   bool success = 1;
+}
+
+message PersonCard {
+  string name = 1;
+  string id = 2;
+  // Empty for blank or template-only cards without distinguishing content.
+  string revision = 3;
+  repeated string aliases = 4;
+}
+
+message ListPersonCardsResponse {
+  repeated PersonCard cards = 1;
+}
+
+message CreatePersonCardRequest {
+  string name = 1;
+  string date = 2;
+  string id = 3;
 }
 
 message ListDirectoryRequest {

@@ -107,6 +107,9 @@ func (a *App) galleryAction(w http.ResponseWriter, r *http.Request) error {
 	if err := a.Gallery.Apply(r.Context(), action); err != nil {
 		return err
 	}
+	if err := a.afterGallery(r.Context(), action); err != nil {
+		return err
+	}
 	mobileJSON(w, 200, map[string]bool{"stored": true})
 	return nil
 }

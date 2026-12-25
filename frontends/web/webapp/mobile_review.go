@@ -184,7 +184,7 @@ func (a *App) reviewBatch(ctx context.Context, cursor reviewCursor, limit int, k
 	const batchSize = 12
 	var daily map[string]map[string]diaryreview.Action
 	if len(ranks) > 0 && kinds != reviewTags && kinds != "" {
-		selection.people = diarytext.IndexPeople(a.reviewDirectory(ctx))
+		selection.people = peopleIndex(a.dayPeople(ctx))
 		var batch []string
 		for _, rank := range ranks[:min(batchSize, len(ranks))] {
 			batch = append(batch, byRank[rank])
@@ -305,7 +305,7 @@ func (a *App) applyReview(ctx context.Context, action diaryreview.Action) error 
 			return diaryreview.ErrConflict
 		}
 	}
-	return a.Review.Apply(ctx, action)
+	return a.afterDiary(ctx, action, a.Review.Apply(ctx, action))
 }
 
 func (a *App) mobileReviewAction(w http.ResponseWriter, r *http.Request) {

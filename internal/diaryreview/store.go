@@ -61,19 +61,35 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 		switch {
 		case base == 1 && extension == 0:
-			_, err := tx.Exec(ctx, daily)
-			return err
+			if _, err := tx.Exec(ctx, daily); err != nil {
+				return err
+			}
 		case base == 1 && extension == 2:
-			return nil
 		default:
 			return errSchema
 		}
+		var v int
+		if err := tx.QueryRow(ctx, peopleVersion).Scan(&v); err != nil {
+			return err
+		}
+		if v == 0 {
+			_, err := tx.Exec(ctx, peopleMigration)
+			return err
+		}
+		if v != 3 {
+			return errSchema
+		}
+		return nil
 	})
 }
 
 func (s *Store) CheckSchema(ctx context.Context) error {
 	var base, extension int
 	if err := s.pool.QueryRow(ctx, version).Scan(&base, &extension); err != nil || base != 1 || extension != 2 {
+		return errSchema
+	}
+	var v int
+	if err := s.pool.QueryRow(ctx, peopleVersion).Scan(&v); err != nil || v != 3 {
 		return errSchema
 	}
 	return nil
@@ -199,6 +215,10 @@ func (s *Store) record(ctx context.Context, a Action, expected *string) error {
 			return err
 		}
 		tag, err := tx.Exec(ctx, apply, append(a.args(), expected)...)
+		if err == nil && tag.RowsAffected() == 1 && a.Kind == KindPeople && a.Op == "answer" && a.Value != "unknown" && a.Value != "none" {
+			day, _ := parseDate(a.Date)
+			_, err = tx.Exec(ctx, peopleEnqueue, a.Key, day, a.Value)
+		}
 		if err != nil || tag.RowsAffected() == 1 {
 			return err
 		}

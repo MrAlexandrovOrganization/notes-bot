@@ -81,12 +81,14 @@ func (a *App) loadDayReview(ctx context.Context, date string) (dayReview, error)
 	if err != nil {
 		return dayReview{}, err
 	}
-	directory := append([]string{}, a.reviewDirectory(ctx)...)
-	index := diarytext.IndexPeople(directory)
+	catalog := a.dayPeople(ctx)
+	directory := append([]string{}, catalog.Names...)
+	index := peopleIndex(catalog)
 	people, err := dayField(daily[date][diaryreview.KindPeople], index.People(content))
 	if err != nil {
 		return dayReview{}, err
 	}
+	people.Values = catalog.Display(people.Key, people.Values)
 	places, err := dayField(daily[date][diaryreview.KindPlaces], index.Places(content))
 	if err != nil {
 		return dayReview{}, err
@@ -161,7 +163,7 @@ func (a *App) editDayReview(ctx context.Context, req editDayRequest) error {
 	if diarytext.Digest(content) != req.Revision {
 		return diaryreview.ErrConflict
 	}
-	return a.Review.EditDay(ctx, action, req.Expected)
+	return a.afterDiary(ctx, action, a.Review.EditDay(ctx, action, req.Expected))
 }
 
 func (a *App) mobileEditReviewDay(w http.ResponseWriter, r *http.Request) {
