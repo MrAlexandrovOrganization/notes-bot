@@ -24,6 +24,7 @@ import (
 	"notes-bot/internal/health"
 	"notes-bot/internal/learning"
 	"notes-bot/internal/pomodoro"
+	"notes-bot/internal/stash"
 	"notes-bot/internal/telemetry"
 	automationpb "notes-bot/proto/automation/v1"
 	englishpb "notes-bot/proto/english/v1"
@@ -174,6 +175,10 @@ func main() {
 		readTimeout = 2 * time.Minute
 	}
 	if cfg.MobileOnly {
+		app.Stash, err = stash.New(os.Getenv("NOTES_STASH_URL"))
+		if err != nil {
+			logger.Fatal("invalid mobile stash configuration")
+		}
 		if password, enabled := os.LookupEnv("NOTES_HEALTH_APPLE_PASSWORD"); enabled {
 			store, err := health.Open(ctx, health.ComposeDatabase, "apple", password)
 			if err != nil {
@@ -201,7 +206,7 @@ func main() {
 	srv := &http.Server{
 		Addr: cfg.WebListenAddr,
 		Handler: otelhttp.NewHandler(router, "web", otelhttp.WithFilter(func(r *http.Request) bool {
-			return r.URL.Path != webapp.PlaceTilePath
+			return r.URL.Path != webapp.PlaceTilePath && !webapp.IsStashRequest(r)
 		})),
 		ReadHeaderTimeout: 15 * time.Second,
 		ReadTimeout:       readTimeout,

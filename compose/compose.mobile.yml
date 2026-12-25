@@ -13,6 +13,7 @@ services:
         required: false
     environment:
       WEB_MOBILE_ONLY: "true"
+      NOTES_STASH_URL: "${NOTES_STASH_URL-http://100.64.0.7:8080}"
       WEB_LISTEN_ADDR: ":8090"
       CORE_GRPC_HOST: core
       CORE_GRPC_PORT: "50051"

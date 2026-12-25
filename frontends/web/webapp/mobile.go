@@ -33,6 +33,7 @@ const mobileSessionPrefix = "android-"
 func (a *App) NewMobileRouter() http.Handler {
 	protected := http.NewServeMux()
 	a.registerAppUpdates(protected)
+	a.registerStash(protected)
 	protected.HandleFunc("GET /mobile/v1/learning", a.mobileLearning)
 	protected.HandleFunc("POST /mobile/v1/learning/import", a.mobileLearningImport)
 	protected.HandleFunc("POST /mobile/v1/learning/rate", a.mobileLearningRate)
