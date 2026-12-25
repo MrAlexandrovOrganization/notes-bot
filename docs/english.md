@@ -164,17 +164,15 @@ tailnet. HAProxy принимает подключения от узла Grafana
 проверки HAProxy. Иначе Tailscale может подставить адрес шлюза Docker, и
 HAProxy сбросит подключения к источникам «Английский» и «Дневник».
 
-Когда контейнер Grafana теряет доступ к tailnet, источник данных может
-использовать Unix-сокет в уже смонтированной папке provisioning. На WSL
-установите `ops/english/notes-english-grafana@.socket` и одноимённый `.service`
-в `/etc/systemd/system`, затем выполните `sudo systemctl daemon-reload` и
-`sudo systemctl enable --now notes-english-grafana@maxim.socket`, где `maxim` —
-владелец каталога `.monitoring`. Укажите в приватном YAML источника данных
-`url: /etc/grafana/provisioning/datasources/notes-english` и перезагрузите
-provisioning источников данных. Сокет доступен группе Grafana, исходящее
-соединение идёт через Tailscale на WSL, пароль PostgreSQL остаётся обязательным.
-Чтобы вернуть прямое подключение, восстановите URL из шаблона, перезагрузите
-provisioning и отключите экземпляр `.socket`.
+В центральном provisioning WSL оставьте `url: 100.64.0.5:15435` из шаблона.
+Grafana подключается к этому адресу через свой общий клиент Tailscale.
+При сбое проверьте из `grafana-tailnet` доступ к порту, статус
+`GET /api/datasources/uid/notes-english-postgres/health` и запросы
+[дашборда занятий](https://grafana.mralexandrov.duckdns.org/d/notes-english).
+Для проверки маршрута используйте `grafana_probe_vpn_path{peer="russia"}`,
+для проверки SQL — `grafana_probe_sql_up{datasource="notes-english-postgres"}`.
+При недоступности прямого пути действует
+[резервирование VPN](https://github.com/MrAlexandrovOrganization/caddy/blob/main/headscale/DERP.md).
 
 ### API
 
