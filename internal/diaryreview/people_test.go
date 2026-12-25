@@ -121,3 +121,25 @@ func TestPersonBindings(t *testing.T) {
 	sync([]PersonLink{photo}, true)
 	require.Len(t, v.dates, 2)
 }
+
+func TestGalleryExplicitPersonIdentity(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	require.NoError(t, s.Migrate(ctx))
+	id := uuid.NewString()
+	v := &testVault{cards: []personcard.Card{{Name: "Аня", ID: id}}}
+	d, err := s.SyncPeople(ctx, v, nil, false)
+	require.NoError(t, err)
+	require.Equal(t, id, d.IDs["Аня"])
+	v.cards[0].Name = "Анна"
+	v.cards = append(v.cards, personcard.Card{Name: "Аня", ID: uuid.NewString()})
+	key := uuid.NewString()
+	require.NoError(t, s.QueueGalleryPeople(ctx, key, 2))
+	explicit := PersonLink{Key: key, Name: "Аня", PersonID: id}
+	removed := PersonLink{Key: key, Ordinal: 1, Name: "Уже удалена", PersonID: uuid.NewString()}
+	d, err = s.SyncPeople(ctx, v, []PersonLink{explicit, removed}, true)
+	require.NoError(t, err)
+	require.Equal(t, []Rename{{explicit, "Анна"}}, d.Changes)
+	require.Empty(t, v.dates)
+	require.Equal(t, id, d.IDs["Анна"])
+}

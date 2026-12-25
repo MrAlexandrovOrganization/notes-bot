@@ -149,9 +149,10 @@ func reconcile(cards []personcard.Card, old map[string]identity) catalog {
 }
 
 type PersonLink struct {
-	Key     string `json:"key"`
-	Ordinal int    `json:"ordinal"`
-	Name    string `json:"name"`
+	Key      string `json:"key"`
+	Ordinal  int    `json:"ordinal"`
+	PersonID string `json:"person_id,omitempty"`
+	Name     string `json:"name"`
 }
 type Rename struct {
 	PersonLink
@@ -160,6 +161,7 @@ type Rename struct {
 type People struct {
 	Pending bool
 	Names   []string
+	IDs     map[string]string
 	Aliases map[string]string
 	Changes []Rename
 	values  map[string]map[int]string
@@ -185,6 +187,10 @@ func (p People) Display(key string, labels []string) []string {
 }
 func (c *catalog) directory() People {
 	p := People{Names: diarytext.Directory(c.names), Aliases: map[string]string{}, values: map[string]map[int]string{}}
+	p.IDs = make(map[string]string, len(p.Names))
+	for _, name := range p.Names {
+		p.IDs[name] = c.exact[personKey(name)]
+	}
 	for alias, id := range c.aliases {
 		if _, current := c.exact[alias]; !current && id != "" {
 			p.Aliases[alias] = c.live[id].Name

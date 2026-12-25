@@ -17,7 +17,7 @@ func (c *Client) People(ctx context.Context) ([]diaryreview.PersonLink, error) {
 		return nil, err
 	}
 	for _, l := range response.Links {
-		if !validKey(l.Key) || l.Ordinal < 0 || l.Ordinal >= 50 || l.Name == "" {
+		if !validKey(l.Key) || l.Ordinal < 0 || l.Ordinal >= 50 || l.Name == "" || l.PersonID != "" && !validKey(l.PersonID) {
 			return nil, ErrUnavailable
 		}
 	}
