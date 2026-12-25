@@ -16,3 +16,8 @@ mobile-stop: assert-active
 mobile-release-check:
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_mobile_release.py
 check: mobile-release-check
+
+# Opt in explicitly. Never migrate learning as part of normal mobile startup.
+.PHONY: migrate-learning
+migrate-learning: assert-active mobile-config-check
+	$(MOBILE_COMPOSE) run --rm --no-deps --pull missing mobile /web migrate-learning

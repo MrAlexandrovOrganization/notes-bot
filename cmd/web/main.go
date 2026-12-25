@@ -22,6 +22,7 @@ import (
 	"notes-bot/internal/galleryreview"
 	"notes-bot/internal/grpcutil"
 	"notes-bot/internal/health"
+	"notes-bot/internal/learning"
 	"notes-bot/internal/pomodoro"
 	"notes-bot/internal/telemetry"
 	automationpb "notes-bot/proto/automation/v1"
@@ -51,6 +52,19 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if len(os.Args) == 2 && os.Args[1] == "migrate-learning" {
+		dbCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		pool, err := openDatabase(dbCtx)
+		if err != nil {
+			logger.Fatal("cannot connect for learning migration")
+		}
+		defer pool.Close()
+		if err := learning.New(pool, cfg.RootID).Migrate(dbCtx); err != nil {
+			logger.Fatal("learning migration failed")
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "migrate-pomodoro" {
 		dbCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
