@@ -9,6 +9,8 @@ services:
       - .env
       - path: ${HOME}/.config/notes-health/apple.env
         required: false
+      - path: ${HOME}/.config/notes-gallery/gallery.env
+        required: false
     environment:
       WEB_MOBILE_ONLY: "true"
       WEB_LISTEN_ADDR: ":8090"

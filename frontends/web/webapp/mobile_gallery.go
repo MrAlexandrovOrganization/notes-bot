@@ -1,0 +1,112 @@
+package webapp
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"notes-bot/internal/galleryreview"
+)
+
+func (a *App) registerGalleryReview(mux *http.ServeMux) {
+	const path = "/mobile/v1/review/gallery/"
+	mux.HandleFunc("GET "+path+"cards", a.galleryHandler(a.galleryCards))
+	mux.HandleFunc("GET "+path+"card", a.galleryHandler(a.galleryCard))
+	mux.HandleFunc("GET "+path+"preview", a.galleryHandler(a.galleryPreview))
+	mux.HandleFunc("POST "+path+"action", a.galleryHandler(a.galleryAction))
+}
+
+func (a *App) galleryHandler(handler func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.Gallery == nil {
+			mobileError(w, http.StatusServiceUnavailable)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		err := handler(w, r.WithContext(ctx))
+		switch {
+		case err == nil:
+			return
+		case errors.Is(err, galleryreview.ErrInvalid):
+			mobileError(w, http.StatusBadRequest)
+		case errors.Is(err, galleryreview.ErrConflict):
+			mobileError(w, http.StatusConflict)
+		case errors.Is(err, galleryreview.ErrMissing):
+			mobileError(w, http.StatusNotFound)
+		default:
+			mobileError(w, http.StatusServiceUnavailable)
+		}
+	}
+}
+
+func (a *App) galleryCards(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	kind := q.Get("kind")
+	if kind == "" {
+		kind = "all"
+	}
+	limit := 31
+	if q.Has("limit") {
+		n, err := strconv.Atoi(q.Get("limit"))
+		if err != nil {
+			return galleryreview.ErrInvalid
+		}
+		limit = n
+	}
+	page, err := a.Gallery.Cards(r.Context(), kind, q.Get("cursor"), limit)
+	if err != nil {
+		return err
+	}
+	var names []string
+	if kind != "places" && len(page.Cards) > 0 {
+		// People cards are optional hints. Never send the directory to Gallery.
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		names = a.reviewDirectory(ctx)
+	}
+	mobileJSON(w, 200, struct {
+		galleryreview.Page
+		Directory []string `json:"directory"`
+	}{page, append([]string{}, names...)})
+	return nil
+}
+
+func (a *App) galleryCard(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	card, err := a.Gallery.Card(r.Context(), q.Get("id"), q.Get("kind"))
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, 200, card)
+	return nil
+}
+
+func (a *App) galleryPreview(w http.ResponseWriter, r *http.Request) error {
+	q := r.URL.Query()
+	data, err := a.Gallery.Preview(r.Context(), q.Get("id"), q.Get("size"))
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+	return nil
+}
+
+func (a *App) galleryAction(w http.ResponseWriter, r *http.Request) error {
+	var action galleryreview.Action
+	if !mobileDecode(w, r, &action) {
+		return nil
+	}
+	if err := a.Gallery.Apply(r.Context(), action); err != nil {
+		return err
+	}
+	mobileJSON(w, 200, map[string]bool{"stored": true})
+	return nil
+}

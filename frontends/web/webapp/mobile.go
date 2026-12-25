@@ -35,6 +35,7 @@ func (a *App) NewMobileRouter() http.Handler {
 	a.registerAppUpdates(protected)
 	a.registerMobileVoice(protected)
 	a.registerCommands(protected)
+	a.registerGalleryReview(protected)
 	protected.HandleFunc("GET /mobile/v1/review/day", a.mobileReviewDay)
 	protected.HandleFunc("POST /mobile/v1/review/day", a.mobileEditReviewDay)
 	protected.HandleFunc("GET /mobile/v1/review/progress", a.mobileReviewProgress)

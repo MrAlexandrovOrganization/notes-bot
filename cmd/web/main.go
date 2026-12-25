@@ -19,6 +19,7 @@ import (
 	"notes-bot/internal/commandstore"
 	"notes-bot/internal/diaryreview"
 	"notes-bot/internal/finance"
+	"notes-bot/internal/galleryreview"
 	"notes-bot/internal/grpcutil"
 	"notes-bot/internal/health"
 	"notes-bot/internal/pomodoro"
@@ -35,6 +36,7 @@ func main() {
 	logger := applog.New("notes-bot-web",
 		os.Getenv("WEB_PASSWORD"),
 		os.Getenv("WEB_SESSION_SECRET"),
+		os.Getenv("NOTES_GALLERY_TOKEN"),
 		os.Getenv("BOT_TOKEN"),
 	)
 
@@ -159,6 +161,10 @@ func main() {
 			}
 			defer store.Close()
 			app.Health = store
+		}
+		app.Gallery, err = galleryreview.New(os.Getenv("NOTES_GALLERY_ADDR"), os.Getenv("NOTES_GALLERY_HOST"), os.Getenv("NOTES_GALLERY_TOKEN"))
+		if err != nil {
+			logger.Fatal("invalid mobile gallery configuration")
 		}
 		router = app.NewMobileRouter()
 	} else {
