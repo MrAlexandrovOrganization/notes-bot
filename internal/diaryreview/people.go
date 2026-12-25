@@ -51,13 +51,14 @@ func (s *Store) QueueGalleryPeople(ctx context.Context, key string, n int) error
 }
 
 type selection struct {
-	Gallery bool
-	Key     string
-	Ordinal int
-	Label   string
-	Day     *time.Time
-	ID      string
-	Create  bool
+	Gallery    bool
+	Key        string
+	Ordinal    int
+	Label      string
+	Day        *time.Time
+	ID         string
+	Create     bool
+	SelectedID string
 }
 
 func savePerson(ctx context.Context, tx pgx.Tx, p identity) error {
@@ -99,6 +100,14 @@ func (c *catalog) bind(ctx context.Context, tx pgx.Tx, vault PersonVault, item s
 		return item.ID, nil
 	}
 	id, occupied := c.find(item.Label)
+	// A choice made against a cached directory survives a subsequent rename,
+	// even when someone else has already taken the old display name.
+	if item.SelectedID != "" {
+		if _, ok := c.live[item.SelectedID]; !ok {
+			return "", nil
+		}
+		id, occupied = item.SelectedID, true
+	}
 	if !occupied && create && item.Create && personcard.ValidName(item.Label) {
 		// A lost acknowledgement followed by a rename must not create another
 		// file. The same action and ordinal always request the same UUID.
@@ -173,7 +182,7 @@ func (s *Store) SyncPeople(ctx context.Context, vault PersonVault, photos []Pers
 			}
 			if item.Gallery {
 				if utf8.RuneCountInString(p.Name) <= 48 {
-					result.Changes = append(result.Changes, Rename{PersonLink{item.Key, item.Ordinal, item.Label}, p.Name})
+					result.Changes = append(result.Changes, Rename{PersonLink{Key: item.Key, Ordinal: item.Ordinal, Name: item.Label, PersonID: item.SelectedID}, p.Name})
 				}
 			} else {
 				if result.values[item.Key] == nil {

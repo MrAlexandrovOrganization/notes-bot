@@ -7,6 +7,7 @@ import (
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func TestGalleryMobile(t *testing.T) {
 	router := a.NewMobileRouter()
 	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
 	const path = "/mobile/v1/review/gallery/"
-	for _, endpoint := range []string{"cards", "card", "preview", "action"} {
+	for _, endpoint := range []string{"cards", "card", "preview", "action", "archive", "directory"} {
 		method := "GET"
 		if endpoint == "action" {
 			method = "POST"
@@ -74,7 +75,7 @@ func TestGalleryMobile(t *testing.T) {
 			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&got) != nil {
 				t.Error("bad action request")
 			}
-			if got == update {
+			if reflect.DeepEqual(got, update) {
 				_, _ = w.Write([]byte(`{"stored":true}`))
 				return
 			}

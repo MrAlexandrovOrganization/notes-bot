@@ -71,13 +71,14 @@ type Page struct {
 }
 
 type Action struct {
-	Key      string `json:"key"`
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Revision string `json:"revision"`
-	Op       string `json:"op"`
-	Value    string `json:"value"`
-	Target   string `json:"target"`
+	Key      string   `json:"key"`
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"`
+	Revision string   `json:"revision"`
+	Op       string   `json:"op"`
+	Value    string   `json:"value"`
+	Target   string   `json:"target"`
+	IDs      []string `json:"ids,omitzero"`
 }
 
 func question(s string) bool { return s == "people" || s == "places" }
@@ -139,7 +140,14 @@ func (c *Client) Apply(ctx context.Context, a Action) error {
 	if !validKey(a.Key) || !digest.MatchString(a.ID) || !digest.MatchString(a.Revision) || !question(a.Kind) {
 		return ErrInvalid
 	}
+	if a.Op != "edit" && a.IDs != nil {
+		return ErrInvalid
+	}
 	switch a.Op {
+	case "edit":
+		if !a.validEdit() {
+			return ErrInvalid
+		}
 	case "answer":
 		if a.Target != "" || a.Value == "" {
 			return ErrInvalid

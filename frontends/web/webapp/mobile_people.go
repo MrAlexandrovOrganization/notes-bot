@@ -67,7 +67,7 @@ func (a *App) afterDiary(ctx context.Context, action diaryreview.Action, err err
 
 func (a *App) afterGallery(ctx context.Context, action galleryreview.Action) error {
 	store, ok := a.Review.(peopleStore)
-	if !ok || action.Kind != "people" || action.Op != "answer" {
+	if !ok || action.Kind != "people" || (action.Op != "answer" && action.Op != "edit") {
 		return nil
 	}
 	var labels []string
