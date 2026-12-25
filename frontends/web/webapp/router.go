@@ -68,7 +68,7 @@ func (a *App) logRequests(next http.Handler) http.Handler {
 		if writer.status == 0 {
 			writer.status = http.StatusOK
 		}
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || IsStashRequest(r) {
 			return
 		}
 

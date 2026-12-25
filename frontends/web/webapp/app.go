@@ -13,6 +13,7 @@ import (
 	"notes-bot/internal/finance"
 	"notes-bot/internal/galleryreview"
 	"notes-bot/internal/learning"
+	"notes-bot/internal/stash"
 	apb "notes-bot/proto/automation/v1"
 	englishpb "notes-bot/proto/english/v1"
 	geopb "notes-bot/proto/georeminders/v1"
@@ -20,6 +21,7 @@ import (
 
 // App holds shared dependencies for all HTTP handlers.
 type App struct {
+	Stash          *stash.Client
 	Gallery        *galleryreview.Client
 	Learning       *learning.Store
 	learningImport sync.Mutex
