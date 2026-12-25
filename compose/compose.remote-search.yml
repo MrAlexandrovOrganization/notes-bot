@@ -20,7 +20,8 @@ services:
     networks:
       default:
         aliases: [search, notes-bot-search]
-      prometheus-net: {}
+      prometheus-net:
+        aliases: [notes-bot-search]
     healthcheck:
       test: [CMD, wget, -qO-, http://127.0.0.1:8404/health]
       interval: 30s
