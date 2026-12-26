@@ -86,6 +86,7 @@ type Item struct {
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 	SentAt          *time.Time `json:"sent_at,omitempty"`
+	AlbumAt         *time.Time `json:"album_at,omitempty"`
 	Indexed         *bool      `json:"indexed,omitempty"`
 }
 

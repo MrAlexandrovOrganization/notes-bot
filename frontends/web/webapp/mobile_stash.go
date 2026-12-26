@@ -21,10 +21,36 @@ const stashPath = "/mobile/v1/stash/"
 func IsStashRequest(r *http.Request) bool { return strings.HasPrefix(r.URL.Path, stashPath) }
 
 func (a *App) registerStash(mux *http.ServeMux) {
+	mux.HandleFunc("POST "+stashPath+"timeline", a.stashTimeline)
 	mux.HandleFunc("POST "+stashPath+"search", a.stashSearch)
 	mux.HandleFunc("POST "+stashPath+"image", a.stashSearch)
 	mux.HandleFunc("GET "+stashPath+"{id}/preview", a.stashMedia)
 	mux.HandleFunc("GET "+stashPath+"{id}/file", a.stashMedia)
+}
+
+func (a *App) stashTimeline(w http.ResponseWriter, r *http.Request) {
+	if a.Stash == nil {
+		mobileError(w, http.StatusServiceUnavailable)
+		return
+	}
+	var req stash.TimelineRequest
+	if !mobileDecode(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	page, err := a.Stash.Timeline(ctx, req)
+	switch {
+	case err == nil:
+		mobileJSON(w, http.StatusOK, page)
+	case errors.Is(err, stash.ErrInvalid):
+		mobileError(w, http.StatusBadRequest)
+	case errors.Is(err, stash.ErrPending):
+		// In the timeline contract a Stash conflict means the anchor was deleted.
+		mobileError(w, http.StatusConflict)
+	default:
+		mobileError(w, http.StatusServiceUnavailable)
+	}
 }
 
 func (a *App) stashSearch(w http.ResponseWriter, r *http.Request) {

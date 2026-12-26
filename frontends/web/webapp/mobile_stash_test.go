@@ -32,7 +32,7 @@ func TestStashMobileAccess(t *testing.T) {
 	require.NoError(t, json.Unmarshal(login.Body.Bytes(), &session))
 	token := session["token"]
 	web := a.signSession(newSessionID(), time.Now().Add(time.Hour))
-	for _, path := range []string{"search", "image", stashID + "/file", stashID + "/preview"} {
+	for _, path := range []string{"timeline", "search", "image", stashID + "/file", stashID + "/preview"} {
 		method := "POST"
 		if strings.Contains(path, "/") {
 			method = "GET"
@@ -49,6 +49,7 @@ func TestStashMobileAccess(t *testing.T) {
 	}
 	require.Equal(t, 200, mobileRequest(h, "DELETE", "/mobile/v1/session", token, "").Code)
 	require.Equal(t, 401, mobileRequest(h, "POST", stashPath+"search", token, "").Code)
+	require.Equal(t, 401, mobileRequest(h, "POST", stashPath+"timeline", token, "").Code)
 }
 
 func stashRouter(t *testing.T, handler http.HandlerFunc) (http.Handler, string) {
@@ -238,6 +239,139 @@ func TestStashMobileRejectsIncompleteUpstream(t *testing.T) {
 			require.Equal(t, tc.status, r.Code)
 			if tc.status == 503 {
 				require.JSONEq(t, `{"error":503}`, r.Body.String())
+			}
+		})
+	}
+}
+
+func TestStashMobileTimeline(t *testing.T) {
+	// Two separate items sent across midnight in one album, recovered much later.
+	const album = "2023-08-02T00:00:02+03:00"
+	first := strings.Replace(stashItem, "2023-08-01T10:12:34Z", album, 1)
+	first = strings.Replace(first, `"tags":null`, `"album_at":"`+album+`","tags":null`, 1)
+	second := strings.Replace(first, stashID, stashOtherID, 1)
+	second = strings.Replace(second, `"sent_at":"`+album+`"`, `"sent_at":"2023-08-01T23:59:58+03:00"`, 1)
+	h, token := stashRouter(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "GET", r.Method)
+		assert.Equal(t, "/items/timeline", r.URL.Path)
+		q := r.URL.Query()
+		assert.Equal(t, "1", q.Get("limit"))
+		switch q.Get("cursor") {
+		case "":
+			assert.Len(t, q, 1)
+			fmt.Fprint(w, `{"items":[`+first+`],"total":2,"next_cursor":"`+stashID+`","private":"hidden"}`)
+		case stashID:
+			assert.Len(t, q, 2)
+			fmt.Fprint(w, `{"items":[`+second+`],"total":2,"next_cursor":""}`)
+		default:
+			t.Error("unexpected timeline cursor")
+		}
+	})
+	post := func(cursor string) stash.TimelinePage {
+		t.Helper()
+		w := mobileRequest(h, "POST", stashPath+"timeline?ignore=1", token, `{"limit":1,"cursor":"`+cursor+`"}`)
+		require.Equal(t, 200, w.Code)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		require.Empty(t, w.Header().Get("Set-Cookie"))
+		require.NotContains(t, w.Body.String(), "private")
+		require.Contains(t, w.Body.String(), `"next_cursor":`)
+		require.Contains(t, w.Body.String(), `"similar":false`)
+		var p stash.TimelinePage
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p))
+		require.Len(t, p.Items, 1)
+		require.Equal(t, 2, p.Total)
+		require.Equal(t, album, p.Items[0].AlbumAt.Format(time.RFC3339))
+		require.False(t, *p.Items[0].Indexed)
+		require.NotNil(t, p.Items[0].Tags)
+		return p
+	}
+	page := post("")
+	require.Equal(t, stashID, page.NextCursor)
+	require.Equal(t, stashID, page.Items[0].ID)
+	last := post(page.NextCursor)
+	require.Empty(t, last.NextCursor)
+	require.Equal(t, stashOtherID, last.Items[0].ID)
+	require.Equal(t, "2023-08-01T23:59:58+03:00", last.Items[0].SentAt.Format(time.RFC3339))
+}
+
+func TestStashMobileTimelineValidation(t *testing.T) {
+	h, token := stashRouter(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("invalid request reached Stash")
+	})
+	for _, body := range []string{
+		`{}`, `{"limit":0}`, `{"limit":101}`, `{"limit":24,"offset":1}`,
+		`{"limit":24,"cursor":"../page"}`, `{"limit":24,"cursor":"` + strings.ToUpper(stashID) + `"}`,
+		`{"limit":24,"cursor":"` + stashID + `&limit=1"}`,
+	} {
+		w := mobileRequest(h, "POST", stashPath+"timeline", token, body)
+		require.Equal(t, 400, w.Code)
+		require.JSONEq(t, `{"error":400}`, w.Body.String())
+	}
+}
+
+func TestStashMobileTimelineUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		name, body   string
+		cursor       string
+		status, want int
+	}{
+		{"empty", `{"items":[],"total":0,"next_cursor":""}`, "", 200, 200},
+		{"missing route", "private", "", 404, 503},
+		{"invalid cursor", "private", stashID, 400, 400},
+		{"deleted anchor", "private", stashID, 409, 409},
+		{"legacy item", stashItem, "", 200, 503},
+		{"legacy page", `{"items":[],"total":0}`, "", 200, 503},
+		{"null cursor", `{"items":[],"total":0,"next_cursor":null}`, "", 200, 503},
+		{"null items", `{"items":null,"total":0,"next_cursor":""}`, "", 200, 503},
+		{"missing total", `{"items":[],"next_cursor":""}`, "", 200, 503},
+		{"incomplete page", `{"items":[],"total":1,"next_cursor":""}`, "", 200, 503},
+		{"duplicate", `{"items":[` + stashItem + `,` + stashItem + `],"total":2,"next_cursor":""}`, "", 200, 503},
+		{"repeated anchor", `{"items":[` + stashItem + `],"total":2,"next_cursor":""}`, stashID, 200, 503},
+		{"unexpected cursor", `{"items":[` + stashItem + `],"total":1,"next_cursor":"private"}`, "", 200, 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, token := stashRouter(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/items/timeline", r.URL.Path)
+				assert.Equal(t, "24", r.URL.Query().Get("limit"))
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			})
+			body := `{"limit":24}`
+			if tc.cursor != "" {
+				body = `{"limit":24,"cursor":"` + tc.cursor + `"}`
+			}
+			w := mobileRequest(h, "POST", stashPath+"timeline", token, body)
+			require.Equal(t, tc.want, w.Code)
+			if tc.want == 200 {
+				require.JSONEq(t, `{"items":[],"total":0,"next_cursor":"","similar":false}`, w.Body.String())
+			} else {
+				require.JSONEq(t, fmt.Sprintf(`{"error":%d}`, tc.want), w.Body.String())
+			}
+		})
+	}
+}
+
+func TestStashMobileTimelineLegacyAndCursor(t *testing.T) {
+	legacy := strings.Replace(stashItem, `"sent_at":"2023-08-01T10:12:34Z",`, "", 1)
+	for _, tc := range []struct {
+		name, next string
+		want       int
+	}{
+		{"legacy item without date", stashID, 200},
+		{"missing continuation", "", 503},
+		{"wrong continuation", stashOtherID, 503},
+		{"invalid continuation", "../", 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, token := stashRouter(t, func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `{"items":[`+legacy+`],"total":2,"next_cursor":"`+tc.next+`"}`)
+			})
+			w := mobileRequest(h, "POST", stashPath+"timeline", token, `{"limit":1}`)
+			require.Equal(t, tc.want, w.Code)
+			require.NotContains(t, w.Body.String(), "sent_at")
+			require.NotContains(t, w.Body.String(), "album_at")
+			if tc.want == 200 {
+				require.Contains(t, w.Body.String(), `"created_at":"2026-09-11T12:15:10Z"`)
 			}
 		})
 	}
