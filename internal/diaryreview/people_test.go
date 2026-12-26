@@ -143,3 +143,49 @@ func TestGalleryExplicitPersonIdentity(t *testing.T) {
 	require.Empty(t, v.dates)
 	require.Equal(t, id, d.IDs["Анна"])
 }
+
+func TestNamesakeDirectory(t *testing.T) {
+	const first = "00000000-0000-4000-8000-000000000001"
+	const second = "00000000-0000-4000-8000-000000000002"
+	duplicate := uuid.NewString()
+	c := reconcile([]personcard.Card{
+		{Name: "Женя", ID: second}, {Name: "Женя", ID: first},
+		{Name: "Саша", ID: duplicate}, {Name: "Копия", ID: duplicate},
+		{Name: "Маша"}, {Name: "МАША"},
+	}, nil)
+	for _, name := range []string{"Женя", "Саша", "Копия", "Маша", "МАША"} {
+		id, occupied := c.find(name)
+		require.True(t, occupied)
+		require.Empty(t, id)
+	}
+	d := c.directory()
+	require.Equal(t, []string{first, second}, d.Identities["Женя"])
+	require.Len(t, d.Identities, 1)
+	require.Empty(t, d.IDs["Женя"])
+	require.Contains(t, d.Choices(true), PersonChoice{ID: first, Name: "Женя"})
+	require.Contains(t, d.Choices(true), PersonChoice{ID: second, Name: "Женя"})
+	require.Contains(t, d.Choices(false), PersonChoice{Name: "Женя"})
+}
+
+func TestGalleryNamesakeBinding(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	require.NoError(t, s.Migrate(ctx))
+	first, second := uuid.NewString(), uuid.NewString()
+	v := &testVault{cards: []personcard.Card{{Name: "Женя", ID: first}, {Name: "Женя", ID: second}}}
+	chosen := PersonLink{Key: uuid.NewString(), Name: "Женя", PersonID: second}
+	ambiguous := PersonLink{Key: uuid.NewString(), Name: "Женя"}
+	photos := []PersonLink{chosen, ambiguous}
+	for _, link := range photos {
+		require.NoError(t, s.QueueGalleryPeople(ctx, link.Key, 1))
+	}
+	d, err := s.SyncPeople(ctx, v, photos, true)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{first, second}, d.Identities["Женя"])
+	require.Empty(t, d.Changes)
+	v.cards[0].Name, v.cards[1].Name = "Евгений", "Евгения"
+	d, err = New(s.pool).SyncPeople(ctx, v, photos, true)
+	require.NoError(t, err)
+	require.Equal(t, []Rename{{chosen, "Евгения"}}, d.Changes)
+	require.Empty(t, v.dates)
+}

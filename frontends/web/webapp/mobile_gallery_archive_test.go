@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"notes-bot/frontends/telegram/clients"
+	"notes-bot/internal/diaryreview"
 	"notes-bot/internal/diarytext"
 	"notes-bot/internal/galleryreview"
 	loc "notes-bot/proto/location/v1"
@@ -30,7 +31,7 @@ func TestGalleryArchiveMobile(t *testing.T) {
 	core.dirs["Tags/People"] = []clients.DirEntry{{Name: "Марта.md"}}
 	a.Core = core
 	a.Review = archiveHistory{newTestReviewStore()}
-	placeID := uuid.NewString()
+	placeID, personID := uuid.NewString(), uuid.NewString()
 	geo := &webGeoRemindersClient{places: []*loc.Place{{Id: placeID, Name: "Парк", Latitude: 12.34, Longitude: 56.78}}}
 	a.GeoReminders = geo
 	id, revision := strings.Repeat("a", 64), strings.Repeat("b", 64)
@@ -67,6 +68,9 @@ func TestGalleryArchiveMobile(t *testing.T) {
 				t.Error("edit not forwarded")
 			}
 			ids, ok := payload["ids"].([]any)
+			if payload["value"] == `["Женя"]` && (payload["kind"] != "people" || len(ids) != 1 || ids[0] != personID) {
+				t.Error("selected person's UUID changed")
+			}
 			if !ok || (payload["value"] == "[]" && len(ids) != 0) || (payload["value"] == `["Парк"]` && (len(ids) != 1 || ids[0] != placeID)) {
 				t.Error("canonical IDs lost")
 			}
@@ -112,6 +116,11 @@ func TestGalleryArchiveMobile(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, code, mobileRequest(router, "POST", path+"action", token, string(data)).Code)
 	}
+	selection, err := json.Marshal(galleryreview.Action{
+		ID: id, Kind: "people", Key: uuid.NewString(), Revision: revision, Op: "edit", Value: `["Женя"]`, IDs: []string{personID},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 200, mobileRequest(router, "POST", path+"action", token, string(selection)).Code)
 	post(`["Парк"]`, []string{placeID}, 200)
 	post("[]", []string{}, 200)
 	post("[]", nil, 400)
@@ -158,10 +167,16 @@ func TestGalleryExplicitAnswersMobile(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{"people", "places"} {
-		for _, value := range []string{"none", "inapplicable", "unknown", "[]"} {
+		for _, value := range []string{"none", "inapplicable", "unknown", "skip", "[]"} {
 			action := galleryreview.Action{
 				ID: strings.Repeat("a", 64), Revision: strings.Repeat("b", 64),
 				Kind: kind, Key: uuid.NewString(), Op: "edit", Value: value, IDs: []string{},
+			}
+			if value == "skip" && kind == "places" {
+				post(action, 400)
+				action.Op, action.IDs = "answer", nil
+				post(action, 400)
+				continue
 			}
 			post(action, 200)
 			post(action, 200)
@@ -176,7 +191,117 @@ func TestGalleryExplicitAnswersMobile(t *testing.T) {
 				post(action, 400)
 			} else {
 				post(action, 200)
+				action.Op, action.Value, action.Target, action.Key = "undo", "", action.Key, uuid.NewString()
+				post(action, 200)
 			}
 		}
+	}
+}
+
+type galleryNamesakes struct {
+	*progressMarksStore
+	people diaryreview.People
+}
+
+func (s galleryNamesakes) SyncPeople(context.Context, diaryreview.PersonVault, []diaryreview.PersonLink, bool) (diaryreview.People, error) {
+	return s.people, nil
+}
+
+func TestGalleryDirectoryNamesakes(t *testing.T) {
+	a := testApp(t)
+	a.Core = &progressVault{}
+	first, second := uuid.NewString(), uuid.NewString()
+	a.Review = galleryNamesakes{
+		progressMarksStore: &progressMarksStore{testReviewStore: newTestReviewStore()},
+		people: diaryreview.People{
+			Names: []string{"Женя"}, Identities: map[string][]string{"Женя": {first, second}},
+			Aliases: map[string]string{"тайна": "Женя"},
+		},
+	}
+	a.Gallery = &galleryreview.Client{}
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	get := func(query string, code int) string {
+		t.Helper()
+		res := mobileRequest(router, "GET", "/mobile/v1/review/gallery/directory"+query, token, "")
+		require.Equal(t, code, res.Code)
+		return res.Body.String()
+	}
+	require.JSONEq(t, `{"people":[{"name":"Женя","id":""}],"places":[]}`, get("", 200))
+	require.JSONEq(t, `{"people":[{"name":"Женя","id":"`+first+`"},{"name":"Женя","id":"`+second+`"}],"places":[]}`, get("?identities=true", 200))
+	get("?identities=bad", 400)
+	get("?identities=true&identities=true", 400)
+}
+
+func TestGalleryArchiveUnmarked(t *testing.T) {
+	id, revision := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	empty := galleryreview.Assignment{Revision: revision, State: "empty", Values: []string{}, IDs: []string{}}
+	photo := galleryreview.Photo{ID: id, People: empty, Places: empty, Tags: []string{"Старый тег"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != "GET" || r.URL.Path != "/api/notes/archive" || q.Get("people") != "unmarked" ||
+			q.Get("tag") != "Старый тег" || q.Get("period") != "2024" || q.Get("limit") != "1" {
+			t.Error("archive filter lost")
+			w.WriteHeader(500)
+			return
+		}
+		p := photo
+		cursor := ""
+		switch q.Get("cursor") {
+		case "":
+			p.People.State, cursor = "none", "second"
+		case "second":
+			p.People.State, cursor = "inapplicable", "third"
+		case "third":
+			p.People.State, p.People.Skipped = "inapplicable", true
+		case "unknown", "later", "empty":
+			p.People.State = galleryreview.AssignmentState(q.Get("cursor"))
+		case "legacy":
+			p.People.State = ""
+		case "selected":
+			p.People.State, p.People.Values, p.People.IDs = "selected", []string{"Женя"}, []string{""}
+		case "badskip":
+			p.People.State, p.People.Skipped = "none", true
+		case "place":
+			p.People.State, p.Places.State, p.Places.Skipped = "none", "inapplicable", true
+		default:
+			t.Error("unexpected cursor")
+		}
+		_ = json.NewEncoder(w).Encode(galleryreview.ArchivePage{Photos: []galleryreview.Photo{p}, NextCursor: cursor})
+	}))
+	defer server.Close()
+	a := testApp(t)
+	var err error
+	a.Gallery, err = galleryreview.New(strings.TrimPrefix(server.URL, "http://"), "photos.test", strings.Repeat("X", 48))
+	require.NoError(t, err)
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	get := func(query string, status int) string {
+		t.Helper()
+		res := mobileRequest(router, "GET", "/mobile/v1/review/gallery/archive?"+query, token, "")
+		require.Equal(t, status, res.Code, query)
+		return res.Body.String()
+	}
+	for _, query := range []string{"people=", "people=%xx", "people=skip", "people=unmarked&people=unmarked", "id=" + id + "&people=unmarked"} {
+		get(query, 400)
+	}
+	query := "people=unmarked&period=2024&tag=" + url.QueryEscape("Старый тег") + "&limit=1&cursor="
+	cursor := ""
+	for _, state := range []galleryreview.AssignmentState{"none", "inapplicable", "inapplicable"} {
+		raw := get(query+cursor, 200)
+		var page galleryreview.ArchivePage
+		require.NoError(t, json.Unmarshal([]byte(raw), &page))
+		require.Len(t, page.Photos, 1)
+		want := photo
+		want.People.State, want.People.Skipped = state, cursor == "third"
+		require.Equal(t, want, page.Photos[0])
+		if cursor != "third" {
+			require.NotContains(t, raw, "skipped")
+		}
+		cursor = page.NextCursor
+	}
+	require.Empty(t, cursor)
+	for _, bad := range []string{"empty", "unknown", "later", "selected", "legacy", "badskip", "place"} {
+		get(query+bad, 503)
 	}
 }

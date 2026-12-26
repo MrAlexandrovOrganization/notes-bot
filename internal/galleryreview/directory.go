@@ -22,16 +22,16 @@ type directoryEntry struct {
 // Only current names with a unique canonical ID are eligible, never aliases,
 // rename history, unresolved labels or diary content.
 func (c *Client) PublishDirectory(ctx context.Context, directory diaryreview.People) error {
-	ids, names := map[string]int{}, map[string]int{}
-	for _, name := range directory.Names {
-		ids[directory.IDs[name]]++
-		names[norm.NFC.String(strings.ToLower(name))]++
+	choices := directory.Choices(true)
+	ids := map[string]int{}
+	for _, person := range choices {
+		ids[person.ID]++
 	}
-	people := make([]directoryEntry, 0, len(directory.Names))
-	for _, name := range directory.Names {
-		id := directory.IDs[name]
+	people := make([]directoryEntry, 0, len(choices))
+	for _, person := range choices {
+		id, name := person.ID, person.Name
 		key := norm.NFC.String(strings.ToLower(name))
-		if !validKey(id) || ids[id] != 1 || names[key] != 1 || name == "" ||
+		if !validKey(id) || ids[id] != 1 || name == "" ||
 			!utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) ||
 			strings.HasPrefix(name, "#") || name != norm.NFC.String(strings.Join(strings.Fields(name), " ")) ||
 			utf8.RuneCountInString(name) > 48 || utf8.RuneCountInString(key) > 48 {

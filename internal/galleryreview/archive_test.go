@@ -43,3 +43,10 @@ func TestArchiveAssignmentState(t *testing.T) {
 		}
 	}
 }
+
+func TestSkipFlagIsOnlySentWhenSet(t *testing.T) {
+	for _, raw := range []string{`{"skipped":false}`, `{"skipped":null}`, `{"skipped":1}`, `{"skipped":"true"}`, `{"state":"skip"}`} {
+		var field Assignment
+		require.Error(t, json.Unmarshal([]byte(raw), &field), raw)
+	}
+}
