@@ -11,11 +11,13 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 var (
 	ErrOperationConflict  = errors.New("append operation already exists with different content or date")
 	ErrInvalidOperationID = errors.New("append operation ID must match [A-Za-z0-9_.:-]{1,128}")
+	errInvalidAppend      = errors.New("invalid or oversized Markdown append")
 	operationIDPattern    = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
 )
 
@@ -100,9 +102,6 @@ func (r *realNoteStore) applyDailyOperation(ctx context.Context, date, text, ope
 	if err := validateOperationID(operationID); err != nil {
 		return err
 	}
-	if strings.Contains(text, appendMarkerPrefix) {
-		return fmt.Errorf("append text contains a reserved operation marker")
-	}
 	filePath, err := dailyNotePath(ctx, date)
 	if err != nil {
 		return err
@@ -142,26 +141,44 @@ func (r *realNoteStore) applyDailyOperation(ctx context.Context, date, text, ope
 		}
 		return syncDirectory(filepath.Dir(filePath))
 	}
-	if _, err := os.Stat(filePath); os.IsNotExist(err) {
-		if err := r.createFromTemplate(ctx, filePath, date); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
+	if !validAppendText(text) {
+		return errInvalidAppend
 	}
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		return err
-	}
+	// Build missing days in memory. An invalid task or oversized append must
+	// not leave behind a template-only file.
+	var content string
+	mode := os.FileMode(0644)
 	info, err := os.Stat(filePath)
+	switch {
+	case os.IsNotExist(err):
+		content, err = dailyTemplateContent(ctx, date)
+	case err == nil:
+		mode = info.Mode().Perm()
+		var data []byte
+		data, err = os.ReadFile(filePath)
+		content = string(data)
+	}
 	if err != nil {
 		return err
 	}
-	updated, err := update(filePath, string(content))
+	updated, err := update(filePath, content)
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filePath, []byte(endWithNewline(updated)+marker+"\n"), info.Mode().Perm())
+	return writeAppend(filePath, updated, marker, mode)
+}
+
+func validAppendText(text string) bool {
+	return utf8.ValidString(text) && !strings.ContainsRune(text, 0) && !strings.Contains(text, notesMarker)
+}
+
+// The editor's limit includes the receipt and every separating newline.
+func writeAppend(path, content, marker string, mode os.FileMode) error {
+	content = endWithNewline(content)
+	if len(content)+len(marker)+1 > markdownLimit {
+		return errInvalidAppend
+	}
+	return writeFileAtomic(path, []byte(content+marker+"\n"), mode)
 }
 
 func findAppendOperation(ctx context.Context, filePath, keyPrefix, expectedMarker string) (bool, error) {
@@ -190,7 +207,7 @@ func findAppendOperation(ctx context.Context, filePath, keyPrefix, expectedMarke
 			if !strings.Contains(line, keyPrefix) {
 				continue
 			}
-			if path != filePath || line != expectedMarker || found {
+			if path != filePath || strings.TrimSuffix(line, "\r") != expectedMarker || found {
 				return false, ErrOperationConflict
 			}
 			found = true

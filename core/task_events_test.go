@@ -346,3 +346,32 @@ func TestTrackTaskRejectsStaleSelection(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 }
+
+func TestTrackedTaskPreservesCRLFAndIdentity(t *testing.T) {
+	daily := setupNotesEnv(t)
+	const day = "19-Nov-2026"
+	const id = "21111111-1111-4111-8111-111111111111"
+	const title = "Task - [ ] sample"
+	path := filepath.Join(daily, day+".md")
+	row := taskidentity.WithTaskIdentity("\t- [?] "+title, taskidentity.Identity{ID: id})
+	src := "---\r\nОценка: 7\r\n---\r\n" + row + "\r\n---\r\nBody\r\n"
+	require.NoError(t, os.WriteFile(path, []byte(src), 0600))
+	store := &realTaskStore{emitEvents: true}
+	for i, state := range []features.TaskState{features.TaskStateCompleted, features.TaskStateRejected, features.TaskStatePending} {
+		require.NoError(t, store.changeTrackedTask(t.Context(), day, 0, id, &state))
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		content := string(data)
+		require.Equal(t, 6, strings.Count(content, "\r\n"))
+		require.NotContains(t, strings.ReplaceAll(content, "\r\n", ""), "\r")
+		require.Equal(t, 1, strings.Count(content, taskidentity.TaskMarkerPrefix))
+		require.NotContains(t, taskidentity.Visible(content), taskidentity.TaskMarkerPrefix)
+		require.Contains(t, content, "\r\n\t- [")
+		tasks := features.ParseTasks(t.Context(), content)
+		require.Len(t, tasks, 1)
+		require.Equal(t, id, tasks[0].ID)
+		require.Equal(t, uint64(i+1), tasks[0].Revision)
+		require.Equal(t, title, tasks[0].Text)
+		require.Equal(t, state, tasks[0].State)
+	}
+}

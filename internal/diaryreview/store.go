@@ -31,6 +31,8 @@ var (
 	apply string
 	//go:embed sql/blocked.sql
 	blocked string
+	//go:embed sql/day_undo_target.sql
+	dayUndoTarget string
 	//go:embed sql/daily.sql
 	latestDaily string
 
@@ -177,6 +179,20 @@ func Validate(a Action) error {
 func (a Action) args() []any {
 	day, _ := parseDate(a.Date) // Validated before any query.
 	return []any{a.Key, a.ID, day, a.Revision, a.Op, a.Value, a.Target, a.Kind}
+}
+
+// BindDayUndo resolves the immutable answer being cleared. Its card can predate
+// the current text. EditDay still requires the latest key for a new undo.
+func (s *Store) BindDayUndo(ctx context.Context, a Action) (Action, error) {
+	if a.Kind == "" || a.Op != "undo" || Validate(a) != nil {
+		return Action{}, ErrInvalid
+	}
+	day, _ := parseDate(a.Date)
+	err := s.pool.QueryRow(ctx, dayUndoTarget, a.Target, day, a.Kind).Scan(&a.ID, &a.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Action{}, ErrConflict
+	}
+	return a, err
 }
 
 // Replay recognizes an already committed action even after the underlying

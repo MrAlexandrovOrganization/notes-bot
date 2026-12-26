@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -107,22 +106,6 @@ func mobileDecode(w http.ResponseWriter, r *http.Request, value any) bool {
 		return false
 	}
 	return true
-}
-
-func decodeMobileJSON(body io.Reader, value any) error {
-	decoder := json.NewDecoder(body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(value); err != nil {
-		return err
-	}
-	err := decoder.Decode(new(any))
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-	if err == nil {
-		return errors.New("expected a single JSON value")
-	}
-	return err
 }
 
 func mobileFailure(w http.ResponseWriter, err error) {
@@ -306,10 +289,6 @@ func (a *App) mobileAddTask(w http.ResponseWriter, r *http.Request) {
 		mobileError(w, http.StatusServiceUnavailable)
 		return
 	}
-	if _, err := a.Core.EnsureNote(r.Context(), request.Date); err != nil {
-		mobileFailure(w, err)
-		return
-	}
 	stored, err := client.AddTaskOnce(r.Context(), request.Date, request.Text, "mobile-task:"+request.ID, string(request.TaskID))
 	if err != nil {
 		mobileFailure(w, err)
@@ -356,9 +335,7 @@ func (a *App) mobileAppend(w http.ResponseWriter, r *http.Request) {
 			mobileError(w, http.StatusServiceUnavailable)
 			return
 		}
-		if _, err = a.Core.EnsureNote(r.Context(), request.Date); err == nil {
-			stored, err = client.AppendToNoteOnce(r.Context(), request.Date, request.Text, "android:"+request.ID)
-		}
+		stored, err = client.AppendToNoteOnce(r.Context(), request.Date, request.Text, "android:"+request.ID)
 	}
 	if err != nil {
 		mobileFailure(w, err)
@@ -405,21 +382,40 @@ func (a *App) mobileDeleteTask(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) mobileRating(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		Date   string `json:"date"`
-		Rating int    `json:"rating"`
+		Date     string          `json:"date"`
+		Rating   *int32          `json:"rating"`
+		Expected json.RawMessage `json:"expected_rating"`
 	}
 	if !mobileDecode(w, r, &request) {
 		return
 	}
-	if request.Rating < 0 || request.Rating > 10 {
-		mobileError(w, 400)
+	if request.Rating == nil || *request.Rating < 0 || *request.Rating > 10 {
+		mobileError(w, http.StatusBadRequest)
 		return
 	}
-	if _, err := a.Core.EnsureNote(r.Context(), request.Date); err != nil {
-		mobileFailure(w, err)
-		return
+	var stored bool
+	var err error
+	if request.Expected != nil {
+		// JSON null means "no rating". Zero is a real previous score.
+		var expected *int32
+		if json.Unmarshal(request.Expected, &expected) != nil || (expected != nil && (*expected < 0 || *expected > 10)) {
+			mobileError(w, http.StatusBadRequest)
+			return
+		}
+		client, ok := a.Core.(clients.CheckedRatingService)
+		if !ok {
+			mobileError(w, http.StatusServiceUnavailable)
+			return
+		}
+		stored, err = client.SetCheckedRating(r.Context(), &notespb.SetCheckedRatingRequest{
+			Date: request.Date, ExpectedRating: expected, Rating: request.Rating,
+		})
+	} else {
+		// Only older clients omit the precondition entirely.
+		if _, err = a.Core.EnsureNote(r.Context(), request.Date); err == nil {
+			stored, err = a.Core.UpdateRating(r.Context(), request.Date, int(*request.Rating))
+		}
 	}
-	stored, err := a.Core.UpdateRating(r.Context(), request.Date, request.Rating)
 	if err != nil {
 		mobileFailure(w, err)
 		return
@@ -433,17 +429,17 @@ func (a *App) mobileTask(w http.ResponseWriter, r *http.Request) {
 		Hash  string `json:"content_hash"`
 		Date  string `json:"date"`
 		Index int    `json:"index"`
-		State int    `json:"state"`
+		State *int   `json:"state"`
 		Text  string `json:"text"`
 	}
 	if !mobileDecode(w, r, &request) {
 		return
 	}
-	if request.State < 0 || request.State > 2 || request.Index < 0 {
+	if request.State == nil || *request.State < 0 || *request.State > 2 || request.Index < 0 {
 		mobileError(w, 400)
 		return
 	}
-	stored, err := a.setSelectedTask(r.Context(), request.Date, request.Index, request.Text, request.ID, request.Hash, notespb.TaskState(request.State))
+	stored, err := a.setSelectedTask(r.Context(), request.Date, request.Index, request.Text, request.ID, request.Hash, notespb.TaskState(*request.State))
 	if err != nil {
 		mobileFailure(w, err)
 		return

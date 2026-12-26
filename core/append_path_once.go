@@ -19,9 +19,6 @@ func (r *realNoteStore) AppendByPathOnce(ctx context.Context, relpath, text, ope
 	if err := validateOperationID(operationID); err != nil {
 		return err
 	}
-	if strings.Contains(text, appendMarkerPrefix) {
-		return fmt.Errorf("append text contains a reserved operation marker")
-	}
 	filePath, err := resolveVaultPath(GetConfig(ctx).NotesDir, relpath)
 	if err != nil {
 		return err
@@ -52,7 +49,7 @@ func (r *realNoteStore) AppendByPathOnce(ctx context.Context, relpath, text, ope
 		if !strings.Contains(line, keyPrefix) {
 			continue
 		}
-		if line != marker || found {
+		if strings.TrimSuffix(line, "\r") != marker || found {
 			return ErrOperationConflict
 		}
 		found = true
@@ -69,9 +66,8 @@ func (r *realNoteStore) AppendByPathOnce(ctx context.Context, relpath, text, ope
 		}
 		return syncDirectory(filepath.Dir(filePath))
 	}
-	if len(content) > 0 && content[len(content)-1] != '\n' {
-		content = append(content, '\n')
+	if !validAppendText(text) {
+		return errInvalidAppend
 	}
-	content = append(content, []byte(text+"\n"+marker+"\n")...)
-	return writeFileAtomic(filePath, content, info.Mode().Perm())
+	return writeAppend(filePath, endWithNewline(string(content))+text+"\n", marker, info.Mode().Perm())
 }

@@ -301,3 +301,34 @@ func TestProgressInlineMarks(t *testing.T) {
 	require.Equal(t, []dayReview{}, get("?review=1&cursor="+d2).Reviews)
 	require.Equal(t, 1, s.scans)
 }
+
+func TestDayReviewLateUndoAfterAnotherClientEdit(t *testing.T) {
+	a := testApp(t)
+	core := &noteEditingCore{fakeCore: newFakeCore(), content: "First", revision: "first"}
+	store := newTestReviewStore()
+	a.Core, a.Review = core, store
+	edit := func(req editDayRequest) error { return a.editDayReview(t.Context(), req) }
+	first := editDayRequest{Key: uuid.NewString(), Date: "01-Jan-2026", Kind: "places", Revision: diarytext.Digest(core.content), Value: new(`["Парк"]`)}
+	require.NoError(t, edit(first))
+	core.content = "Updated"
+	clear := editDayRequest{Key: uuid.NewString(), Date: first.Date, Kind: first.Kind, Revision: diarytext.Digest(core.content), Expected: first.Key, Value: new("")}
+	require.NoError(t, edit(clear))
+	next := clear
+	next.Expected, next.Key, next.Value = clear.Key, uuid.NewString(), new(`["Музей"]`)
+	require.NoError(t, edit(next))
+	core.content = "Changed again"
+	require.NoError(t, edit(clear))
+	changed := clear
+	changed.Expected = next.Key
+	require.ErrorIs(t, edit(changed), diaryreview.ErrConflict)
+	changed = clear
+	changed.Value = new("none")
+	require.ErrorIs(t, edit(changed), diaryreview.ErrConflict)
+	changed = clear
+	changed.Key = uuid.NewString()
+	changed.Revision = diarytext.Digest(core.content)
+	require.ErrorIs(t, edit(changed), diaryreview.ErrConflict)
+	require.Len(t, store.seen, 3)
+	require.Equal(t, next.Key, store.daily[first.Date][first.Kind].Key)
+	require.Equal(t, *next.Value, store.daily[first.Date][first.Kind].Value)
+}

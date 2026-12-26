@@ -153,17 +153,11 @@ func (a *App) editDayReview(ctx context.Context, req editDayRequest) error {
 		return err
 	}
 	if action.Op == "undo" {
-		// The decision may predate the current source revision. Bind its undo
-		// to the original card, also for a retry following a lost response.
-		daily, err := a.Review.Daily(ctx, []string{req.Date})
+		var err error
+		action, err = a.Review.BindDayUndo(ctx, action)
 		if err != nil {
 			return err
 		}
-		last := daily[req.Date][req.Kind]
-		if last.Key != req.Expected && last.Key != req.Key {
-			return diaryreview.ErrConflict
-		}
-		action.ID, action.Revision = last.ID, last.Revision
 	}
 	if done, err := a.Review.Replay(ctx, action); err != nil || done {
 		return err

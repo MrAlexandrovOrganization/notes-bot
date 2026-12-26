@@ -41,6 +41,14 @@ func (s testReviewStore) EditDay(ctx context.Context, a diaryreview.Action, expe
 func (s testReviewStore) Blocked(context.Context, []string) (map[string]bool, error) {
 	return s.hidden, nil
 }
+func (s testReviewStore) BindDayUndo(_ context.Context, a diaryreview.Action) (diaryreview.Action, error) {
+	target, ok := s.seen[a.Target]
+	if !ok || target.Date != a.Date || target.Kind != a.Kind || (target.Op != "answer" && target.Op != "later") {
+		return diaryreview.Action{}, diaryreview.ErrConflict
+	}
+	a.ID, a.Revision = target.ID, target.Revision
+	return a, nil
+}
 func (s testReviewStore) Replay(_ context.Context, a diaryreview.Action) (bool, error) {
 	prev, ok := s.seen[a.Key]
 	if ok && prev != a {

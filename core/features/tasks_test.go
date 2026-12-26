@@ -212,3 +212,25 @@ func taskTexts(tasks []Task) []string {
 	}
 	return texts
 }
+
+func TestSetTaskStatusContentOnlyChangesLeadingMarker(t *testing.T) {
+	const title = "Пример - [ ] пример - [?] - [-] - [x] - [X]"
+	for _, marker := range []string{"- [ ]", "- [?]", "- [x]", "- [X]", "- [-]"} {
+		const prefix = "---\nОценка: 7\n---\n- [?] Parent\n\t  "
+		const suffix = "\n- [?] Next\n---\nBody\n"
+		note := prefix + marker + " " + title + suffix
+		before := ParseTasks(t.Context(), note)[1]
+		for _, next := range []TaskState{TaskStateCompleted, TaskStateRejected, TaskStatePending} {
+			if before.State == next {
+				continue
+			}
+			updated, err := SetTaskStatusContent(t.Context(), note, 1, next)
+			require.NoError(t, err)
+			row := ParseTasks(t.Context(), updated)[1]
+			assert.Equal(t, title, row.Text, "from %s to %d", marker, next)
+			assert.Equal(t, next, row.State)
+			assert.True(t, strings.HasPrefix(updated, prefix))
+			assert.True(t, strings.HasSuffix(updated, suffix))
+		}
+	}
+}

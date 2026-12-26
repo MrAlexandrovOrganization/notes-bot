@@ -412,6 +412,9 @@ func (s *NotesServer) AppendToNote(ctx context.Context, req *pb.AppendRequest) (
 	} else {
 		err = s.notes.AppendToNote(ctx, req.Date, req.Text)
 	}
+	if errors.Is(err, errInvalidAppend) {
+		return nil, status.Error(codes.InvalidArgument, errInvalidAppend.Error())
+	}
 	if errors.Is(err, ErrOperationConflict) {
 		return nil, status.Error(codes.AlreadyExists, err.Error())
 	}
@@ -444,6 +447,9 @@ func (s *NotesServer) AppendToNoteByPath(ctx context.Context, req *pb.AppendByPa
 		}
 	} else {
 		err = s.notes.AppendByPath(ctx, req.Relpath, req.Text)
+	}
+	if errors.Is(err, errInvalidAppend) {
+		return nil, status.Error(codes.InvalidArgument, errInvalidAppend.Error())
 	}
 	if errors.Is(err, ErrOperationConflict) {
 		return nil, status.Error(codes.AlreadyExists, err.Error())

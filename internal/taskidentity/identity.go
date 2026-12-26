@@ -32,7 +32,7 @@ type Identity struct {
 
 // TaskIdentity is internal metadata; it never becomes the displayed task title.
 func TaskIdentity(line string) Identity {
-	m := taskMarker.FindStringSubmatch(line)
+	m := taskMarker.FindStringSubmatch(strings.TrimSuffix(line, "\r"))
 	if m == nil {
 		return Identity{}
 	}
@@ -54,7 +54,10 @@ func TaskIdentity(line string) Identity {
 	}
 	return identity
 }
-func StripTaskIdentity(line string) string { return taskMarker.ReplaceAllString(line, "") }
+func StripTaskIdentity(line string) string {
+	body := strings.TrimSuffix(line, "\r")
+	return taskMarker.ReplaceAllString(body, "") + line[len(body):]
+}
 func WithTaskIdentity(line string, identity Identity) string {
 	eventID := identity.EventID
 	if eventID == "" {
@@ -70,7 +73,8 @@ func WithTaskIdentity(line string, identity Identity) string {
 	if identity.GeneratedTaskDate != "" {
 		marker += ":" + identity.GeneratedTaskDate
 	}
-	return strings.TrimRight(StripTaskIdentity(line), " \t") + " " + marker + " -->"
+	body := strings.TrimSuffix(line, "\r")
+	return strings.TrimRight(StripTaskIdentity(body), " \t") + " " + marker + " -->" + line[len(body):]
 }
 
 // Visible removes internal identity stamps from user-facing note content.

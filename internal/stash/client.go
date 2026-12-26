@@ -154,15 +154,18 @@ func (c *Client) Search(ctx context.Context, s Search) (Page, error) {
 	if s.Mode == "search" {
 		p.Set("limit", strconv.Itoa(s.Limit))
 		p.Set("offset", strconv.Itoa(s.Offset))
-		var page Page
+		var page struct {
+			Items []Item `json:"items"`
+			Total *int   `json:"total"`
+		}
 		if err := c.read(ctx, "/items/page?"+p.Encode(), "", nil, &page); err != nil {
 			return Page{}, err
 		}
-		if page.Total < len(page.Items) || len(page.Items) > s.Limit {
+		if page.Items == nil || page.Total == nil || *page.Total < 0 || len(page.Items) != min(s.Limit, max(0, *page.Total-s.Offset)) {
 			return Page{}, ErrUnavailable
 		}
-		if page.Total > 0 || p.Get("q") == "" || s.Offset != 0 {
-			return normalize(page.Items, page.Total, false)
+		if *page.Total > 0 || p.Get("q") == "" || s.Offset != 0 {
+			return normalize(page.Items, *page.Total, false)
 		}
 		p.Del("offset")
 	}
@@ -182,7 +185,7 @@ func normalize(items []Item, total int, similar bool) (Page, error) {
 		return Page{}, ErrUnavailable
 	}
 	if items == nil {
-		items = []Item{}
+		return Page{}, ErrUnavailable
 	}
 	for i := range items {
 		if !validID(items[i].ID) || items[i].CreatedAt.IsZero() || items[i].UpdatedAt.IsZero() {
@@ -246,7 +249,9 @@ func (c *Client) read(ctx context.Context, path, contentType string, body io.Rea
 	case http.StatusBadRequest:
 		return ErrInvalid
 	case http.StatusOK:
-		if json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(out) == nil {
+		const maxResponse = 8 << 20
+		data, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
+		if err == nil && len(data) <= maxResponse && json.Unmarshal(data, out) == nil {
 			return nil
 		}
 	}

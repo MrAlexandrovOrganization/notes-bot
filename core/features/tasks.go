@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.uber.org/zap"
 
@@ -128,65 +129,45 @@ func SetTaskStatusContent(ctx context.Context, content string, taskIndex int, ne
 		return "", fmt.Errorf("invalid line number: %d", lineIdx+1)
 	}
 
-	line := lines[lineIdx]
+	line, crlf := strings.CutSuffix(lines[lineIdx], "\r")
 	identity := taskidentity.TaskIdentity(line)
 	line = taskidentity.StripTaskIdentity(line)
 
-	var newLine string
+	// ParseTasks already identified the checkbox. A second checkbox-looking
+	// sequence anywhere in the title is plain text.
+	body := strings.TrimLeftFunc(line, unicode.IsSpace)
+	indent := line[:len(line)-len(body)]
+	var marker string
 	switch newState {
 	case TaskStatePending:
-		if strings.Contains(line, "- [x]") || strings.Contains(line, "- [X]") {
-			newLine = strings.Replace(line, "- [x]", "- [?]", 1)
-			newLine = strings.Replace(newLine, "- [X]", "- [?]", 1)
-		} else if strings.Contains(line, "- [-]") {
-			newLine = strings.Replace(line, "- [-]", "- [?]", 1)
-		} else if strings.Contains(line, "- [ ]") {
-			newLine = strings.Replace(line, "- [ ]", "- [?]", 1)
-		} else {
-			return "", fmt.Errorf("line %d does not contain a valid task", lineIdx+1)
-		}
-		if idx := strings.Index(newLine, "[completion::"); idx != -1 {
-			end := strings.Index(newLine[idx:], "]") + idx + 1
-			newLine = strings.TrimRight(newLine[:idx], " ") + newLine[end:]
-		}
+		marker = "- [?]"
 	case TaskStateCompleted:
-		if strings.Contains(line, "- [?]") || strings.Contains(line, "- [ ]") {
-			if idx := strings.Index(line, "[completion::"); idx != -1 {
-				end := strings.Index(line[idx:], "]") + idx + 1
-				line = strings.TrimRight(line[:idx], " ") + line[end:]
-			}
-			newLine = strings.Replace(line, "- [?]", "- [x]", 1)
-			newLine = strings.Replace(newLine, "- [ ]", "- [x]", 1)
-		} else if strings.Contains(line, "- [-]") {
-			newLine = strings.Replace(line, "- [-]", "- [x]", 1)
-		} else if strings.Contains(line, "- [x]") || strings.Contains(line, "- [X]") {
-			return "", fmt.Errorf("task already completed")
-		} else {
-			return "", fmt.Errorf("line %d does not contain a valid task", lineIdx+1)
-		}
-		newLine = strings.TrimRight(newLine, " ") + fmt.Sprintf("  [completion:: %s]", time.Now().Format("2006-01-02"))
+		marker = "- [x]"
 	case TaskStateRejected:
-		if strings.Contains(line, "- [?]") || strings.Contains(line, "- [ ]") {
-			newLine = strings.Replace(line, "- [?]", "- [-]", 1)
-			newLine = strings.Replace(newLine, "- [ ]", "- [-]", 1)
-		} else if strings.Contains(line, "- [x]") || strings.Contains(line, "- [X]") {
-			newLine = strings.Replace(line, "- [x]", "- [-]", 1)
-			newLine = strings.Replace(newLine, "- [X]", "- [-]", 1)
-		} else if strings.Contains(line, "- [-]") {
-			return "", fmt.Errorf("task already rejected")
-		} else {
-			return "", fmt.Errorf("line %d does not contain a valid task", lineIdx+1)
-		}
-		if idx := strings.Index(newLine, "[completion::"); idx != -1 {
-			end := strings.Index(newLine[idx:], "]") + idx + 1
-			newLine = strings.TrimRight(newLine[:idx], " ") + newLine[end:]
-		}
+		marker = "- [-]"
 	default:
 		return "", fmt.Errorf("invalid task state: %d", newState)
 	}
-
+	if tasks[taskIndex].State == newState && !strings.HasPrefix(body, "- [ ]") {
+		return "", fmt.Errorf("task already in state %d", newState)
+	}
+	if len(body) < len(marker) || !strings.HasPrefix(body, "- [") {
+		return "", fmt.Errorf("invalid task on line %d", lineIdx+1)
+	}
+	newLine := indent + marker + body[len(marker):]
+	if idx := strings.Index(newLine, "[completion::"); idx != -1 {
+		if _, tail, ok := strings.Cut(newLine[idx:], "]"); ok {
+			newLine = strings.TrimRight(newLine[:idx], " ") + tail
+		}
+	}
+	if newState == TaskStateCompleted {
+		newLine = strings.TrimRight(newLine, " ") + fmt.Sprintf("  [completion:: %s]", time.Now().Format("2006-01-02"))
+	}
 	if identity.ID != "" {
 		newLine = taskidentity.WithTaskIdentity(newLine, identity)
+	}
+	if crlf {
+		newLine += "\r"
 	}
 	lines[lineIdx] = newLine
 	return strings.Join(lines, "\n"), nil

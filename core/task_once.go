@@ -113,6 +113,9 @@ func (s *NotesServer) addTaskOnce(ctx context.Context, req *pb.AddTaskOnceReques
 		ReminderID: req.GetReminderId(), AutomationRuleID: req.GetAutomationRuleId(),
 	}}
 	err := store.AddTaskOnce(ctx, req.GetDate(), req.GetTaskText(), req.GetOperationId(), identity)
+	if errors.Is(err, errInvalidAppend) {
+		return nil, status.Error(codes.InvalidArgument, errInvalidAppend.Error())
+	}
 	if errors.Is(err, ErrOperationConflict) {
 		return nil, status.Error(codes.AlreadyExists, "task operation already used with different input")
 	}

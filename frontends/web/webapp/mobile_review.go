@@ -24,6 +24,7 @@ type diaryReviewStore interface {
 	Daily(context.Context, []string) (map[string]map[string]diaryreview.Action, error)
 	EditDay(context.Context, diaryreview.Action, string) error
 	Blocked(context.Context, []string) (map[string]bool, error)
+	BindDayUndo(context.Context, diaryreview.Action) (diaryreview.Action, error)
 	Replay(context.Context, diaryreview.Action) (bool, error)
 	Apply(context.Context, diaryreview.Action) error
 }

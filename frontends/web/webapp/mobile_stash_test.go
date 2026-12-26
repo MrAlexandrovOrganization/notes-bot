@@ -221,3 +221,24 @@ func TestStashMobileMedia(t *testing.T) {
 	get(stashOtherID+"/file", "bytes=0-1", 503)
 	get("unknown/file", "", 400)
 }
+
+func TestStashMobileRejectsIncompleteUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`null`, 503}, {`{}`, 503}, {`{"total":1}`, 503}, {`{"items":[]}`, 503},
+		{`{"items":null,"total":0}`, 503}, {`{"items":[],"total":null}`, 503},
+		{`{"items":[],"total":1}`, 503}, {`{"items":[],"total":0}BAD`, 503},
+		{`{"items":[],"total":0}{}`, 503}, {`{"items":[],"total":0}`, 200},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			h, token := stashRouter(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, tc.body) })
+			r := mobileRequest(h, "POST", stashPath+"search", token, `{"mode":"search","limit":24}`)
+			require.Equal(t, tc.status, r.Code)
+			if tc.status == 503 {
+				require.JSONEq(t, `{"error":503}`, r.Body.String())
+			}
+		})
+	}
+}

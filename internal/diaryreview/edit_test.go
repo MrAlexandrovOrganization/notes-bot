@@ -133,3 +133,34 @@ func TestConcurrentReviewAndDayEdit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, days[card.Date][KindPeople])
 }
+
+func TestDailyUndoTargetAfterNewerEdit(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	require.NoError(t, s.Migrate(ctx))
+	original := dailyAnswer(KindPlaces, `["Парк"]`)
+	require.NoError(t, s.EditDay(ctx, original, ""))
+	clear := undo(original)
+	require.NoError(t, s.EditDay(ctx, clear, original.Key))
+	latest := dailyAnswer(KindPlaces, `["Музей"]`)
+	require.NoError(t, s.EditDay(ctx, latest, clear.Key))
+	retry := clear
+	retry.ID, retry.Revision = strings.Repeat("c", 64), strings.Repeat("d", 64)
+	bound, err := s.BindDayUndo(ctx, retry)
+	require.NoError(t, err)
+	done, err := s.Replay(ctx, bound)
+	require.NoError(t, err)
+	require.True(t, done)
+	retry.Target = latest.Key
+	bound, err = s.BindDayUndo(ctx, retry)
+	require.NoError(t, err)
+	_, err = s.Replay(ctx, bound)
+	require.ErrorIs(t, err, ErrConflict)
+	retry.Kind = KindPeople
+	_, err = s.BindDayUndo(ctx, retry)
+	require.ErrorIs(t, err, ErrConflict)
+	require.ErrorIs(t, s.EditDay(ctx, undo(original), original.Key), ErrConflict)
+	days, err := s.Daily(ctx, []string{latest.Date})
+	require.NoError(t, err)
+	require.Equal(t, latest, days[latest.Date][KindPlaces])
+}
