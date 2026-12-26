@@ -91,7 +91,15 @@ func reconcile(cards []personcard.Card, old map[string]identity) catalog {
 	assigned := make([]string, len(cards))
 	for i, f := range cards {
 		key := personKey(f.Name)
-		if names[key] > 1 || f.ID != "" && ids[f.ID] > 1 {
+		if names[key] > 1 {
+			// A repeated label cannot identify a person, but an explicit,
+			// unique card UUID still can. Never mint an ID for an ambiguous file.
+			c.exact.claim(key, "")
+			if f.ID == "" {
+				continue
+			}
+		}
+		if f.ID != "" && ids[f.ID] > 1 {
 			c.exact.claim(key, "")
 			continue
 		}
@@ -162,9 +170,30 @@ type People struct {
 	Pending bool
 	Names   []string
 	IDs     map[string]string
-	Aliases map[string]string
-	Changes []Rename
-	values  map[string]map[int]string
+	// Multiple stable IDs may share one display name. IDs remains the
+	// unambiguous lookup used by older, name-only clients.
+	Identities map[string][]string `json:"-"`
+	Aliases    map[string]string
+	Changes    []Rename
+	values     map[string]map[int]string
+}
+
+type PersonChoice struct {
+	ID, Name string
+}
+
+func (p People) Choices(identities bool) []PersonChoice {
+	out := make([]PersonChoice, 0, len(p.Names))
+	for _, name := range p.Names {
+		if ids := p.Identities[name]; identities && len(ids) != 0 {
+			for _, id := range ids {
+				out = append(out, PersonChoice{ID: id, Name: name})
+			}
+		} else {
+			out = append(out, PersonChoice{ID: p.IDs[name], Name: name})
+		}
+	}
+	return out
 }
 
 func (p People) Display(key string, labels []string) []string {
@@ -188,8 +217,14 @@ func (p People) Display(key string, labels []string) []string {
 func (c *catalog) directory() People {
 	p := People{Names: diarytext.Directory(c.names), Aliases: map[string]string{}, values: map[string]map[int]string{}}
 	p.IDs = make(map[string]string, len(p.Names))
+	p.Identities = make(map[string][]string, len(c.live))
+	for id, card := range c.live {
+		name := norm.NFC.String(strings.TrimSpace(card.Name))
+		p.Identities[name] = append(p.Identities[name], id)
+	}
 	for _, name := range p.Names {
 		p.IDs[name] = c.exact[personKey(name)]
+		slices.Sort(p.Identities[name])
 	}
 	for alias, id := range c.aliases {
 		if _, current := c.exact[alias]; !current && id != "" {

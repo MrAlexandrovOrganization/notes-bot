@@ -3,6 +3,7 @@ package webapp
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -13,7 +14,10 @@ import (
 )
 
 func (a *App) galleryArchive(w http.ResponseWriter, r *http.Request) error {
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return galleryreview.ErrInvalid
+	}
 	if q.Has("id") {
 		if len(q) != 1 || len(q["id"]) != 1 {
 			return galleryreview.ErrInvalid
@@ -26,6 +30,9 @@ func (a *App) galleryArchive(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	limit := 36
+	if q.Has("people") && (len(q["people"]) != 1 || q.Get("people") == "") {
+		return galleryreview.ErrInvalid
+	}
 	if q.Has("limit") {
 		n, err := strconv.Atoi(q.Get("limit"))
 		if err != nil {
@@ -33,7 +40,7 @@ func (a *App) galleryArchive(w http.ResponseWriter, r *http.Request) error {
 		}
 		limit = n
 	}
-	page, err := a.Gallery.Archive(r.Context(), q.Get("cursor"), q.Get("period"), q.Get("tag"), limit)
+	page, err := a.Gallery.Archive(r.Context(), q.Get("cursor"), q.Get("period"), q.Get("tag"), q.Get("people"), limit)
 	if err != nil {
 		return err
 	}
@@ -53,13 +60,17 @@ type galleryDirectory struct {
 }
 
 func (a *App) galleryDirectory(w http.ResponseWriter, r *http.Request) error {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || q.Has("identities") && (len(q["identities"]) != 1 || q.Get("identities") != "true") {
+		return galleryreview.ErrInvalid
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	d := galleryDirectory{People: []galleryEntry{}, Places: []galleryEntry{}}
 	people := a.dayPeople(ctx)
-	for _, name := range people.Names {
-		if utf8.RuneCountInString(name) <= 48 {
-			d.People = append(d.People, galleryEntry{ID: people.IDs[name], Name: name})
+	for _, person := range people.Choices(q.Has("identities")) {
+		if utf8.RuneCountInString(person.Name) <= 48 {
+			d.People = append(d.People, galleryEntry{ID: person.ID, Name: person.Name})
 		}
 	}
 	seen := map[string]bool{}

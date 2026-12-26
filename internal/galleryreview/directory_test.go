@@ -35,19 +35,23 @@ func TestPublishDirectoryContract(t *testing.T) {
 
 	id, duplicate := uuid.NewString(), uuid.NewString()
 	name := strings.Repeat("Я", 48)
+	first, second, third := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	directory := diaryreview.People{
 		Names: []string{name, name + "А", "Без ID", "Нуль", "Копия", "Повтор", "Тёзка", "тёзка", "Ошибка", "Иной формат"},
 		IDs: map[string]string{
 			name: id, name + "А": uuid.NewString(), "Нуль": uuid.Nil.String(),
-			"Копия": duplicate, "Повтор": duplicate, "Тёзка": uuid.NewString(), "тёзка": uuid.NewString(),
+			"Копия": duplicate, "Повтор": duplicate,
 			"Ошибка": "invalid", "Иной формат": "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
 			"Удалён": uuid.NewString(),
 		},
-		Aliases: map[string]string{"псевдоним": name},
-		Changes: []diaryreview.Rename{{To: "История"}},
+		Identities: map[string][]string{"Тёзка": {first, second}, "тёзка": {third}},
+		Aliases:    map[string]string{"псевдоним": name},
+		Changes:    []diaryreview.Rename{{To: "История"}},
 	}
 	require.NoError(t, client.PublishDirectory(t.Context(), directory))
-	require.JSONEq(t, `{"people":[{"id":"`+id+`","name":"`+name+`"}]}`, <-body)
+	require.JSONEq(t, `{"people":[{"id":"`+id+`","name":"`+name+`"},
+		{"id":"`+first+`","name":"Тёзка"},{"id":"`+second+`","name":"Тёзка"},
+		{"id":"`+third+`","name":"тёзка"}]}`, <-body)
 	require.NoError(t, client.PublishDirectory(t.Context(), diaryreview.People{}))
 	require.JSONEq(t, `{"people":[]}`, <-body)
 }

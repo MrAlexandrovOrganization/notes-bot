@@ -18,6 +18,18 @@ var archiveCursor = regexp.MustCompile(`^[a-zA-Z0-9_-]{0,160}$`)
 // an empty list alone cannot tell a cleared field from an explicit answer.
 type AssignmentState string
 
+// Gallery only sends this flag for an explicit decision to skip people.
+// The associated state stays "inapplicable" for older clients.
+type SkipFlag bool
+
+func (s *SkipFlag) UnmarshalJSON(data []byte) error {
+	if string(data) != "true" {
+		return ErrUnavailable
+	}
+	*s = true
+	return nil
+}
+
 func explicitAnswer(value string) bool {
 	return value == "none" || value == "unknown" || value == "inapplicable"
 }
@@ -37,6 +49,7 @@ func (s *AssignmentState) UnmarshalJSON(data []byte) error {
 type Assignment struct {
 	Revision string          `json:"revision"`
 	State    AssignmentState `json:"state,omitempty"`
+	Skipped  SkipFlag        `json:"skipped,omitempty"`
 	Values   []string        `json:"values"`
 	IDs      []string        `json:"ids"`
 }
@@ -76,7 +89,7 @@ func (a Action) validAnswer() bool {
 	if a.Target != "" {
 		return false
 	}
-	if explicitAnswer(a.Value) {
+	if explicitAnswer(a.Value) || a.Kind == "people" && a.Value == "skip" {
 		return a.Op == "answer" || a.IDs != nil && len(a.IDs) == 0
 	}
 	var values []string
@@ -93,6 +106,9 @@ func (p Photo) valid() bool {
 	if !digest.MatchString(p.ID) || p.Tags == nil {
 		return false
 	}
+	if p.Places.Skipped || p.People.Skipped && p.People.State != "inapplicable" {
+		return false
+	}
 	for _, a := range []Assignment{p.People, p.Places} {
 		if !digest.MatchString(a.Revision) || !validAssignment(a.Values, a.IDs) {
 			return false
@@ -104,12 +120,18 @@ func (p Photo) valid() bool {
 	return true
 }
 
-func (c *Client) Archive(ctx context.Context, cursor, period, tag string, limit int) (ArchivePage, error) {
+func (c *Client) Archive(ctx context.Context, cursor, period, tag, people string, limit int) (ArchivePage, error) {
 	if limit < 1 || limit > 100 || !archiveCursor.MatchString(cursor) || len(period) > 10 || len(tag) > 512 {
 		return ArchivePage{}, ErrInvalid
 	}
 	// Gallery owns the calendar and tag normalization used by the website.
 	q := url.Values{"limit": {strconv.Itoa(limit)}, "cursor": {cursor}, "period": {period}, "tag": {tag}}
+	if people != "" {
+		if people != "unmarked" {
+			return ArchivePage{}, ErrInvalid
+		}
+		q.Set("people", people)
+	}
 	var page ArchivePage
 	if err := c.json(ctx, "archive?"+q.Encode(), nil, &page); err != nil {
 		return ArchivePage{}, err
@@ -120,6 +142,11 @@ func (c *Client) Archive(ctx context.Context, cursor, period, tag string, limit 
 	seen := map[string]bool{}
 	for _, p := range page.Photos {
 		if !p.valid() || seen[p.ID] {
+			return ArchivePage{}, ErrUnavailable
+		}
+		// Reject an unfiltered response instead of dropping photos locally
+		// and returning a cursor for a different set of results.
+		if people == "unmarked" && p.People.State != "none" && p.People.State != "inapplicable" {
 			return ArchivePage{}, ErrUnavailable
 		}
 		seen[p.ID] = true
