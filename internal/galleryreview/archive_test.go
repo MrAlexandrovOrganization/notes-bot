@@ -1,0 +1,45 @@
+package galleryreview
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestArchiveAssignmentState(t *testing.T) {
+	revision := strings.Repeat("a", 64)
+	empty := `"values":[],"ids":[]`
+	selected := `"values":["Ира"],"ids":[""]`
+	for _, test := range []struct {
+		state  string
+		values string
+		ok     bool
+	}{
+		{"", empty, true}, {"", selected, true}, // Before Gallery sent state.
+		{`"empty"`, empty, true}, {`"selected"`, selected, true},
+		{`"none"`, empty, true}, {`"unknown"`, empty, true},
+		{`"inapplicable"`, empty, true}, {`"later"`, empty, true},
+		{`"selected"`, empty, false}, {`"none"`, selected, false},
+		{`"empty"`, selected, false}, {`"unknown"`, selected, false},
+		{`"later"`, selected, false}, {`"inapplicable"`, selected, false},
+		{`""`, empty, false}, {`null`, empty, false}, {`"answered"`, empty, false},
+		{`"none"`, `"values":[],"ids":null`, false},
+	} {
+		raw := `{"revision":"` + revision + `",` + test.values
+		if test.state != "" {
+			raw += `,"state":` + test.state
+		}
+		raw += "}"
+		var field Assignment
+		err := json.Unmarshal([]byte(raw), &field)
+		photo := Photo{ID: revision, Tags: []string{"Фото"}, People: field, Places: field}
+		require.Equal(t, test.ok, err == nil && photo.valid(), raw)
+		if test.ok {
+			data, err := json.Marshal(field)
+			require.NoError(t, err)
+			require.JSONEq(t, raw, string(data))
+		}
+	}
+}

@@ -34,8 +34,8 @@ func TestGalleryArchiveMobile(t *testing.T) {
 	geo := &webGeoRemindersClient{places: []*loc.Place{{Id: placeID, Name: "Парк", Latitude: 12.34, Longitude: 56.78}}}
 	a.GeoReminders = geo
 	id, revision := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	empty := galleryreview.Assignment{Revision: revision, Values: []string{}, IDs: []string{}}
-	photo := galleryreview.Photo{ID: id, Tags: []string{"Фото #1"}, People: empty, Places: galleryreview.Assignment{Revision: revision, Values: []string{"Парк"}, IDs: []string{placeID}}}
+	nobody := galleryreview.Assignment{Revision: revision, State: "none", Values: []string{}, IDs: []string{}}
+	photo := galleryreview.Photo{ID: id, Tags: []string{"Фото #1"}, People: nobody, Places: galleryreview.Assignment{Revision: revision, State: "selected", Values: []string{"Парк"}, IDs: []string{placeID}}}
 	secret := strings.Repeat("X", 48)
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "photos.test" || r.Header.Get("Authorization") != "Bearer "+secret || r.Header.Get("Cookie") != "" {
@@ -115,7 +115,68 @@ func TestGalleryArchiveMobile(t *testing.T) {
 	post(`["Парк"]`, []string{placeID}, 200)
 	post("[]", []string{}, 200)
 	post("[]", nil, 400)
+	for _, invalid := range []string{"later", "empty", "selected", "NONE", " none", `"none"`, "null"} {
+		post(invalid, []string{}, 400)
+	}
 	post(`["Парк"]`, []string{}, 400)
 	post(`["Парк"]`, []string{"bad"}, 400)
 	post(`["Парк","Кино"]`, []string{placeID, placeID}, 400)
+}
+
+func TestGalleryExplicitAnswersMobile(t *testing.T) {
+	// This store fails on any attempt to enqueue a person or create a card.
+	a := testApp(t)
+	a.Review = &progressMarksStore{testReviewStore: newTestReviewStore()}
+	sent := make(chan galleryreview.Action, 1)
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got galleryreview.Action
+		if r.Method != "POST" || r.URL.Path != "/api/notes/action" || json.NewDecoder(r.Body).Decode(&got) != nil {
+			t.Error("unexpected Gallery request")
+			w.WriteHeader(500)
+			return
+		}
+		sent <- got
+		_, _ = w.Write([]byte(`{"stored":true}`))
+	}))
+	defer service.Close()
+	var err error
+	a.Gallery, err = galleryreview.New(strings.TrimPrefix(service.URL, "http://"), "photos.test", strings.Repeat("X", 48))
+	require.NoError(t, err)
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	post := func(action galleryreview.Action, want int) {
+		t.Helper()
+		data, err := json.Marshal(action)
+		require.NoError(t, err)
+		res := mobileRequest(router, "POST", "/mobile/v1/review/gallery/action", token, string(data))
+		require.Equal(t, want, res.Code, string(data))
+		if want == 200 {
+			require.Len(t, sent, 1)
+			require.Equal(t, action, <-sent)
+		} else {
+			require.Empty(t, sent)
+		}
+	}
+	for _, kind := range []string{"people", "places"} {
+		for _, value := range []string{"none", "inapplicable", "unknown", "[]"} {
+			action := galleryreview.Action{
+				ID: strings.Repeat("a", 64), Revision: strings.Repeat("b", 64),
+				Kind: kind, Key: uuid.NewString(), Op: "edit", Value: value, IDs: []string{},
+			}
+			post(action, 200)
+			post(action, 200)
+			action.Target = uuid.NewString()
+			post(action, 400)
+			action.Target, action.IDs = "", []string{uuid.NewString()}
+			post(action, 400)
+			action.IDs = nil
+			post(action, 400)
+			action.Key, action.Op = uuid.NewString(), "answer"
+			if value == "[]" {
+				post(action, 400)
+			} else {
+				post(action, 200)
+			}
+		}
+	}
 }

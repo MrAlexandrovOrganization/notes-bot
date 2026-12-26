@@ -17,8 +17,9 @@ import (
 func TestGallerySearchMobile(t *testing.T) {
 	a := testApp(t)
 	id := strings.Repeat("b", 64)
-	field := galleryreview.Assignment{Revision: strings.Repeat("a", 64), Values: []string{}, IDs: []string{}}
+	field := galleryreview.Assignment{State: "later", Revision: strings.Repeat("a", 64), Values: []string{}, IDs: []string{}}
 	photo := galleryreview.Photo{ID: id, People: field, Places: field, Tags: []string{"Маяк"}}
+	photo.Places.State = "inapplicable"
 	secret := strings.Repeat("X", 48)
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +56,8 @@ func TestGallerySearchMobile(t *testing.T) {
 			reply.Photos = append(reply.Photos, photo)
 		case "bad":
 			reply.Photos[0].ID = "invalid"
+		case "badState":
+			reply.Photos[0].People.State = "selected"
 		case "missingFlag":
 			_, _ = w.Write([]byte(`{"photos":[]}`))
 			return
@@ -83,10 +86,13 @@ func TestGallerySearchMobile(t *testing.T) {
 		post(raw, 400)
 	}
 	require.Zero(t, calls.Load())
-	require.Contains(t, post(`{"query":" Маяк "}`, 200), `"semantic_available":false`)
+	result := post(`{"query":" Маяк "}`, 200)
+	require.Contains(t, result, `"semantic_available":false`)
+	require.Contains(t, result, `"state":"later"`)
+	require.Contains(t, result, `"state":"inapplicable"`)
 	require.Contains(t, post(`{"similar_id":"`+strings.Repeat("c", 64)+`","limit":1}`, 200), `"semantic_available":true`)
 	post(`{"similar_id":"`+id+`","limit":1}`, 503)
-	for q, status := range map[string]int{"pending": 409, "absent": 404, "denied": 503, "duplicate": 503, "bad": 503, "missingFlag": 503} {
+	for q, status := range map[string]int{"pending": 409, "absent": 404, "denied": 503, "duplicate": 503, "bad": 503, "badState": 503, "missingFlag": 503} {
 		post(`{"query":"`+q+`"}`, status)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -13,10 +14,31 @@ import (
 // randomized review queue it includes answered and deferred photos.
 var archiveCursor = regexp.MustCompile(`^[a-zA-Z0-9_-]{0,160}$`)
 
+// Older Gallery versions omit state. Preserve that distinction on the wire:
+// an empty list alone cannot tell a cleared field from an explicit answer.
+type AssignmentState string
+
+func explicitAnswer(value string) bool {
+	return value == "none" || value == "unknown" || value == "inapplicable"
+}
+
+func (s *AssignmentState) UnmarshalJSON(data []byte) error {
+	var value string
+	if json.Unmarshal(data, &value) != nil {
+		return ErrUnavailable
+	}
+	if value != "empty" && value != "selected" && value != "later" && !explicitAnswer(value) {
+		return ErrUnavailable
+	}
+	*s = AssignmentState(value)
+	return nil
+}
+
 type Assignment struct {
-	Revision string   `json:"revision"`
-	Values   []string `json:"values"`
-	IDs      []string `json:"ids"`
+	Revision string          `json:"revision"`
+	State    AssignmentState `json:"state,omitempty"`
+	Values   []string        `json:"values"`
+	IDs      []string        `json:"ids"`
 }
 
 type Photo struct {
@@ -32,13 +54,17 @@ type ArchivePage struct {
 	NextCursor string  `json:"next_cursor"`
 }
 
+func validLabels(values []string) bool {
+	return values != nil && len(values) <= 50 && !slices.Contains(values, "")
+}
+
 func validAssignment(values, ids []string) bool {
-	if values == nil || ids == nil || len(values) != len(ids) || len(values) > 50 {
+	if !validLabels(values) || ids == nil || len(values) != len(ids) {
 		return false
 	}
 	seen := map[string]bool{}
-	for i, id := range ids {
-		if values[i] == "" || id != "" && (!validKey(id) || seen[id]) {
+	for _, id := range ids {
+		if id != "" && (!validKey(id) || seen[id]) {
 			return false
 		}
 		seen[id] = true
@@ -46,9 +72,21 @@ func validAssignment(values, ids []string) bool {
 	return true
 }
 
-func (a Action) validEdit() bool {
+func (a Action) validAnswer() bool {
+	if a.Target != "" {
+		return false
+	}
+	if explicitAnswer(a.Value) {
+		return a.Op == "answer" || a.IDs != nil && len(a.IDs) == 0
+	}
 	var values []string
-	return a.Target == "" && json.Unmarshal([]byte(a.Value), &values) == nil && validAssignment(values, a.IDs)
+	if json.Unmarshal([]byte(a.Value), &values) != nil {
+		return false
+	}
+	if a.Op == "answer" {
+		return len(values) > 0 && validLabels(values)
+	}
+	return validAssignment(values, a.IDs)
 }
 
 func (p Photo) valid() bool {
@@ -57,6 +95,9 @@ func (p Photo) valid() bool {
 	}
 	for _, a := range []Assignment{p.People, p.Places} {
 		if !digest.MatchString(a.Revision) || !validAssignment(a.Values, a.IDs) {
+			return false
+		}
+		if a.State != "" && (a.State == "selected") != (len(a.Values) > 0) {
 			return false
 		}
 	}

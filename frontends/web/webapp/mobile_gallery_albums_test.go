@@ -109,6 +109,8 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 	check(exchange{"GET", "?offset=0", "", 200, list}, 200, list)
 	detail := "/" + id + "?offset=12"
 	check(exchange{"GET", detail, "", 200, strings.Replace(page, `"status"`, `"vectors":["`+secret+`"],"status"`, 1)}, 200, page)
+	answered := strings.Replace(page, `"places":{`, `"places":{"state":"unknown",`, 1)
+	check(exchange{"GET", detail, "", 200, answered}, 200, answered)
 	confirmed := strings.Replace(strings.Replace(page, ref, saved, 1), `"status":"pending"`, `"status":"confirmed","person_id":"`+alias+`","label":"Лена"`, 1)
 	check(exchange{"GET", detail, "", 200, confirmed}, 200, confirmed)
 	for _, e := range []exchange{

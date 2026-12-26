@@ -144,12 +144,8 @@ func (c *Client) Apply(ctx context.Context, a Action) error {
 		return ErrInvalid
 	}
 	switch a.Op {
-	case "edit":
-		if !a.validEdit() {
-			return ErrInvalid
-		}
-	case "answer":
-		if a.Target != "" || a.Value == "" {
+	case "edit", "answer":
+		if !a.validAnswer() {
 			return ErrInvalid
 		}
 	case "later":
