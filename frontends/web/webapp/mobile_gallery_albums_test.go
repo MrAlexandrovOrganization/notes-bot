@@ -1,6 +1,7 @@
 package webapp
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"notes-bot/internal/diaryreview"
 	"notes-bot/internal/galleryreview"
 )
 
@@ -69,14 +71,15 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 	require.NoError(t, err)
 	router := a.NewMobileRouter()
 	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
-	for _, suffix := range []string{"", "/" + id, "/marks", "/move"} {
+	for _, suffix := range []string{"", "/" + id, "/marks", "/move", "/assign"} {
 		method := "GET"
-		if suffix == "/marks" || suffix == "/move" {
+		if suffix == "/marks" || suffix == "/move" || suffix == "/assign" {
 			method = "POST"
 		}
 		require.Equal(t, 401, mobileRequest(router, method, path+suffix, "", "").Code)
 	}
-	for _, suffix := range []string{"?offset=-1", "?offset=10000001", "?offset=0&offset=1", "?offset=abc", "?limit=12", "/bad"} {
+	for _, suffix := range []string{"?offset=-1", "?offset=10000001", "?offset=0&offset=1", "?offset=abc", "?limit=12", "/bad",
+		"?pending=true", "/" + id + "?pending=1", "/" + id + "?pending=true&pending=true", "/" + id + "?offset=0&other=1"} {
 		require.Equal(t, 400, mobileRequest(router, "GET", path+suffix, token, "").Code, suffix)
 	}
 	for _, body := range []string{
@@ -92,6 +95,25 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 		strings.Replace(split, "split", "merge", 1), strings.Replace(move, ref, ref+","+ref, 1)} {
 		require.Equal(t, 400, mobileRequest(router, "POST", path+"/move", token, body).Code)
 	}
+	snapshot := strings.Repeat("e", 64)
+	albumRef := `{"id":"` + id + `","revision":"` + snapshot + `"}`
+	otherRef := strings.Replace(albumRef, id, target, 1)
+	requestID := uuid.NewString()
+	start := `{"request_id":"` + requestID + `","albums":[`
+	choice := `,"person_id":"` + alias + `"`
+	merge := start + albumRef + "," + otherRef + `]}`
+	assign := start + albumRef + "," + otherRef + `]` + choice + `}`
+	name := start + albumRef + `],"label":"Анна"}`
+	for _, body := range []string{
+		`{}`, start + `]}`, start + albumRef + `]}`, strings.Replace(assign, otherRef, albumRef, 1),
+		strings.Replace(assign, requestID, uuid.Nil.String(), 1), strings.Replace(assign, snapshot, strings.ToUpper(snapshot), 1),
+		strings.Replace(assign, choice, choice+`,"label":"Анна"`, 1), strings.Replace(assign, alias, person, 1),
+		strings.Replace(assign, choice, `,"person_id":null`, 1), strings.Replace(assign, choice, `,"label":""`, 1),
+		strings.Replace(name, "Анна", strings.Repeat("Я", 49), 1), strings.Replace(assign, choice, `,"extra":[]`, 1),
+	} {
+		require.Equal(t, 400, mobileRequest(router, "POST", path+"/assign", token, body).Code, body)
+	}
+	require.Equal(t, 400, mobileRequest(router, "POST", path+"/assign?all=true", token, merge).Code)
 	require.Zero(t, calls.Load())
 
 	check := func(e exchange, want int, expected string) {
@@ -107,12 +129,35 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 		}
 	}
 	check(exchange{"GET", "?offset=0", "", 200, list}, 200, list)
+	versioned := strings.Replace(info, `"count"`, `"revision":"`+snapshot+`","count"`, 1)
+	withRevision := strings.Replace(list, info, versioned, 1)
+	check(exchange{"GET", "?offset=0", "", 200, withRevision}, 200, withRevision)
+	check(exchange{"GET", "?offset=0", "", 200, strings.Replace(withRevision, snapshot, "oops", 1)}, 503, "")
+	pending := strings.Replace(strings.Replace(page, info, versioned, 1), `"offset":12`, `"offset":0`, 1)
+	pendingPath := "/" + id + "?offset=0&pending=true"
+	check(exchange{"GET", pendingPath, "", 200, pending}, 200, pending)
+	check(exchange{"GET", pendingPath, "", 200, strings.Replace(pending, `"more":false`, `"more":true`, 1)}, 503, "")
+	last := strings.Replace(strings.Replace(pending, `"count":13,"unconfirmed":1`, `"count":32,"unconfirmed":13`, 1), `"offset":0`, `"offset":12`, 1)
+	check(exchange{"GET", "/" + id + "?offset=12&pending=true", "", 200, last}, 200, last)
+	empty := `{"album":{"id":"` + id + `","title":"Альбом","label":"","count":13,"unconfirmed":0},"faces":[],"people":[],"matches":{},"offset":0,"more":false,"photos":[]}`
+	check(exchange{"GET", pendingPath, "", 200, empty}, 200, empty)
+	result := `{"album_id":"` + target + `","count":35,"confirmed":35}`
+	for _, body := range []string{assign, assign, name, merge} {
+		check(exchange{"POST", "/assign", body, 200, result}, 200, result)
+	}
+	check(exchange{"POST", "/assign", assign, 409, secret}, 409, "")
+	check(exchange{"POST", "/assign", assign, 404, secret}, 404, "")
+	for _, bad := range []string{strings.Replace(result, target, "bad", 1), strings.Replace(result, `"count":35`, `"count":0`, 1),
+		strings.Replace(result, `"confirmed":35`, `"confirmed":36`, 1), strings.Replace(result, `,"confirmed":35`, "", 1)} {
+		check(exchange{"POST", "/assign", assign, 200, bad}, 503, "")
+	}
 	detail := "/" + id + "?offset=12"
 	check(exchange{"GET", detail, "", 200, strings.Replace(page, `"status"`, `"vectors":["`+secret+`"],"status"`, 1)}, 200, page)
 	answered := strings.Replace(page, `"places":{`, `"places":{"state":"unknown",`, 1)
 	check(exchange{"GET", detail, "", 200, answered}, 200, answered)
 	confirmed := strings.Replace(strings.Replace(page, ref, saved, 1), `"status":"pending"`, `"status":"confirmed","person_id":"`+alias+`","label":"Лена"`, 1)
 	check(exchange{"GET", detail, "", 200, confirmed}, 200, confirmed)
+	check(exchange{"GET", pendingPath, "", 200, strings.Replace(confirmed, `"offset":12`, `"offset":0`, 1)}, 503, "")
 	for _, e := range []exchange{
 		{"POST", "/marks", confirm, 200, `{"faces":[` + saved + `],"label":"Лена"}`},
 		{"POST", "/marks", caption, 200, `{"faces":[` + saved + `],"label":"Лена"}`},
@@ -137,4 +182,58 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 	check(exchange{"POST", "/marks", confirm, 409, secret}, 409, "")
 	check(exchange{"GET", detail, "", 404, secret}, 404, "")
 	check(exchange{"POST", "/move", move, 401, secret}, 503, "")
+}
+
+func TestGalleryAlbumsMobileRefillsDirectory(t *testing.T) {
+	a := testApp(t)
+	id, note := uuid.NewString(), uuid.NewString()
+	store := directoryStore{directory: diaryreview.People{Names: []string{"Анна"}, IDs: map[string]string{"Анна": note}}}
+	a.Core, a.Review = directoryCore{}, store
+	const albums = "/mobile/v1/review/gallery/albums/"
+	path := albums + id + "?offset=0&pending=true"
+	empty := `{"album":{"id":"` + id + `","title":"Альбом","label":"","count":13,"unconfirmed":0},"faces":[],"people":[],"directory_available":false,"matches":{},"offset":0,"more":false,"photos":[]}`
+	picker := `"people":[{"id":"` + strings.Repeat("a", 64) + `","name":"Анна"},{"id":"` + strings.Repeat("b", 64) + `","name":"Анна"}],"directory_available":true`
+	ready := strings.Replace(empty, `"people":[],"directory_available":false`, picker, 1)
+	var published atomic.Bool
+	var calls atomic.Int32
+	gallery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.RequestURI {
+		case "/api/notes/albums/" + id + "?offset=0&pending=true":
+			if published.Load() {
+				_, _ = io.WriteString(w, ready)
+			} else {
+				_, _ = io.WriteString(w, empty)
+			}
+		case "/api/notes/people/directory":
+			data, err := io.ReadAll(r.Body)
+			if err != nil || r.Method != "POST" || string(data) != `{"people":[{"id":"`+note+`","name":"Анна"}]}` {
+				t.Error("unexpected directory publication")
+			}
+			published.Store(true)
+			_, _ = io.WriteString(w, `{"stored":true}`)
+		default:
+			t.Error("unexpected request")
+			http.NotFound(w, r)
+		}
+	}))
+	defer gallery.Close()
+	var err error
+	a.Gallery, err = galleryreview.New(strings.TrimPrefix(gallery.URL, "http://"), "gallery.test", strings.Repeat("x", 48))
+	require.NoError(t, err)
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	check := func(body string, count int32) {
+		resp := mobileRequest(router, "GET", path, token, "")
+		require.Equal(t, 200, resp.Code)
+		require.JSONEq(t, body, resp.Body.String())
+		require.NotContains(t, resp.Body.String(), note)
+		require.Equal(t, count, calls.Load())
+	}
+	check(ready, 3)
+	check(ready, 4)
+	published.Store(false)
+	store.err = context.DeadlineExceeded
+	a.Review = store
+	check(empty, 5)
 }

@@ -45,6 +45,9 @@ type App struct {
 	Pomodoro       pomodoroStore
 	Logger         *zap.Logger
 
+	// Bound concurrent directory refreshes after a Gallery restart.
+	galleryDirectoryMu sync.Mutex
+
 	// revokedSessions tracks logged-out session IDs until their natural
 	// expiry, so a stolen cookie cannot outlive a logout.
 	sessionsMu      sync.Mutex

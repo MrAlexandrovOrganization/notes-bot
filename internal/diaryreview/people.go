@@ -136,6 +136,54 @@ func (c *catalog) bind(ctx context.Context, tx pgx.Tx, vault PersonVault, item s
 	return id, err
 }
 
+// ReadPersonDirectory is the read-only path for a missing Gallery picker.
+// Never allocate an ID or infer a rename here. A legacy card must match the
+// exact name and revision previously recorded by the normal background sync.
+func (s *Store) ReadPersonDirectory(ctx context.Context, vault PersonVault) (People, error) {
+	cards, err := vault.PersonCards(ctx)
+	if err != nil {
+		return People{}, err
+	}
+	rows, err := s.pool.Query(ctx, peopleRead)
+	if err != nil {
+		return People{}, err
+	}
+	saved, err := pgx.CollectRows(rows, pgx.RowToStructByPos[identity])
+	if err != nil {
+		return People{}, err
+	}
+	legacy := candidates{}
+	for _, p := range saved {
+		if !p.Embedded {
+			legacy.claim(p.Name+"\x00"+p.Revision, p.ID)
+		}
+	}
+	// Build the same picker as the normal sync. Duplicate IDs are
+	// ambiguous even when the cards have different display names.
+	ids := make([]string, len(cards))
+	counts := map[string]int{}
+	for i, card := range cards {
+		id := card.ID
+		if id == "" {
+			id = legacy[card.Name+"\x00"+card.Revision]
+		}
+		ids[i] = id
+		counts[id]++
+	}
+	c := catalog{live: map[string]identity{}, exact: candidates{}, aliases: candidates{}}
+	for i, card := range cards {
+		id := ids[i]
+		if validKey(id) && counts[id] == 1 {
+			c.names = append(c.names, card.Name)
+			c.add(identity{ID: id, Name: card.Name}, nil)
+		}
+	}
+	if len(cards) != 0 && len(c.live) == 0 {
+		return People{}, ErrConflict
+	}
+	return c.directory(), nil
+}
+
 // SyncPeople resolves only active selections. Reads refresh identities but
 // never create files. New file requests are committed with their diary action
 // and retried after restart. Serialize scans so an old snapshot cannot undo

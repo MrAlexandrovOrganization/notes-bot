@@ -17,6 +17,7 @@ type Cover struct {
 }
 
 type Album struct {
+	Revision    string `json:"revision,omitempty"`
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	Label       string `json:"label"`
@@ -55,13 +56,14 @@ type Face struct {
 }
 
 type AlbumPage struct {
-	Album   Album            `json:"album"`
-	Faces   []Face           `json:"faces"`
-	Photos  []Photo          `json:"photos"`
-	People  []directoryEntry `json:"people"`
-	Matches struct{}         `json:"matches"`
-	Offset  int              `json:"offset"`
-	More    bool             `json:"more"`
+	DirectoryAvailable *bool            `json:"directory_available,omitempty"`
+	Album              Album            `json:"album"`
+	Faces              []Face           `json:"faces"`
+	Photos             []Photo          `json:"photos"`
+	People             []directoryEntry `json:"people"`
+	Matches            struct{}         `json:"matches"`
+	Offset             int              `json:"offset"`
+	More               bool             `json:"more"`
 }
 
 func (c Cover) valid() bool {
@@ -78,7 +80,7 @@ func validCaption(s string) bool {
 }
 
 func (a Album) valid() bool {
-	return validKey(a.ID) && validCaption(a.Title) && a.Count > 0 && a.Unconfirmed >= 0 && a.Unconfirmed <= a.Count &&
+	return validKey(a.ID) && (a.Revision == "" || digest.MatchString(a.Revision)) && validCaption(a.Title) && a.Count > 0 && a.Unconfirmed >= 0 && a.Unconfirmed <= a.Count &&
 		(a.Label == "" && a.PersonID == "" || validCaption(a.Label) && (a.PersonID == "" || digest.MatchString(a.PersonID))) &&
 		(a.Cover == nil || a.Cover.valid())
 }
@@ -124,16 +126,24 @@ func (c *Client) Albums(ctx context.Context, offset int) (AlbumList, error) {
 	return list, nil
 }
 
-func (c *Client) Album(ctx context.Context, id string, offset int) (AlbumPage, error) {
+func (c *Client) Album(ctx context.Context, id string, offset int, pending bool) (AlbumPage, error) {
 	if !validKey(id) || offset < 0 || offset > maxAlbumOffset {
 		return AlbumPage{}, ErrInvalid
 	}
+	path := "albums/" + id + "?offset=" + strconv.Itoa(offset)
+	if pending {
+		path += "&pending=true"
+	}
 	var p AlbumPage
-	if err := c.json(ctx, "albums/"+id+"?offset="+strconv.Itoa(offset), nil, &p); err != nil {
+	if err := c.json(ctx, path, nil, &p); err != nil {
 		return AlbumPage{}, err
 	}
+	total := p.Album.Count
+	if pending {
+		total = p.Album.Unconfirmed
+	}
 	if !p.Album.valid() || p.Album.ID != id || p.Offset != offset || p.People == nil || p.Faces == nil || p.Photos == nil ||
-		len(p.Faces) != len(p.Photos) || len(p.Faces) != min(12, max(0, p.Album.Count-offset)) || p.More != (offset+len(p.Faces) < p.Album.Count) {
+		len(p.Faces) != len(p.Photos) || len(p.Faces) != min(12, max(0, total-offset)) || p.More != (offset+len(p.Faces) < total) {
 		return AlbumPage{}, ErrUnavailable
 	}
 	// The face picker uses opaque Gallery aliases. Keep the existing archive
@@ -147,7 +157,7 @@ func (c *Client) Album(ctx context.Context, id string, offset int) (AlbumPage, e
 	}
 	seen := map[string]bool{}
 	for i, face := range p.Faces {
-		if !face.valid(id) || seen[face.ID] || !p.Photos[i].valid() || face.PhotoID != p.Photos[i].ID {
+		if !face.valid(id) || pending && face.Status != "pending" || seen[face.ID] || !p.Photos[i].valid() || face.PhotoID != p.Photos[i].ID {
 			return AlbumPage{}, ErrUnavailable
 		}
 		seen[face.ID] = true

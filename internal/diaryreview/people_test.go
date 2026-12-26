@@ -143,3 +143,46 @@ func TestGalleryExplicitPersonIdentity(t *testing.T) {
 	require.Empty(t, v.dates)
 	require.Equal(t, id, d.IDs["Анна"])
 }
+
+func TestReadPersonDirectory(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	require.NoError(t, s.Migrate(ctx))
+	v := &testVault{cards: []personcard.Card{{Name: "Аня", Revision: "legacy"}}}
+	_, err := s.ReadPersonDirectory(ctx, v)
+	require.ErrorIs(t, err, ErrConflict)
+	list, err := s.pool.Query(ctx, peopleRead)
+	require.NoError(t, err)
+	require.False(t, list.Next())
+	require.NoError(t, list.Err())
+	list.Close()
+	known, err := s.SyncPeople(ctx, v, nil, false)
+	require.NoError(t, err)
+	id := known.IDs["Аня"]
+	require.True(t, validKey(id))
+	embedded := uuid.NewString()
+	v.cards = append(v.cards, personcard.Card{Name: "Вера", ID: embedded})
+	directory, err := s.ReadPersonDirectory(ctx, v)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"Аня": id, "Вера": embedded}, directory.IDs)
+	v.cards[0].Revision = "changed"
+	directory, err = s.ReadPersonDirectory(ctx, v)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"Вера": embedded}, directory.IDs)
+	v.cards[0].Name, v.cards[0].Revision = "Анна", "legacy"
+	directory, err = s.ReadPersonDirectory(ctx, v)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"Вера": embedded}, directory.IDs)
+	v.cards = []personcard.Card{{Name: "Вера", ID: embedded}, {Name: "Копия", ID: embedded}}
+	_, err = s.ReadPersonDirectory(ctx, v)
+	require.ErrorIs(t, err, ErrConflict)
+	v.cards[1] = personcard.Card{Name: "Вера", ID: uuid.NewString()}
+	directory, err = s.ReadPersonDirectory(ctx, v)
+	require.NoError(t, err)
+	require.Empty(t, directory.IDs["Вера"])
+	require.Empty(t, v.dates)
+	v.cards = nil
+	directory, err = s.ReadPersonDirectory(ctx, v)
+	require.NoError(t, err)
+	require.Empty(t, directory.IDs)
+}

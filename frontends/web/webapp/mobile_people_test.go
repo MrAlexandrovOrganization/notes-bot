@@ -170,3 +170,65 @@ func TestMobilePersonRoundTrip(t *testing.T) {
 	require.Equal(t, body, unchanged)
 	require.Equal(t, d1.Revision, get(d1.Date).Revision)
 }
+
+type directoryStore struct {
+	diaryReviewStore
+	peopleStore
+	directory diaryreview.People
+	err       error
+}
+
+func (s directoryStore) SyncPeople(context.Context, diaryreview.PersonVault, []diaryreview.PersonLink, bool) (diaryreview.People, error) {
+	return diaryreview.People{}, context.DeadlineExceeded
+}
+
+func (s directoryStore) ReadPersonDirectory(ctx context.Context, _ diaryreview.PersonVault) (diaryreview.People, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return diaryreview.People{}, context.Canceled
+	}
+	return s.directory, s.err
+}
+
+type directoryCore struct {
+	clients.CoreService
+	diaryreview.PersonVault
+}
+
+func TestGalleryDirectoryAfterSyncFailure(t *testing.T) {
+	a := testApp(t)
+	id := uuid.NewString()
+	store := directoryStore{directory: diaryreview.People{Names: []string{"Анна"}, IDs: map[string]string{"Анна": id}}}
+	a.Core, a.Review = directoryCore{}, store
+	published := make(chan map[string][]map[string]string, 2)
+	gallery := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/notes/people/links":
+			_, _ = w.Write([]byte(`{"links":[]}`))
+		case "/api/notes/people/directory":
+			var body map[string][]map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			published <- body
+			_, _ = w.Write([]byte(`{"stored":true}`))
+		default:
+			t.Error("unexpected request")
+			http.NotFound(w, r)
+		}
+	}))
+	defer gallery.Close()
+	var err error
+	a.Gallery, err = galleryreview.New(strings.TrimPrefix(gallery.URL, "http://"), "gallery.test", strings.Repeat("x", 48))
+	require.NoError(t, err)
+	cycle, cancel := context.WithCancel(t.Context())
+	directory, ok := a.syncGalleryPeople(cycle)
+	cancel()
+	require.False(t, ok)
+	a.publishGalleryDirectory(t.Context(), directory, ok)
+	require.Len(t, published, 1)
+	require.Equal(t, []map[string]string{{"id": id, "name": "Анна"}}, (<-published)["people"])
+	store.err = context.DeadlineExceeded
+	a.Review = store
+	a.publishGalleryDirectory(t.Context(), directory, false)
+	require.Empty(t, published)
+}

@@ -120,21 +120,48 @@ func (a *App) RunPeople(ctx context.Context) {
 		cycle, cancel := context.WithTimeout(ctx, 30*time.Second)
 		directory, ok := a.syncGalleryPeople(cycle)
 		a.syncMetadata(cycle, "")
-		if ok {
-			publish, done := context.WithTimeout(cycle, 5*time.Second)
-			err := a.Gallery.PublishDirectory(publish, directory)
-			done()
-			if err != nil {
-				a.warnPeople()
-			}
-		}
 		cancel()
+		a.publishGalleryDirectory(ctx, directory, ok)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
 	}
+}
+
+// Keep the directory on an independent deadline even if processing renames
+// or metadata used the entire cycle. Never replace the picker with an empty
+// result from a failed read or with stale IDs from deleted cards.
+func (a *App) publishGalleryDirectory(ctx context.Context, directory diaryreview.People, synced bool) bool {
+	if a.Gallery == nil || ctx.Err() != nil || !a.galleryDirectoryMu.TryLock() {
+		return false
+	}
+	defer a.galleryDirectoryMu.Unlock()
+	if !synced {
+		store, ok := a.Review.(interface {
+			ReadPersonDirectory(context.Context, diaryreview.PersonVault) (diaryreview.People, error)
+		})
+		vault, available := a.Core.(diaryreview.PersonVault)
+		if !ok || !available {
+			return false
+		}
+		read, cancel := context.WithTimeout(ctx, 5*time.Second)
+		var err error
+		directory, err = store.ReadPersonDirectory(read, vault)
+		cancel()
+		if err != nil {
+			a.warnPeople()
+			return false
+		}
+	}
+	publish, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := a.Gallery.PublishDirectory(publish, directory); err != nil {
+		a.warnPeople()
+		return false
+	}
+	return true
 }
 
 // A failed projection never invalidates a committed decision. The next
