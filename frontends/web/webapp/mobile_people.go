@@ -139,9 +139,7 @@ func (a *App) publishGalleryDirectory(ctx context.Context, directory diaryreview
 	}
 	defer a.galleryDirectoryMu.Unlock()
 	if !synced {
-		store, ok := a.Review.(interface {
-			ReadPersonDirectory(context.Context, diaryreview.PersonVault) (diaryreview.People, error)
-		})
+		store, ok := a.Review.(galleryDirectoryReader)
 		vault, available := a.Core.(diaryreview.PersonVault)
 		if !ok || !available {
 			return false

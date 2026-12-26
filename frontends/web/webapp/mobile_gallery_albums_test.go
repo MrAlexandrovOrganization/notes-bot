@@ -161,6 +161,27 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 			require.JSONEq(t, expected, resp.Body.String())
 		}
 	}
+	preview := `{"count":21,"existing_count":14,"duplicate_count":7,"confirmed":19,"album_id":"` + target + `","revision":"` + snapshot + `"}`
+	for _, body := range []string{assign, change, merge, name} {
+		check(exchange{"POST", "/preview", body, 200, preview}, 200, preview)
+	}
+	for _, bad := range []string{
+		strings.Replace(preview, `"confirmed":19`, `"confirmed":22`, 1),
+		strings.Replace(preview, `"confirmed":19`, `"confirmed":-1`, 1),
+		strings.Replace(preview, `"existing_count":14`, `"existing_count":-1`, 1),
+		strings.Replace(preview, `"duplicate_count":7`, `"duplicate_count":null`, 1),
+		strings.Replace(preview, target, "invalid", 1), strings.Replace(preview, snapshot, "", 1),
+	} {
+		check(exchange{"POST", "/preview", assign, 200, bad}, 503, "")
+	}
+	check(exchange{"POST", "/preview", assign, 409, secret}, 409, "")
+	check(exchange{"POST", "/preview", assign, 404, secret}, 404, "")
+	dest := one + `,"destination":` + otherRef + `}`
+	reply := `{"album_id":"` + target + `","count":21,"confirmed":19}`
+	check(exchange{"POST", "/assign", dest, 200, reply}, 200, reply)
+	check(exchange{"POST", "/assign", dest, 409, secret}, 409, "")
+	require.Equal(t, 400, mobileRequest(router, "POST", path+"/assign", token, strings.Replace(dest, target, "bad", 1)).Code)
+	require.Equal(t, 400, mobileRequest(router, "POST", path+"/preview", token, dest).Code)
 	for _, n := range []int{1, 12, 30, 30, 128} {
 		prefix := withKey
 		if n == 12 {

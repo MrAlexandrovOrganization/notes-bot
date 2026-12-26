@@ -44,19 +44,30 @@ func DirectoryChoices(directory diaryreview.People, identities bool) []diaryrevi
 	return out
 }
 
+func validDirectoryName(name string) bool {
+	key := norm.NFC.String(strings.ToLower(name))
+	return name != "" && utf8.ValidString(name) && !strings.ContainsFunc(name, unicode.IsControl) &&
+		!strings.HasPrefix(name, "#") && name == norm.NFC.String(strings.Join(strings.Fields(name), " ")) &&
+		utf8.RuneCountInString(name) <= 48 && utf8.RuneCountInString(key) <= 48
+}
+
 // PublishDirectory replaces the private Gallery's short-lived picker snapshot.
 // Only current names with a unique canonical ID are eligible, never aliases,
 // rename history, unresolved labels or diary content.
 func (c *Client) PublishDirectory(ctx context.Context, directory diaryreview.People) error {
+	err := c.publishDirectory(ctx, directory)
+	if errors.Is(err, ErrMissing) {
+		return nil // Older Gallery versions do not have this endpoint.
+	}
+	return err
+}
+
+func (c *Client) publishDirectory(ctx context.Context, directory diaryreview.People) error {
 	choices := DirectoryChoices(directory, true)
 	people := make([]directoryEntry, 0, len(choices))
 	for _, person := range choices {
 		id, name := person.ID, person.Name
-		key := norm.NFC.String(strings.ToLower(name))
-		if !validKey(id) || name == "" ||
-			!utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) ||
-			strings.HasPrefix(name, "#") || name != norm.NFC.String(strings.Join(strings.Fields(name), " ")) ||
-			utf8.RuneCountInString(name) > 48 || utf8.RuneCountInString(key) > 48 {
+		if !validKey(id) || !validDirectoryName(name) {
 			continue
 		}
 		people = append(people, directoryEntry{ID: id, Name: name})
@@ -71,9 +82,6 @@ func (c *Client) PublishDirectory(ctx context.Context, directory diaryreview.Peo
 		Stored bool `json:"stored"`
 	}
 	if err := c.json(ctx, "people/directory", body, &reply); err != nil {
-		if errors.Is(err, ErrMissing) {
-			return nil // Older Gallery versions do not have this endpoint.
-		}
 		return err
 	}
 	if !reply.Stored {

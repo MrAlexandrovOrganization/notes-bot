@@ -99,6 +99,22 @@ func (a *App) galleryMove(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (a *App) galleryAlbumPreview(w http.ResponseWriter, r *http.Request) error {
+	var req galleryreview.AlbumAssignment
+	if r.URL.RawQuery != "" {
+		return galleryreview.ErrInvalid
+	}
+	if !mobileDecode(w, r, &req) {
+		return nil
+	}
+	result, err := a.Gallery.PreviewAlbums(r.Context(), req)
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}
+
 func (a *App) galleryAssign(w http.ResponseWriter, r *http.Request) error {
 	var req galleryreview.AlbumAssignment
 	if r.URL.RawQuery != "" {
@@ -107,7 +123,13 @@ func (a *App) galleryAssign(w http.ResponseWriter, r *http.Request) error {
 	if !mobileDecode(w, r, &req) {
 		return nil
 	}
-	result, err := a.Gallery.AssignAlbums(r.Context(), req)
+	var result galleryreview.AlbumResult
+	var err error
+	if req.CreatePersonName != "" {
+		result, err = a.createGalleryPerson(r.Context(), req)
+	} else {
+		result, err = a.Gallery.AssignAlbums(r.Context(), req)
+	}
 	if err != nil {
 		return err
 	}
