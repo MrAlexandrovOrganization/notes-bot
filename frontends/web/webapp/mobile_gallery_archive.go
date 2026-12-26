@@ -68,7 +68,7 @@ func (a *App) galleryDirectory(w http.ResponseWriter, r *http.Request) error {
 	defer cancel()
 	d := galleryDirectory{People: []galleryEntry{}, Places: []galleryEntry{}}
 	people := a.dayPeople(ctx)
-	for _, person := range people.Choices(q.Has("identities")) {
+	for _, person := range galleryreview.DirectoryChoices(people, q.Has("identities")) {
 		if utf8.RuneCountInString(person.Name) <= 48 {
 			d.People = append(d.People, galleryEntry{ID: person.ID, Name: person.Name})
 		}

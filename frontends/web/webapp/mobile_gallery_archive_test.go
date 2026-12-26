@@ -214,7 +214,7 @@ func TestGalleryDirectoryNamesakes(t *testing.T) {
 	a.Review = galleryNamesakes{
 		progressMarksStore: &progressMarksStore{testReviewStore: newTestReviewStore()},
 		people: diaryreview.People{
-			Names: []string{"Женя"}, Identities: map[string][]string{"Женя": {first, second}},
+			Names: []string{"Женя"}, Identities: map[string][]string{"Женя": {first, second, first}},
 			Aliases: map[string]string{"тайна": "Женя"},
 		},
 	}

@@ -7,12 +7,15 @@ import (
 	"unicode"
 )
 
+const MaxFaceMarksBytes = 64 << 10
+
 type FaceMarks struct {
-	Op       string    `json:"op"`
-	AlbumID  string    `json:"album_id"`
-	Faces    []FaceRef `json:"faces"`
-	PersonID string    `json:"person_id,omitempty"`
-	Label    string    `json:"label,omitempty"`
+	RequestID albumText `json:"request_id,omitempty"`
+	Op        string    `json:"op"`
+	AlbumID   string    `json:"album_id"`
+	Faces     []FaceRef `json:"faces"`
+	PersonID  string    `json:"person_id,omitempty"`
+	Label     string    `json:"label,omitempty"`
 }
 
 type FaceMove struct {
@@ -27,7 +30,14 @@ type FaceResult struct {
 }
 
 func (c *Client) MarkFaces(ctx context.Context, req FaceMarks) (FaceResult, error) {
-	if !validKey(req.AlbumID) || len(req.Faces) < 1 || len(req.Faces) > 12 {
+	limit, maxBytes := 12, 16<<10
+	if req.RequestID != "" {
+		if !validKey(string(req.RequestID)) {
+			return FaceResult{}, ErrInvalid
+		}
+		limit, maxBytes = 128, MaxFaceMarksBytes
+	}
+	if !validKey(req.AlbumID) || len(req.Faces) < 1 || len(req.Faces) > limit {
 		return FaceResult{}, ErrInvalid
 	}
 	switch req.Op {
@@ -55,7 +65,7 @@ func (c *Client) MarkFaces(ctx context.Context, req FaceMarks) (FaceResult, erro
 		photos[f.PhotoID] = true
 	}
 	body, err := json.Marshal(req)
-	if err != nil || len(body) > 16<<10 {
+	if err != nil || len(body) > maxBytes {
 		return FaceResult{}, ErrInvalid
 	}
 	reply, err := c.faceAction(ctx, "albums/marks", body, req.Faces)

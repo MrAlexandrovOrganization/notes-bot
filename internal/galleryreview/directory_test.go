@@ -44,7 +44,7 @@ func TestPublishDirectoryContract(t *testing.T) {
 			"Ошибка": "invalid", "Иной формат": "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
 			"Удалён": uuid.NewString(),
 		},
-		Identities: map[string][]string{"Тёзка": {first, second}, "тёзка": {third}},
+		Identities: map[string][]string{"Тёзка": {first, second, first}, "тёзка": {third}},
 		Aliases:    map[string]string{"псевдоним": name},
 		Changes:    []diaryreview.Rename{{To: "История"}},
 	}

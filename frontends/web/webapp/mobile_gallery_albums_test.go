@@ -3,6 +3,7 @@ package webapp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -104,8 +105,16 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 	merge := start + albumRef + "," + otherRef + `]}`
 	assign := start + albumRef + "," + otherRef + `]` + choice + `}`
 	name := start + albumRef + `],"label":"Анна"}`
+	previous := strings.Repeat("f", 64)
+	replace := `,"replace_person_id":"` + previous + `"`
+	one := start + albumRef + `]` + choice
+	change := one + replace + `}`
 	for _, body := range []string{
 		`{}`, start + `]}`, start + albumRef + `]}`, strings.Replace(assign, otherRef, albumRef, 1),
+		one + `,"replace_person_id":null}`, one + `,"replace_person_id":""}`,
+		strings.Replace(change, previous, alias, 1), strings.Replace(change, previous, strings.ToUpper(previous), 1),
+		strings.Replace(change, choice, "", 1), strings.Replace(change, choice, `,"label":"Анна"`, 1),
+		strings.Replace(change, albumRef, albumRef+","+otherRef, 1),
 		strings.Replace(assign, requestID, uuid.Nil.String(), 1), strings.Replace(assign, snapshot, strings.ToUpper(snapshot), 1),
 		strings.Replace(assign, choice, choice+`,"label":"Анна"`, 1), strings.Replace(assign, alias, person, 1),
 		strings.Replace(assign, choice, `,"person_id":null`, 1), strings.Replace(assign, choice, `,"label":""`, 1),
@@ -114,6 +123,30 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 		require.Equal(t, 400, mobileRequest(router, "POST", path+"/assign", token, body).Code, body)
 	}
 	require.Equal(t, 400, mobileRequest(router, "POST", path+"/assign?all=true", token, merge).Code)
+	// One request can span several 12-face pages, with a different
+	// signed reference for every selected photo in the same album.
+	refs, savedRefs := make([]string, 129), make([]string, 129)
+	for i := range refs {
+		replaceIDs := strings.NewReplacer(photo, fmt.Sprintf("%064x", i+1), key, fmt.Sprintf("%064x", i+201), proof, fmt.Sprintf("%064x", i+401))
+		refs[i], savedRefs[i] = replaceIDs.Replace(ref), replaceIDs.Replace(saved)
+	}
+	withKey := `"request_id":"` + requestID + `",`
+	marks := func(n int, prefix string) string {
+		return strings.Replace(strings.Replace(confirm, ref, strings.Join(refs[:n], ","), 1), "{", "{"+prefix, 1)
+	}
+	batch := marks(30, withKey)
+	for _, invalid := range []string{
+		marks(0, withKey), marks(13, ""), marks(129, withKey), marks(1, `"request_id":null,`), marks(1, `"request_id":"",`),
+		strings.Replace(batch, requestID, uuid.Nil.String(), 1), strings.Replace(batch, requestID, "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA", 1),
+		strings.Replace(batch, fmt.Sprintf("%064x", 30), fmt.Sprintf("%064x", 1), 1),
+		strings.Replace(batch, fmt.Sprintf("%064x", 230), fmt.Sprintf("%064x", 201), 1),
+		strings.Replace(batch, fmt.Sprintf("%064x", 430), "bad-proof", 1),
+		batch + strings.Repeat(" ", (64<<10)+1-len(batch)),
+	} {
+		require.Equal(t, 400, mobileRequest(router, "POST", path+"/marks", token, invalid).Code)
+	}
+	mixed := strings.Replace(batch, refs[29], strings.Replace(refs[29], id, target, 1), 1)
+	require.Equal(t, 409, mobileRequest(router, "POST", path+"/marks", token, mixed).Code)
 	require.Zero(t, calls.Load())
 
 	check := func(e exchange, want int, expected string) {
@@ -128,6 +161,23 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 			require.JSONEq(t, expected, resp.Body.String())
 		}
 	}
+	for _, n := range []int{1, 12, 30, 30, 128} {
+		prefix := withKey
+		if n == 12 {
+			prefix = ""
+		} else if n != 30 {
+			prefix = strings.Replace(prefix, requestID, uuid.NewString(), 1)
+		}
+		reply := `{"faces":[` + strings.Join(savedRefs[:n], ",") + `],"label":"Лена"}`
+		check(exchange{"POST", "/marks", marks(n, prefix), 200, reply}, 200, reply)
+	}
+	check(exchange{"POST", "/marks", batch, 409, secret}, 409, "")
+	check(exchange{"POST", "/marks", batch, 200, `{"faces":[` + savedRefs[0] + `],"label":"Лена"}`}, 503, "")
+	noChange := `{"album_id":"` + id + `","count":35,"confirmed":33,"unchanged":true}`
+	check(exchange{"POST", "/assign", one + "}", 200, noChange}, 200, noChange)
+	replaced := `{"album_id":"` + target + `","count":35,"confirmed":35,"unchanged":false}`
+	check(exchange{"POST", "/assign", change, 200, replaced}, 200, replaced)
+	check(exchange{"POST", "/assign", change, 409, secret}, 409, "")
 	check(exchange{"GET", "?offset=0", "", 200, list}, 200, list)
 	versioned := strings.Replace(info, `"count"`, `"revision":"`+snapshot+`","count"`, 1)
 	withRevision := strings.Replace(list, info, versioned, 1)
@@ -153,6 +203,12 @@ func TestGalleryAlbumsMobile(t *testing.T) {
 	}
 	detail := "/" + id + "?offset=12"
 	check(exchange{"GET", detail, "", 200, strings.Replace(page, `"status"`, `"vectors":["`+secret+`"],"status"`, 1)}, 200, page)
+	// The current person and a namesake are distinct options, and each
+	// opaque ID must occur at most once.
+	picker := `{"id":"` + alias + `","name":"Лена"}`
+	two := strings.Replace(page, picker, picker+","+strings.Replace(picker, alias, previous, 1), 1)
+	check(exchange{"GET", detail, "", 200, two}, 200, two)
+	check(exchange{"GET", detail, "", 200, strings.Replace(two, previous, alias, 1)}, 503, "")
 	answered := strings.Replace(page, `"places":{`, `"places":{"state":"unknown",`, 1)
 	check(exchange{"GET", detail, "", 200, answered}, 200, answered)
 	confirmed := strings.Replace(strings.Replace(page, ref, saved, 1), `"status":"pending"`, `"status":"confirmed","person_id":"`+alias+`","label":"Лена"`, 1)

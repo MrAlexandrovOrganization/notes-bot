@@ -18,20 +18,42 @@ type directoryEntry struct {
 	Name string `json:"name"`
 }
 
+// DirectoryChoices keeps namesakes separate. Repeated copies of one
+// choice are harmless, but conflicting names for a single ID are ambiguous.
+// Legacy choices without IDs stay available to the archive editor.
+func DirectoryChoices(directory diaryreview.People, identities bool) []diaryreview.PersonChoice {
+	choices := directory.Choices(identities)
+	names := make(map[string]string, len(choices))
+	for _, person := range choices {
+		if previous, ok := names[person.ID]; ok && previous != person.Name {
+			names[person.ID] = ""
+		} else {
+			names[person.ID] = person.Name
+		}
+	}
+	out := choices[:0]
+	for _, person := range choices {
+		if person.ID != "" {
+			if names[person.ID] == "" {
+				continue
+			}
+			delete(names, person.ID)
+		}
+		out = append(out, person)
+	}
+	return out
+}
+
 // PublishDirectory replaces the private Gallery's short-lived picker snapshot.
 // Only current names with a unique canonical ID are eligible, never aliases,
 // rename history, unresolved labels or diary content.
 func (c *Client) PublishDirectory(ctx context.Context, directory diaryreview.People) error {
-	choices := directory.Choices(true)
-	ids := map[string]int{}
-	for _, person := range choices {
-		ids[person.ID]++
-	}
+	choices := DirectoryChoices(directory, true)
 	people := make([]directoryEntry, 0, len(choices))
 	for _, person := range choices {
 		id, name := person.ID, person.Name
 		key := norm.NFC.String(strings.ToLower(name))
-		if !validKey(id) || ids[id] != 1 || name == "" ||
+		if !validKey(id) || name == "" ||
 			!utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) ||
 			strings.HasPrefix(name, "#") || name != norm.NFC.String(strings.Join(strings.Fields(name), " ")) ||
 			utf8.RuneCountInString(name) > 48 || utf8.RuneCountInString(key) > 48 {

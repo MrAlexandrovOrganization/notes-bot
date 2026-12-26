@@ -71,6 +71,7 @@ func (a *App) galleryMarks(w http.ResponseWriter, r *http.Request) error {
 	if r.URL.RawQuery != "" {
 		return galleryreview.ErrInvalid
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, galleryreview.MaxFaceMarksBytes)
 	if !mobileDecode(w, r, &req) {
 		return nil
 	}
