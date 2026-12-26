@@ -12,6 +12,10 @@ import (
 
 func (a *App) registerGalleryReview(mux *http.ServeMux) {
 	const path = "/mobile/v1/review/gallery/"
+	mux.HandleFunc("GET "+path+"albums", a.galleryHandler(a.galleryAlbums))
+	mux.HandleFunc("GET "+path+"albums/{album}", a.galleryHandler(a.galleryAlbums))
+	mux.HandleFunc("POST "+path+"albums/marks", a.galleryHandler(a.galleryMarks))
+	mux.HandleFunc("POST "+path+"albums/move", a.galleryHandler(a.galleryMove))
 	mux.HandleFunc("POST "+path+"search", a.galleryHandler(a.gallerySearch))
 	mux.HandleFunc("GET "+path+"archive", a.galleryHandler(a.galleryArchive))
 	mux.HandleFunc("GET "+path+"directory", a.galleryHandler(a.galleryDirectory))
