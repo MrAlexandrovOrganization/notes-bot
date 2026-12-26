@@ -70,6 +70,7 @@ func (a *App) NewMobileRouter() http.Handler {
 	protected.HandleFunc("POST /mobile/v1/rating", a.mobileRating)
 	protected.HandleFunc("POST /mobile/v1/task", a.mobileTask)
 	protected.HandleFunc("GET /mobile/v1/search", a.mobileSearch)
+	protected.HandleFunc("POST /mobile/v1/search", a.mobileUnifiedSearch)
 	protected.HandleFunc("POST /mobile/v1/ask", a.mobileAsk)
 	protected.HandleFunc("GET /mobile/v1/reminders", a.mobileReminders)
 	protected.HandleFunc("POST /mobile/v1/reminders", a.mobileCreateReminder)

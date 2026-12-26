@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -32,6 +30,10 @@ type Embedder struct {
 // The dim parameter is the expected vector dimension; returned vectors that do
 // not match are rejected as an error.
 func NewEmbedder(host, port, model string, dim int) *Embedder {
+	// The configured Ollama service handles private queries and note text.
+	// Keep direct connections, independent of proxy environment variables.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
 	return &Embedder{
 		baseURL: fmt.Sprintf("http://%s:%s", host, port),
 		model:   model,
@@ -39,8 +41,9 @@ func NewEmbedder(host, port, model string, dim int) *Embedder {
 		http: &http.Client{
 			// A CPU model can take over 30 seconds to load on a cold worker.
 			// Frontends independently bound readiness probes and search capacity.
-			Timeout:   90 * time.Second,
-			Transport: otelhttp.NewTransport(http.DefaultTransport),
+			Timeout:       90 * time.Second,
+			Transport:     otelhttp.NewTransport(transport),
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
 }
@@ -87,12 +90,8 @@ func (e *Embedder) Embed(ctx context.Context, inputs []string, metrics *Metrics)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		msg := strings.TrimSpace(string(body))
-		if msg == "" {
-			return nil, fmt.Errorf("%w: status %d", ErrEmbedderUnavailable, resp.StatusCode)
-		}
-		return nil, fmt.Errorf("%w: status %d: %s", ErrEmbedderUnavailable, resp.StatusCode, msg)
+		// The upstream error body may echo a private input into gRPC or logs.
+		return nil, fmt.Errorf("%w: status %d", ErrEmbedderUnavailable, resp.StatusCode)
 	}
 
 	var response ollamaEmbedResponse

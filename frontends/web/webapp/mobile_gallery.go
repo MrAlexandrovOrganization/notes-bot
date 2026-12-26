@@ -12,6 +12,7 @@ import (
 
 func (a *App) registerGalleryReview(mux *http.ServeMux) {
 	const path = "/mobile/v1/review/gallery/"
+	mux.HandleFunc("POST "+path+"search", a.galleryHandler(a.gallerySearch))
 	mux.HandleFunc("GET "+path+"archive", a.galleryHandler(a.galleryArchive))
 	mux.HandleFunc("GET "+path+"directory", a.galleryHandler(a.galleryDirectory))
 	mux.HandleFunc("GET "+path+"cards", a.galleryHandler(a.galleryCards))
@@ -113,5 +114,18 @@ func (a *App) galleryAction(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	mobileJSON(w, 200, map[string]bool{"stored": true})
+	return nil
+}
+
+func (a *App) gallerySearch(w http.ResponseWriter, r *http.Request) error {
+	var request galleryreview.SearchRequest
+	if !mobileDecode(w, r, &request) {
+		return nil
+	}
+	page, err := a.Gallery.Search(r.Context(), request)
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, page)
 	return nil
 }
