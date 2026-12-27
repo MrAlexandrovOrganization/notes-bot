@@ -24,15 +24,15 @@ func timelinePage(t *testing.T, id, section string, offset int) galleryreview.Al
 	require.NoError(t, json.Unmarshal([]byte(`{"people":[],"faces":[],"photos":[]}`), &p))
 	p.Album = galleryreview.Album{ID: id, Revision: strings.Repeat("a", 64), Title: "Альбом", Count: 15, Unconfirmed: 2}
 	p.Order, p.Section, p.TimelineRevision, p.Offset = "timeline", section, strings.Repeat("b", 64), offset
-	start, end := offset, 15
-	switch section {
-	case "pending":
-		start += 13
-	case "confirmed":
-		end = 13
+	var positions []int
+	for i := range 15 {
+		pending := i == 11 || i == 14
+		if section == "all" || (section == "pending") == pending {
+			positions = append(positions, i)
+		}
 	}
-	p.More = start+12 < end
-	for i := start; i < min(start+12, end); i++ {
+	p.More = offset+12 < len(positions)
+	for _, i := range positions[min(offset, len(positions)):min(offset+12, len(positions))] {
 		photoID, key := fmt.Sprintf("%064x", i+1), fmt.Sprintf("%064x", i+101)
 		cover := galleryreview.Cover{PhotoID: photoID, Box: []float64{0.1, 0.2, 0.3, 0.4}}
 		if p.Album.Cover == nil {
@@ -41,13 +41,18 @@ func timelinePage(t *testing.T, id, section string, offset int) galleryreview.Al
 		face := galleryreview.Face{Cover: cover, ID: key, GroupID: id, Status: "pending", Ref: galleryreview.FaceRef{
 			PhotoID: photoID, Key: key, AlbumID: id, Proof: strings.Repeat("f", 64),
 		}}
-		if i < 13 {
+		if i != 11 && i != 14 {
 			face.Status, face.Label, face.Ref.Revision = "confirmed", "Анна", uuid.NewString()
 		}
 		field := galleryreview.Assignment{Revision: strings.Repeat("c", 64), Values: []string{}, IDs: []string{}}
 		photo := galleryreview.Photo{ID: photoID, Tags: []string{}, People: field, Places: field}
 		if i != 14 {
-			at := time.Date(2026, time.January, 20-i, 12, 30, 0, 123456789, time.UTC)
+			day := 20 - i
+			// Same instant as the pending crop at offset 11.
+			if i == 12 {
+				day = 9
+			}
+			at := time.Date(2026, time.January, day, 12, 30, 0, 123456789, time.UTC)
 			photo.TakenAt, photo.DateSource = &at, "metadata"
 			if i == 13 {
 				photo.DateSource = "filename"
@@ -102,7 +107,22 @@ func TestGalleryTimelineMobile(t *testing.T) {
 			require.JSONEq(t, string(data), res.Body.String())
 		}
 	}
-	check("order=timeline", "offset=0&order=timeline&section=all", timelinePage(t, id, "all", 0), 200, 200)
+	first := timelinePage(t, id, "all", 0)
+	check("order=timeline", "offset=0&order=timeline&section=all", first, 200, 200)
+	require.Equal(t, "pending", first.Faces[11].Status)
+	second := timelinePage(t, id, "all", 12)
+	require.Equal(t, "confirmed", second.Faces[0].Status)
+	require.True(t, first.Photos[11].TakenAt.Equal(*second.Photos[0].TakenAt))
+	require.Less(t, first.Photos[11].ID, second.Photos[0].ID)
+	for _, section := range []string{"pending", "confirmed"} {
+		p := timelinePage(t, id, section, 0)
+		p.Faces[0].Status, p.Faces[0].Label, p.Faces[0].Ref.Revision = "pending", "", ""
+		if section == "pending" {
+			p.Faces[0].Status, p.Faces[0].Label, p.Faces[0].Ref.Revision = "confirmed", "Example", uuid.NewString()
+		}
+		q := "offset=0&order=timeline&section=" + section
+		check(q, q, p, 200, 503)
+	}
 	for _, section := range []string{"confirmed", "pending", "all"} {
 		for _, offset := range []int{0, 12, 15} {
 			q := fmt.Sprintf("offset=%d&order=timeline&section=%s", offset, section)
@@ -123,7 +143,17 @@ func TestGalleryTimelineMobile(t *testing.T) {
 		func(p *galleryreview.AlbumPage) { p.Section = "pending" },
 		func(p *galleryreview.AlbumPage) { p.TimelineRevision = "" },
 		func(p *galleryreview.AlbumPage) { p.Album.Revision = "" },
-		func(p *galleryreview.AlbumPage) { p.Album.Unconfirmed = 3 },
+		func(p *galleryreview.AlbumPage) { p.Album.Unconfirmed = 0 },
+		func(p *galleryreview.AlbumPage) { p.Album.Unconfirmed = 14 },
+		func(p *galleryreview.AlbumPage) {
+			p.Photos[1].TakenAt = p.Photos[2].TakenAt
+			p.Photos[1].DateSource = ""
+			p.Photos[2].TakenAt = p.Photos[0].TakenAt
+			p.Photos[2].DateSource = "metadata"
+		},
+		func(p *galleryreview.AlbumPage) {
+			p.Photos[0].TakenAt, p.Photos[1].TakenAt = p.Photos[1].TakenAt, p.Photos[0].TakenAt
+		},
 		func(p *galleryreview.AlbumPage) { p.More = true },
 		func(p *galleryreview.AlbumPage) { p.Faces = p.Faces[:2]; p.Photos = p.Photos[:2] },
 		func(p *galleryreview.AlbumPage) { p.Faces[2] = p.Faces[1]; p.Photos[2] = p.Photos[1] },

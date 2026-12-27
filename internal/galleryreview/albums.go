@@ -217,6 +217,7 @@ func (c *Client) ReadAlbum(ctx context.Context, id string, q AlbumQuery) (AlbumP
 		}
 		people[person.ID] = true
 	}
+	pendingOnPage := 0
 	seen, photos := map[string]bool{}, map[string]bool{}
 	for i, face := range p.Faces {
 		photo := p.Photos[i]
@@ -224,8 +225,18 @@ func (c *Client) ReadAlbum(ctx context.Context, id string, q AlbumQuery) (AlbumP
 			return AlbumPage{}, ErrUnavailable
 		}
 		if q.Order == "timeline" {
-			pending := q.Section == "pending" || q.Section == "all" && q.Offset+i >= confirmed
-			if pending != (face.Status == "pending") || photos[photo.ID] || photo.TakenAt != nil && photo.DateSource == "" {
+			// The all tab interleaves both statuses. Only a filtered section
+			// can constrain a face's status by its position on a page.
+			if q.Section != "all" && face.Status != q.Section || photos[photo.ID] || photo.TakenAt != nil && photo.DateSource == "" {
+				return AlbumPage{}, ErrUnavailable
+			}
+			if face.Status == "pending" {
+				pendingOnPage++
+			}
+			if pendingOnPage > p.Album.Unconfirmed || i+1-pendingOnPage > confirmed {
+				return AlbumPage{}, ErrUnavailable
+			}
+			if i > 0 && !timelineBefore(p.Photos[i-1], photo) {
 				return AlbumPage{}, ErrUnavailable
 			}
 			photos[photo.ID] = true
@@ -236,4 +247,17 @@ func (c *Client) ReadAlbum(ctx context.Context, id string, q AlbumQuery) (AlbumP
 		return AlbumPage{}, ErrUnavailable
 	}
 	return p, nil
+}
+
+// Match PostgreSQL taken_at DESC NULLS LAST, photo_id ASC. Compare actual
+// instants, since RFC 3339 offsets and fractional precision may differ.
+func timelineBefore(a, b Photo) bool {
+	if a.TakenAt == nil || b.TakenAt == nil {
+		if a.TakenAt != b.TakenAt {
+			return a.TakenAt != nil
+		}
+	} else if !a.TakenAt.Equal(*b.TakenAt) {
+		return a.TakenAt.After(*b.TakenAt)
+	}
+	return a.ID < b.ID
 }
