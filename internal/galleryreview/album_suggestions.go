@@ -16,13 +16,22 @@ type AlbumSuggestions struct {
 	Suggestions []AlbumSuggestion `json:"suggestions"`
 }
 
+func (s AlbumSuggestion) validForCount(count int, singletons bool) bool {
+	return (count >= 2 || singletons && count == 1) &&
+		digest.MatchString(s.PersonID) && s.MatchedPhotos == count && s.ReferencePhotos >= 2 &&
+		(s.Confidence == "strong" || s.Confidence == "possible")
+}
+
 // Only return a suggestion for the exact snapshot the owner is viewing.
 // Display names belong to the directory, never to the matching response.
-func (c *Client) Suggestions(ctx context.Context, ref AlbumRef) (AlbumSuggestions, error) {
+func (c *Client) Suggestions(ctx context.Context, ref AlbumRef, singletons bool) (AlbumSuggestions, error) {
 	if !ref.valid() {
 		return AlbumSuggestions{}, ErrInvalid
 	}
 	path := "albums/" + ref.ID + "/suggestions?revision=" + ref.Revision
+	if singletons {
+		path += "&singletons=1"
+	}
 	var reply AlbumSuggestions
 	if err := c.json(ctx, path, nil, &reply); err != nil {
 		return AlbumSuggestions{}, err
@@ -32,8 +41,7 @@ func (c *Client) Suggestions(ctx context.Context, ref AlbumRef) (AlbumSuggestion
 		return AlbumSuggestions{}, ErrUnavailable
 	}
 	for _, s := range reply.Suggestions {
-		if !digest.MatchString(s.PersonID) || *reply.Total < 2 || s.MatchedPhotos != *reply.Total ||
-			s.ReferencePhotos < 2 || s.Confidence != "strong" && s.Confidence != "possible" {
+		if !s.validForCount(*reply.Total, singletons) {
 			return AlbumSuggestions{}, ErrUnavailable
 		}
 	}

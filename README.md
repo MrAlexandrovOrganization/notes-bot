@@ -346,8 +346,13 @@ go test ./frontends/web/webapp -run '^$' -bench '^BenchmarkGalleryAlbumsMobile$'
   конкретной ревизии без записи. Ответ содержит `album_id`, `revision`,
   `total` и массив `suggestions` с нулём или одним вариантом. Вариант
   содержит псевдоним карточки `person_id`, оценку `confidence` (`strong`
-  или `possible`), число совпадений `matched_photos`, равное `total` (от двух),
+  или `possible`), число совпадений `matched_photos`, равное `total`,
   и число опорных снимков `reference_photos` (от двух).
+  По умолчанию подсказки доступны для альбомов от двух снимков.
+  Для альбомов из одного снимка добавьте `singletons=1` к этому запросу
+  и ко всем страницам `GET …/albums/queue` в разделах `suggestions` и
+  `dismissed`. Минимум два подтверждённых опорных снимка нужны и в этом
+  режиме. Назначение по-прежнему требует явного выбора пользователя.
 - `POST …/albums/quick-assign` только после подтверждения пользователем
   принимает UUID `request_id`, один объект `{id,revision}` в массиве
   `albums`, псевдоним существующей карточки `person_id` и при необходимости

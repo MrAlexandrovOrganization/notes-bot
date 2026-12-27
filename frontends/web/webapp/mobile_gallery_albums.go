@@ -199,14 +199,25 @@ func (a *App) galleryAssign(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// Remove the opt-in before checking each route's original query contract.
+func albumSuggestionQuery(raw string) (url.Values, bool, error) {
+	q, err := url.ParseQuery(raw)
+	if err != nil || q.Has("singletons") && (len(q["singletons"]) != 1 || q.Get("singletons") != "1") {
+		return nil, false, galleryreview.ErrInvalid
+	}
+	singletons := q.Has("singletons")
+	q.Del("singletons")
+	return q, singletons, nil
+}
+
 func (a *App) galleryAlbumSuggestions(w http.ResponseWriter, r *http.Request) error {
-	q, err := url.ParseQuery(r.URL.RawQuery)
+	q, singletons, err := albumSuggestionQuery(r.URL.RawQuery)
 	if err != nil || len(q) != 1 || len(q["revision"]) != 1 {
 		return galleryreview.ErrInvalid
 	}
 	result, err := a.Gallery.Suggestions(r.Context(), galleryreview.AlbumRef{
 		ID: r.PathValue("album"), Revision: q.Get("revision"),
-	})
+	}, singletons)
 	if err != nil {
 		return err
 	}
@@ -243,11 +254,11 @@ func (a *App) galleryQuickAssign(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) galleryAlbumQueue(w http.ResponseWriter, r *http.Request) error {
-	q, err := url.ParseQuery(r.URL.RawQuery)
+	q, singletons, err := albumSuggestionQuery(r.URL.RawQuery)
 	if err != nil || len(q["section"]) != 1 || len(q) > 1 && (len(q) != 2 || len(q["cursor"]) != 1 || q.Get("cursor") == "") {
 		return galleryreview.ErrInvalid
 	}
-	page, err := a.Gallery.ReadAlbumQueue(r.Context(), q.Get("section"), q.Get("cursor"))
+	page, err := a.Gallery.ReadAlbumQueue(r.Context(), q.Get("section"), q.Get("cursor"), singletons)
 	if err != nil {
 		return err
 	}

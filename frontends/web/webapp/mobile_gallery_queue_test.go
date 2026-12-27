@@ -191,3 +191,34 @@ func TestGalleryAlbumDecisionMobile(t *testing.T) {
 		check(route, ignore, 200, bad, 503)
 	}
 }
+
+func TestGallerySingletonSuggestionsMobile(t *testing.T) {
+	check := newAlbumQueueCheck(t)
+	id, rev, person := uuid.NewString(), strings.Repeat("a", 64), strings.Repeat("b", 64)
+	hint := fmt.Sprintf(`{"person_id":"%s","matched_photos":1,"reference_photos":2,"confidence":"strong"}`, person)
+	detail := id + "/suggestions?revision=" + rev
+	reply := fmt.Sprintf(`{"album_id":"%s","revision":"%s","total":1,"suggestions":[%s]}`, id, rev, hint)
+	const opt = "&singletons=1"
+	check(detail, "", 200, reply, 503)
+	check(detail+opt, "", 200, reply, 200)
+	check(detail+opt, "", 200, strings.Replace(reply, `"reference_photos":2`, `"reference_photos":1`, 1), 503)
+	check(detail+opt, "", 409, "", 409)
+	queued := strings.TrimSuffix(hint, "}") + `,"suggestion_revision":"` + rev + `"}`
+	album := fmt.Sprintf(`{"revision":"%s","id":"%s","title":"Album","label":"","count":1,"unconfirmed":1,"suggestion":%s}`, rev, id, queued)
+	for _, section := range []string{"suggestions", "dismissed"} {
+		path := "queue?section=" + section
+		page := fmt.Sprintf(`{"section":"%s","albums":[%s]}`, section, album)
+		check(path, "", 200, page, 503)
+		check(path+opt, "", 200, page, 200)
+		check(path+opt, "", 200, strings.Replace(page, `"matched_photos":1`, `"matched_photos":2`, 1), 503)
+		check("queue?cursor="+url.QueryEscape(rev+":"+uuid.NewString())+"&section="+section+opt, "", 200, page, 200)
+	}
+	for _, path := range []string{detail, "queue?section=suggestions"} {
+		for _, suffix := range []string{"&singletons=", "&singletons=true", "&singletons=0", opt + opt, opt + "&extra=1"} {
+			check(path+suffix, "", 0, "", 400)
+		}
+	}
+	for _, section := range []string{"named", "unnamed", "hidden"} {
+		check("queue?section="+section+opt, "", 0, "", 400)
+	}
+}
