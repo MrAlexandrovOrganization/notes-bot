@@ -270,3 +270,19 @@ func (a *App) gallerySuggestionDecision(w http.ResponseWriter, r *http.Request) 
 	mobileJSON(w, http.StatusOK, result)
 	return nil
 }
+
+func (a *App) galleryAlbumDecision(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return galleryreview.ErrInvalid
+	}
+	var req galleryreview.AlbumDecision
+	if !mobileDecode(w, r, &req) {
+		return nil
+	}
+	result, err := a.Gallery.DecideAlbum(r.Context(), req)
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}

@@ -12,8 +12,14 @@ type QueueSuggestion struct {
 	SuggestionRevision string `json:"suggestion_revision"`
 }
 
+type HiddenDecision struct {
+	Action     string `json:"action"`
+	DecisionID string `json:"decision_id"`
+}
+
 type QueueAlbum struct {
 	Album
+	Decision   *HiddenDecision  `json:"decision,omitempty"`
 	Suggestion *QueueSuggestion `json:"suggestion,omitempty"`
 }
 
@@ -35,6 +41,13 @@ func (a QueueAlbum) validFor(section string) bool {
 	if section != "named" && a.Unconfirmed != a.Count {
 		return false
 	}
+	if section == "hidden" {
+		d := a.Decision
+		return a.Suggestion == nil && d != nil && validKey(d.DecisionID) && (d.Action == "ignore" || d.Action == "none")
+	}
+	if a.Decision != nil {
+		return false
+	}
 	s := a.Suggestion
 	if section == "named" || section == "unnamed" {
 		return s == nil
@@ -46,7 +59,7 @@ func (a QueueAlbum) validFor(section string) bool {
 // Empty pages may still carry a continuation. A cursor must always advance.
 func (c *Client) ReadAlbumQueue(ctx context.Context, section, cursor string) (AlbumQueue, error) {
 	switch section {
-	case "named", "unnamed", "suggestions", "dismissed":
+	case "named", "unnamed", "suggestions", "dismissed", "hidden":
 	default:
 		return AlbumQueue{}, ErrInvalid
 	}
@@ -103,6 +116,55 @@ func (c *Client) DecideSuggestion(ctx context.Context, req SuggestionDecision) (
 	}
 	if reply.Dismissed == nil || *reply.Dismissed != (req.Action == "dismiss") {
 		return SuggestionDecisionResult{}, ErrUnavailable
+	}
+	return reply, nil
+}
+
+type AlbumDecision struct {
+	RequestID  string    `json:"request_id"`
+	AlbumID    string    `json:"album_id"`
+	Revision   string    `json:"revision"`
+	Action     string    `json:"action"`
+	DecisionID albumText `json:"decision_id,omitempty"`
+}
+
+type AlbumDecisionResult struct {
+	RequestID string `json:"request_id"`
+	AlbumID   string `json:"album_id"`
+	Revision  string `json:"revision"`
+	Action    string `json:"action"`
+	Count     int    `json:"count"`
+}
+
+func (a AlbumDecision) valid() bool {
+	if !validKey(a.RequestID) || !validKey(a.AlbumID) || !digest.MatchString(a.Revision) {
+		return false
+	}
+	switch a.Action {
+	case "ignore", "none":
+		return a.DecisionID == ""
+	case "restore":
+		return validKey(string(a.DecisionID))
+	}
+	return false
+}
+
+// A lost response can be replayed after the album changes. Accept only the
+// receipt for the exact request, without reading or mutating individual photos.
+func (c *Client) DecideAlbum(ctx context.Context, req AlbumDecision) (AlbumDecisionResult, error) {
+	if !req.valid() {
+		return AlbumDecisionResult{}, ErrInvalid
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return AlbumDecisionResult{}, ErrInvalid
+	}
+	var reply AlbumDecisionResult
+	if err := c.json(ctx, "albums/decision", body, &reply); err != nil {
+		return AlbumDecisionResult{}, err
+	}
+	if reply.RequestID != req.RequestID || reply.AlbumID != req.AlbumID || reply.Revision != req.Revision || reply.Action != req.Action || reply.Count < 1 {
+		return AlbumDecisionResult{}, ErrUnavailable
 	}
 	return reply, nil
 }
