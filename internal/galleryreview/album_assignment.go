@@ -41,11 +41,21 @@ type AlbumAssignment struct {
 	SuggestionRevision albumText  `json:"suggestion_revision,omitempty"`
 }
 
+// Gallery may prove that another request already bound this exact source.
+// Keep only the public identifiers needed by the original mobile intent.
+type AlbumReceipt struct {
+	RequestID      string `json:"request_id"`
+	SourceID       string `json:"source_id"`
+	SourceRevision string `json:"source_revision"`
+	PersonID       string `json:"person_id"`
+}
+
 type AlbumResult struct {
-	AlbumID   string `json:"album_id"`
-	Count     int    `json:"count"`
-	Confirmed *int   `json:"confirmed"`
-	Unchanged *bool  `json:"unchanged,omitempty"`
+	Receipt   *AlbumReceipt `json:"receipt,omitempty"`
+	AlbumID   string        `json:"album_id"`
+	Count     int           `json:"count"`
+	Confirmed *int          `json:"confirmed"`
+	Unchanged *bool         `json:"unchanged,omitempty"`
 }
 
 type AlbumPreview struct {
@@ -178,6 +188,23 @@ func (c *Client) QuickAssignAlbum(ctx context.Context, req AlbumAssignment) (Alb
 	return c.assignAlbums(ctx, "albums/quick-assign", req)
 }
 
+func (r AlbumResult) validReceipt(req AlbumAssignment) bool {
+	// Only quick-assign accepts a suggestion revision. Plain assignments
+	// retain their legacy unchanged response, without proof of a prior bind.
+	if req.SuggestionRevision == "" {
+		return r.Receipt == nil
+	}
+	if r.Unchanged == nil || !*r.Unchanged {
+		return r.Receipt == nil
+	}
+	if r.Receipt == nil || len(req.Albums) != 1 || r.Confirmed == nil || *r.Confirmed < 1 ||
+		r.AlbumID == req.Albums[0].ID || req.Destination != nil && r.AlbumID != req.Destination.ID {
+		return false
+	}
+	return r.Receipt.RequestID == req.RequestID && r.Receipt.SourceID == req.Albums[0].ID &&
+		r.Receipt.SourceRevision == req.Albums[0].Revision && r.Receipt.PersonID == string(req.PersonID)
+}
+
 func (c *Client) assignAlbums(ctx context.Context, path string, req AlbumAssignment) (AlbumResult, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -187,7 +214,8 @@ func (c *Client) assignAlbums(ctx context.Context, path string, req AlbumAssignm
 	if err := c.json(ctx, path, body, &reply); err != nil {
 		return AlbumResult{}, err
 	}
-	if !validKey(reply.AlbumID) || reply.Count < 1 || reply.Confirmed == nil || *reply.Confirmed < 0 || *reply.Confirmed > reply.Count {
+	if !validKey(reply.AlbumID) || reply.Count < 1 || reply.Confirmed == nil || *reply.Confirmed < 0 || *reply.Confirmed > reply.Count ||
+		!reply.validReceipt(req) {
 		return AlbumResult{}, ErrUnavailable
 	}
 	return reply, nil

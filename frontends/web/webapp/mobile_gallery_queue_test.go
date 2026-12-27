@@ -230,3 +230,34 @@ func TestGallerySingletonSuggestionsMobile(t *testing.T) {
 		check("queue?section="+section+opt, "", 0, "", 400)
 	}
 }
+
+func TestGalleryAlreadyBoundReceiptMobile(t *testing.T) {
+	check := newAlbumQueueCheck(t)
+	id, request, target := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	rev, alias, guard := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	plain := fmt.Sprintf(`{"request_id":"%s","albums":[{"id":"%s","revision":"%s"}],"person_id":"%s"}`, request, id, rev, alias)
+	quick := strings.TrimSuffix(plain, "}") + `,"suggestion_revision":"` + guard + `"}`
+	pinned := strings.Replace(quick, `"suggestion_revision"`, fmt.Sprintf(`"destination":{"id":"%s","revision":"%s"},"suggestion_revision"`, target, rev), 1)
+	receipt := fmt.Sprintf(`{"request_id":"%s","source_id":"%s","source_revision":"%s","person_id":"%s"}`, request, id, rev, alias)
+	result := fmt.Sprintf(`{"album_id":"%s","count":400,"confirmed":398,"unchanged":true}`, target)
+	ack := strings.TrimSuffix(result, "}") + `,"receipt":` + receipt + `}`
+	const route = "quick-assign"
+	for range 2 {
+		check(route, quick, 200, ack, 200)
+	}
+	check(route, pinned, 200, ack, 200)
+	check(route, pinned, 200, strings.Replace(ack, target, uuid.NewString(), 1), 503)
+	check(route, quick, 409, "source changed", 409)
+	check("assign", plain, 200, result, 200)
+	check("assign", plain, 200, ack, 503)
+	check(route, plain, 200, ack, 503)
+	for _, bad := range []string{
+		result, strings.Replace(ack, receipt, "null", 1), strings.Replace(ack, receipt, "{}", 1),
+		strings.Replace(ack, request, uuid.NewString(), 1), strings.Replace(ack, id, uuid.NewString(), 1),
+		strings.Replace(ack, rev, guard, 1), strings.Replace(ack, alias, guard, 1),
+		strings.Replace(ack, target, id, 1), strings.Replace(ack, "true", "false", 1),
+		strings.Replace(ack, `"confirmed":398`, `"confirmed":0`, 1),
+	} {
+		check(route, quick, 200, bad, 503)
+	}
+}
