@@ -27,15 +27,22 @@ func (a *App) galleryAlbums(w http.ResponseWriter, r *http.Request) error {
 		}
 		switch name {
 		case "offset":
+		case "order":
+			if id == "" || values[0] != "timeline" {
+				return galleryreview.ErrInvalid
+			}
+		case "section", "revision", "timeline_revision":
+			if !q.Has("order") || values[0] == "" {
+				return galleryreview.ErrInvalid
+			}
 		case "pending":
-			if id == "" || values[0] != "true" && values[0] != "false" {
+			if id == "" || q.Has("order") || values[0] != "true" && values[0] != "false" {
 				return galleryreview.ErrInvalid
 			}
 		default:
 			return galleryreview.ErrInvalid
 		}
 	}
-	pending := q.Get("pending") == "true"
 	offset := 0
 	if q.Has("offset") {
 		offset, err = strconv.Atoi(q.Get("offset"))
@@ -44,7 +51,11 @@ func (a *App) galleryAlbums(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if id != "" {
-		page, err := a.Gallery.Album(r.Context(), id, offset, pending)
+		query := galleryreview.AlbumQuery{
+			Offset: offset, Pending: q.Get("pending") == "true", Order: q.Get("order"), Section: q.Get("section"),
+			Revision: q.Get("revision"), TimelineRevision: q.Get("timeline_revision"),
+		}
+		page, err := a.Gallery.ReadAlbum(r.Context(), id, query)
 		if err != nil {
 			return err
 		}
@@ -54,8 +65,10 @@ func (a *App) galleryAlbums(w http.ResponseWriter, r *http.Request) error {
 			refresh, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
 			if a.publishGalleryDirectory(refresh, diaryreview.People{}, false) {
-				if fresh, err := a.Gallery.Album(refresh, id, offset, pending); err == nil {
+				if fresh, err := a.Gallery.ReadAlbum(refresh, id, query); err == nil {
 					page = fresh
+				} else if query.Order == "timeline" && err == galleryreview.ErrConflict {
+					return err
 				}
 			}
 		}

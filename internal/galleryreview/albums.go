@@ -2,6 +2,7 @@ package galleryreview
 
 import (
 	"context"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,6 +57,9 @@ type Face struct {
 }
 
 type AlbumPage struct {
+	Order              string           `json:"order,omitempty"`
+	Section            string           `json:"section,omitempty"`
+	TimelineRevision   string           `json:"timeline_revision,omitempty"`
 	DirectoryAvailable *bool            `json:"directory_available,omitempty"`
 	Album              Album            `json:"album"`
 	Faces              []Face           `json:"faces"`
@@ -126,24 +130,82 @@ func (c *Client) Albums(ctx context.Context, offset int) (AlbumList, error) {
 	return list, nil
 }
 
+// Keep legacy pagination independent of the timeline's two revision guards.
 func (c *Client) Album(ctx context.Context, id string, offset int, pending bool) (AlbumPage, error) {
-	if !validKey(id) || offset < 0 || offset > maxAlbumOffset {
+	return c.ReadAlbum(ctx, id, AlbumQuery{Offset: offset, Pending: pending})
+}
+
+type AlbumQuery struct {
+	Offset                     int
+	Pending                    bool
+	Order, Section             string
+	Revision, TimelineRevision string
+}
+
+func (q AlbumQuery) params() (url.Values, error) {
+	if q.Offset < 0 || q.Offset > maxAlbumOffset {
+		return nil, ErrInvalid
+	}
+	values := url.Values{"offset": {strconv.Itoa(q.Offset)}}
+	if q.Order == "" {
+		if q.Section != "" || q.Revision != "" || q.TimelineRevision != "" {
+			return nil, ErrInvalid
+		}
+		if q.Pending {
+			values.Set("pending", "true")
+		}
+		return values, nil
+	}
+	if q.Order != "timeline" || q.Pending || q.Section != "all" && q.Section != "confirmed" && q.Section != "pending" {
+		return nil, ErrInvalid
+	}
+	values.Set("order", q.Order)
+	values.Set("section", q.Section)
+	for key, revision := range map[string]string{"revision": q.Revision, "timeline_revision": q.TimelineRevision} {
+		if revision != "" {
+			if !digest.MatchString(revision) {
+				return nil, ErrInvalid
+			}
+			values.Set(key, revision)
+		}
+	}
+	return values, nil
+}
+
+func (c *Client) ReadAlbum(ctx context.Context, id string, q AlbumQuery) (AlbumPage, error) {
+	if q.Order == "timeline" && q.Section == "" {
+		q.Section = "all"
+	}
+	params, err := q.params()
+	if !validKey(id) || err != nil {
 		return AlbumPage{}, ErrInvalid
 	}
-	path := "albums/" + id + "?offset=" + strconv.Itoa(offset)
-	if pending {
-		path += "&pending=true"
-	}
 	var p AlbumPage
-	if err := c.json(ctx, path, nil, &p); err != nil {
+	if err := c.json(ctx, "albums/"+id+"?"+params.Encode(), nil, &p); err != nil {
 		return AlbumPage{}, err
 	}
-	total := p.Album.Count
-	if pending {
-		total = p.Album.Unconfirmed
+	if !p.Album.valid() || p.Album.ID != id || p.Offset != q.Offset || p.People == nil || p.Faces == nil || p.Photos == nil ||
+		p.Order != q.Order || p.Section != q.Section || len(p.Faces) != len(p.Photos) {
+		return AlbumPage{}, ErrUnavailable
 	}
-	if !p.Album.valid() || p.Album.ID != id || p.Offset != offset || p.People == nil || p.Faces == nil || p.Photos == nil ||
-		len(p.Faces) != len(p.Photos) || len(p.Faces) != min(12, max(0, total-offset)) || p.More != (offset+len(p.Faces) < total) {
+	if q.Order == "timeline" {
+		if !digest.MatchString(p.Album.Revision) || !digest.MatchString(p.TimelineRevision) || len(p.Faces) == 0 && p.Album.Cover != nil {
+			return AlbumPage{}, ErrUnavailable
+		}
+		if q.Revision != "" && q.Revision != p.Album.Revision || q.TimelineRevision != "" && q.TimelineRevision != p.TimelineRevision {
+			return AlbumPage{}, ErrConflict
+		}
+	} else if p.TimelineRevision != "" {
+		return AlbumPage{}, ErrUnavailable
+	}
+	total := p.Album.Count
+	confirmed := p.Album.Count - p.Album.Unconfirmed
+	if q.Pending || q.Section == "pending" {
+		total = p.Album.Unconfirmed
+	} else if q.Section == "confirmed" {
+		total = confirmed
+	}
+	if len(p.Faces) != min(12, max(0, total-q.Offset)) || p.More != (q.Offset+len(p.Faces) < total) {
 		return AlbumPage{}, ErrUnavailable
 	}
 	// The face picker uses opaque Gallery aliases. Keep the existing archive
@@ -155,10 +217,18 @@ func (c *Client) Album(ctx context.Context, id string, offset int, pending bool)
 		}
 		people[person.ID] = true
 	}
-	seen := map[string]bool{}
+	seen, photos := map[string]bool{}, map[string]bool{}
 	for i, face := range p.Faces {
-		if !face.valid(id) || pending && face.Status != "pending" || seen[face.ID] || !p.Photos[i].valid() || face.PhotoID != p.Photos[i].ID {
+		photo := p.Photos[i]
+		if !face.valid(id) || q.Pending && face.Status != "pending" || seen[face.ID] || !photo.valid() || face.PhotoID != photo.ID {
 			return AlbumPage{}, ErrUnavailable
+		}
+		if q.Order == "timeline" {
+			pending := q.Section == "pending" || q.Section == "all" && q.Offset+i >= confirmed
+			if pending != (face.Status == "pending") || photos[photo.ID] || photo.TakenAt != nil && photo.DateSource == "" {
+				return AlbumPage{}, ErrUnavailable
+			}
+			photos[photo.ID] = true
 		}
 		seen[face.ID] = true
 	}

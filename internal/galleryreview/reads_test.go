@@ -123,3 +123,44 @@ func TestPreviewQueuesAndCancellation(t *testing.T) {
 		}
 	})
 }
+
+func TestTimelineReadKeys(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, err := New("127.0.0.1:8080", "gallery.test", strings.Repeat("x", 48))
+		require.NoError(t, err)
+		release := make(chan struct{})
+		var calls atomic.Int32
+		c.http.Transport = testTransport(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			<-release
+			return &http.Response{StatusCode: http.StatusConflict, Body: http.NoBody}, nil
+		})
+		ctx := WithReadSession(t.Context(), "owner")
+		revision := strings.Repeat("a", 64)
+		queries := []AlbumQuery{
+			{Order: "timeline"},
+			{Order: "timeline", Section: "all"},
+			{Order: "timeline", Section: "pending"},
+			{Order: "timeline", Section: "confirmed"},
+			{Order: "timeline", Offset: 12},
+			{Order: "timeline", Revision: revision},
+			{Order: "timeline", TimelineRevision: revision},
+			{Order: "timeline", Revision: revision, TimelineRevision: revision},
+			{Pending: true},
+			{},
+		}
+		results := make(chan error, len(queries))
+		for _, q := range queries {
+			go func() {
+				_, err := c.ReadAlbum(ctx, "307dfb20-3970-4847-bd2f-97cdf0b77641", q)
+				results <- err
+			}()
+		}
+		synctest.Wait()
+		close(release)
+		require.EqualValues(t, len(queries)-1, calls.Load(), "only the default and explicit all section share an upstream read")
+		for range queries {
+			require.ErrorIs(t, <-results, ErrConflict)
+		}
+	})
+}

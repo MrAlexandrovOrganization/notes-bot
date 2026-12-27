@@ -55,11 +55,12 @@ type Assignment struct {
 }
 
 type Photo struct {
-	ID      string     `json:"id"`
-	TakenAt *time.Time `json:"taken_at,omitempty"`
-	Tags    []string   `json:"tags"`
-	People  Assignment `json:"people"`
-	Places  Assignment `json:"places"`
+	ID         string     `json:"id"`
+	TakenAt    *time.Time `json:"taken_at,omitempty"`
+	DateSource string     `json:"date_source,omitempty"`
+	Tags       []string   `json:"tags"`
+	People     Assignment `json:"people"`
+	Places     Assignment `json:"places"`
 }
 
 type ArchivePage struct {
@@ -104,6 +105,9 @@ func (a Action) validAnswer() bool {
 
 func (p Photo) valid() bool {
 	if !digest.MatchString(p.ID) || p.Tags == nil {
+		return false
+	}
+	if p.DateSource != "" && (p.TakenAt == nil || p.DateSource != "metadata" && p.DateSource != "filename") {
 		return false
 	}
 	if p.Places.Skipped || p.People.Skipped && p.People.State != "inapplicable" {
