@@ -1,0 +1,186 @@
+"""Plan after generation and tests. Only isolated application changes may reuse digests."""
+
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import zipfile
+
+SERVICES = {"core", "english", "notifications", "search", "telegram", "web"}
+SELECTIVE = {"web", "search"}
+
+
+def dependencies():
+    owners = {}
+    for service in sorted(SERVICES):
+        packages = subprocess.check_output(
+            ["go", "list", "-deps", "-f", "{{.ImportPath}}", "./cmd/" + service],
+            env=dict(os.environ, GOOS="linux", GOARCH="amd64", CGO_ENABLED="0"),
+            text=True,
+        )
+        for package in packages.splitlines():
+            if package.startswith("notes-bot/"):
+                owners.setdefault(package[len("notes-bot/") :], set()).add(service)
+    return owners
+
+
+def affected(paths, owners):
+    selected = set()
+    for path in paths:
+        if path == "README.md" or (path.startswith("docs/") and path.endswith(".md")):
+            continue
+        if not path.endswith(".go") or not path.startswith(
+            (
+                "frontends/web/",
+                "internal/galleryreview/",
+                "cmd/web/",
+                "search/",
+                "cmd/search/",
+            )
+        ):
+            return SERVICES
+        if re.search(r"migrat|schema|contract|generated|_templ\.go", path, re.I):
+            return SERVICES
+        consumers = owners.get(str(Path(path).parent))
+        if not consumers or not consumers <= SELECTIVE:
+            return SERVICES
+        selected.update(consumers)
+    return selected or SERVICES
+
+
+def plan(base):
+    if not re.fullmatch("[0-9a-f]{40}", base) or base == "0" * 40:
+        return SERVICES
+    try:
+        subprocess.run(["git", "merge-base", "--is-ancestor", base, "HEAD"], check=True)
+        changed = (
+            subprocess.check_output(
+                ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD"]
+            )
+            .decode()
+            .split("\0")[:-1]
+        )
+        schema = subprocess.check_output(
+            [
+                "git",
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-G(CREATE|ALTER|DROP|create|alter|drop)[[:space:]]+(TABLE|INDEX|EXTENSION|SCHEMA|table|index|extension|schema)|go:generate",
+                base,
+                "HEAD",
+                "--",
+                "*.go",
+            ]
+        )
+        if schema:
+            return SERVICES
+        return affected(changed, dependencies())
+    except (OSError, UnicodeError, subprocess.CalledProcessError):
+        return SERVICES
+
+
+def api(endpoint):
+    return subprocess.check_output(
+        ["gh", "api", "repos/{owner}/{repo}/actions/" + endpoint], timeout=45
+    )
+
+
+def baseline(base, repo):
+    """Only reuse an artifact of a successful main push at the exact base SHA."""
+    runs = json.loads(
+        api(
+            f"workflows/ci-cd.yml/runs?branch=main&event=push&head_sha={base}&status=success"
+        )
+    )
+    run = next(
+        item
+        for item in runs["workflow_runs"]
+        if item["head_sha"] == base
+        and item["head_branch"] == "main"
+        and item["event"] == "push"
+        and item["conclusion"] == "success"
+        and item["head_repository"]["full_name"].lower() == repo
+    )
+    jobs = json.loads(api(f"runs/{run['id']}/jobs?filter=all&per_page=100"))["jobs"]
+    if not any(
+        j["name"] == "Deploy published digests to VM" and j["conclusion"] == "success"
+        for j in jobs
+    ):
+        raise ValueError("No previous activation")
+    artifacts = json.loads(api(f"runs/{run['id']}/artifacts"))["artifacts"]
+    (artifact,) = [
+        a for a in artifacts if a["name"] == "image-release" and not a["expired"]
+    ]
+    if artifact["size_in_bytes"] > 65536:
+        raise ValueError("Oversized artifact")
+    data = api(f"artifacts/{artifact['id']}/zip")
+    if "sha256:" + hashlib.sha256(data).hexdigest() != artifact["digest"]:
+        raise ValueError("Artifact digest mismatch")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if archive.getinfo("release.json").file_size > 65536:
+            raise ValueError("Oversized manifest")
+        manifest = json.loads(archive.read("release.json"))
+    if manifest["revision"] != base or manifest["platform"] != "linux/amd64":
+        raise ValueError("Unexpected baseline")
+    if set(manifest["images"]) != SERVICES:
+        raise ValueError("Incomplete baseline")
+    for service, ref in manifest["images"].items():
+        if not re.fullmatch(
+            re.escape(f"ghcr.io/{repo}/{service}") + "@sha256:[a-f0-9]{64}", ref
+        ):
+            raise ValueError("Invalid source image")
+    return manifest
+
+
+def prepare():
+    path = Path(".images/selection.json")
+    path.unlink(missing_ok=True)
+    base = os.environ.get("RELEASE_BASE", "")
+    selected = set(os.environ.get("RELEASE_SERVICES", "").split())
+    if (
+        not selected
+        or not selected <= SELECTIVE
+        or not re.fullmatch("[0-9a-f]{40}", base)
+    ):
+        return
+    try:
+        previous = baseline(base, os.environ["GITHUB_REPOSITORY"].lower())
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        OSError,
+        StopIteration,
+        subprocess.SubprocessError,
+        zipfile.BadZipFile,
+    ):
+        print("No verified baseline available. Building all services.")
+        return
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "base": base,
+                "changed": sorted(selected),
+                "previous": previous["images"],
+                "head": subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], text=True
+                ).strip(),
+            }
+        )
+    )
+
+
+if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1] == "plan":
+        print("services=" + " ".join(sorted(plan(os.environ.get("RELEASE_BASE", "")))))
+    elif sys.argv[1] == "prepare":
+        prepare()
+    else:
+        raise SystemExit(2)

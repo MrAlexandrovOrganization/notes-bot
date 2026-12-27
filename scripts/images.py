@@ -94,7 +94,10 @@ def specs():
 
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2) + "\n")
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+        json.dump(value, tmp, indent=2)
+        tmp.write("\n")
+    Path(tmp.name).replace(path)
 
 
 def revision():
@@ -108,7 +111,30 @@ def build():
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
     tag = f"{sha}-{run_id}-{attempt}"
     images, built = {}, {}
-    for name, spec in specs().items():
+    definitions = specs()
+    selection = None
+    if (
+        os.environ.get("RELEASE_SELECTIVE") == "1"
+        and (STATE / "selection.json").exists()
+    ):
+        selection = json.loads((STATE / "selection.json").read_text())
+        if selection.pop("head") != sha or set(selection) != {
+            "previous",
+            "changed",
+            "base",
+        }:
+            raise ValueError("Stale or malformed release selection")
+        if not selection["changed"] or not set(selection["changed"]) <= {
+            "web",
+            "search",
+        }:
+            raise ValueError("Invalid services")
+        if set(selection["previous"]) != set(definitions):
+            raise ValueError("Service graph changed")
+        images.update(selection["previous"])
+    for name, spec in definitions.items():
+        if selection and name not in selection["changed"]:
+            continue
         key = json.dumps(spec, sort_keys=True)
         if key not in built:
             image = f"{repo}/{name}:{tag}"
@@ -143,9 +169,29 @@ def build():
     for alias in os.environ.get("IMAGE_ALIASES", "").split():
         target, source = alias.split("=")
         images[target] = images[source]
-    write(
-        STATE / "build.json", {"revision": sha, "platform": PLATFORM, "images": images}
-    )
+    manifest = {"revision": sha, "platform": PLATFORM, "images": images}
+    if selection:
+        manifest.update(selection)
+    write(STATE / "build.json", manifest)
+    if os.environ.get("GITHUB_OUTPUT"):
+        search = not selection or "search" in selection["changed"]
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            output.write(f"search={str(search).lower()}\n")
+
+
+def verify_built():
+    manifest = json.loads((STATE / "build.json").read_text())
+    if manifest["revision"] != revision() or manifest["platform"] != PLATFORM:
+        raise ValueError("Unexpected build revision or platform")
+    for name in manifest.get("changed", manifest["images"]):
+        image = manifest["images"][name]
+        metadata = json.loads(run("docker", "image", "inspect", image, capture=True))[0]
+        if (
+            metadata["Os"] + "/" + metadata["Architecture"] != PLATFORM
+            or metadata["Config"]["Labels"]["org.opencontainers.image.revision"]
+            != revision()
+        ):
+            raise ValueError("Built image platform or provenance mismatch")
 
 
 def publish():
@@ -153,7 +199,8 @@ def publish():
     if manifest["revision"] != revision():
         raise ValueError("Build revision differs from checkout")
     resolved = {}
-    for tag in set(manifest["images"].values()):
+    changed = manifest.get("changed", manifest["images"])
+    for tag in {manifest["images"][name] for name in changed}:
         if not tag.startswith("ghcr.io/"):
             raise ValueError("Publication requires IMAGE_REPOSITORY=ghcr.io/owner/repo")
         run("docker", "push", tag)
@@ -173,7 +220,7 @@ def publish():
             ref for ref in digests if ref.startswith(repository + "@sha256:")
         )
     manifest["images"] = {
-        name: resolved[tag] for name, tag in manifest["images"].items()
+        name: resolved.get(tag, tag) for name, tag in manifest["images"].items()
     }
     write(STATE / "release.json", manifest)
     if os.environ.get("GITHUB_OUTPUT"):
@@ -200,6 +247,57 @@ def validate(manifest):
         target, source = alias.split("=")
         if manifest["images"][target] != manifest["images"][source]:
             raise ValueError("Migration alias must use the application digest")
+
+
+def selection_for_host(manifest, current, worker):
+    if "changed" not in manifest:
+        return None
+    changed = set(manifest["changed"])
+    if not changed or not changed <= {"search", "web"}:
+        raise ValueError("Invalid selective release")
+    prior = manifest["previous"]
+    if set(prior) != set(manifest["images"]):
+        raise ValueError("Incomplete prior release")
+    for name, ref in prior.items():
+        if name not in changed and manifest["images"][name] != ref:
+            raise ValueError("Unplanned digest change")
+    if worker:
+        if "search" not in changed or current["images"]["search"] != prior["search"]:
+            raise ValueError("Worker baseline mismatch")
+        return ["search"]
+    if current["revision"] != manifest["base"] or current["images"] != prior:
+        raise ValueError("Active release diverged from verified baseline")
+    return sorted(changed)
+
+
+def check_tip():
+    # The checkout was checked under the host lock before pulling. Pulls can be long.
+    if os.environ.get("DEPLOY_SHA"):
+        tip = run(
+            "git", "ls-remote", "--exit-code", "origin", "refs/heads/main", capture=True
+        )
+        if (
+            tip.split() != [revision(), "refs/heads/main"]
+            or revision() != os.environ["DEPLOY_SHA"]
+        ):
+            raise ValueError("Stale deployment after pull")
+
+
+def switch(command, names):
+    if names:
+        run(
+            *command,
+            "up",
+            "-d",
+            "--no-deps",
+            "--no-build",
+            "--pull",
+            "never",
+            "--wait",
+            "--wait-timeout",
+            "180",
+            *names,
+        )
 
 
 def locked_deploy():
@@ -233,6 +331,14 @@ def deploy():
             Path(os.environ.get("IMAGE_MANIFEST", STATE / "release.json")).read_text()
         )
     validate(manifest)
+    current = STATE / "current.json"
+    old = json.loads(current.read_text()) if current.exists() else {}
+    worker = os.environ.get("IMAGE_RUNTIME_ROLE") == "search-worker"
+    retry = old == manifest and "changed" in manifest
+    if retry:
+        selected = ["search"] if worker else sorted(manifest["changed"])
+    else:
+        selected = selection_for_host(manifest, old, worker)
     active_images = manifest["images"]
     if os.environ.get("IMAGE_RUNTIME_ROLE") == "search-worker":
         if "search" not in active_images:
@@ -241,7 +347,40 @@ def deploy():
     STATE.mkdir(exist_ok=True)
     write(STATE / "requested.json", manifest)
     # Fetch every application image before touching running services or databases.
-    for ref in set(active_images.values()):
+    if selected is not None:
+        enabled = run(
+            *compose(runtime=True), "config", "--services", capture=True
+        ).splitlines()
+        if (
+            "search" in selected
+            and "search" not in enabled
+            and "search-router" in enabled
+        ):
+            selected.remove("search")
+        if not set(selected) <= set(enabled):
+            raise ValueError("Selected service disabled")
+    if retry:
+        check_tip()
+        for name in selected:
+            identifier = run(
+                *compose(runtime=True), "ps", "-q", name, capture=True
+            ).strip()
+            if not re.fullmatch("[0-9a-f]{12,64}", identifier):
+                raise ValueError("Missing or ambiguous running container")
+            actual = run(
+                "docker",
+                "inspect",
+                "-f",
+                "{{.Config.Image}} {{.State.Health.Status}}",
+                identifier,
+                capture=True,
+            ).strip()
+            if actual != active_images[name] + " healthy":
+                raise ValueError("Release health or digest mismatch")
+        print("Release already activated and healthy")
+        return
+    pulls = active_images if selected is None else selected
+    for ref in sorted({active_images[name] for name in pulls}):
         run("docker", "pull", "--platform", PLATFORM, ref)
     override = {
         "services": {
@@ -256,14 +395,33 @@ def deploy():
         if (ROOT / "compose/compose.images.yaml").exists():
             command += ["-f", "compose/compose.images.yaml"]
         command += ["-f", str(candidate)]
-        # Pull third-party dependencies too; failure leaves the old services intact.
-        run(*command, "pull")
-        run("make", "image-activate", "IMAGE_COMPOSE=" + shlex.join(command))
-    current = STATE / "current.json"
+        if selected is None:
+            run(*command, "pull")
+            check_tip()
+            run("make", "image-activate", "IMAGE_COMPOSE=" + shlex.join(command))
+        else:
+            for name in selected:
+                run(
+                    "docker",
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{.Id}}",
+                    old["images"][name],
+                )
+            check_tip()
+            try:
+                switch(command, selected)
+            except subprocess.CalledProcessError:
+                for name in selected:
+                    override["services"][name]["image"] = old["images"][name]
+                write(candidate, override)
+                switch(command, selected)
+                raise
     if current.exists():
-        (STATE / "previous.json").write_bytes(current.read_bytes())
-    write(current, manifest)
+        write(STATE / "previous.json", old)
     write(STATE / "compose.json", override)
+    write(current, manifest)
     print(f"Activated images for {manifest['revision']}")
 
 
@@ -288,6 +446,7 @@ if __name__ == "__main__":
     try:
         {
             "build": build,
+            "verify": verify_built,
             "publish": publish,
             "deploy": locked_deploy,
             "compose": operate,

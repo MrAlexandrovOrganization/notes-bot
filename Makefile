@@ -297,6 +297,9 @@ export IMAGE_RUNTIME_COMPOSE_FILES = $(COMPOSE_FILES)
 .PHONY: image-build image-publish image-deploy image-activate
 image-build:
 	python3 scripts/images.py build
+.PHONY: image-verify
+image-verify:
+	python3 -B scripts/images.py verify
 image-publish:
 	python3 scripts/images.py publish
 image-deploy:
@@ -321,9 +324,16 @@ else
 	$(IMAGE_COMPOSE) up -d --no-build --pull never --wait --wait-timeout 180
 endif
 
+.PHONY: release-plan release-prepare
+release-plan:
+	python3 -B scripts/release_plan.py plan
+release-prepare:
+	python3 -B scripts/release_plan.py prepare
+
 .PHONY: image-check
 image-check:
 	python3 -B scripts/test_images.py
+	python3 -B scripts/test_release_plan.py
 
 .PHONY: image-compose
 export IMAGE_ARGS
@@ -382,3 +392,13 @@ review-check: review-views
 .PHONY: review-diary
 review-diary: review-views
 	go run ./cmd/reviewdemo -diary
+
+.PHONY: test-release-db
+test-release-db:
+	python3 -B scripts/test_release_db.py
+
+.PHONY: release-graph release-smoke
+release-graph:
+	@python3 -B scripts/release_graph.py
+release-smoke:
+	@python3 -B scripts/release_smoke.py
