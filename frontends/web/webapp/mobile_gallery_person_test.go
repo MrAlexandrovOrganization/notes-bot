@@ -150,6 +150,17 @@ func TestGalleryAlbumsMobileCreatePerson(t *testing.T) {
 	steps <- publish
 	steps <- exchange{"albums/assign", resolved, 503, secret}
 	check("assign", create, 503, "")
+	// Another album may have acquired this card between creation and
+	// assignment. Forward the conflict without inventing a destination,
+	// repeating creation, or falling back to quick assignment.
+	for range 2 {
+		steps <- publish
+		steps <- exchange{"albums/assign", resolved, 409, secret}
+		check("assign", create, 409, "")
+		require.Equal(t, 1, vault.creates)
+		require.Len(t, vault.cards, 2)
+		require.Equal(t, card, vault.cards[1].ID)
+	}
 	steps <- publish
 	steps <- exchange{"albums/assign", resolved, 200, assigned}
 	check("assign", create, 200, assigned)
