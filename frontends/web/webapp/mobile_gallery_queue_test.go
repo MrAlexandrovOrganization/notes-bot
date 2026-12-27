@@ -201,6 +201,13 @@ func TestGallerySingletonSuggestionsMobile(t *testing.T) {
 	const opt = "&singletons=1"
 	check(detail, "", 200, reply, 503)
 	check(detail+opt, "", 200, reply, 200)
+	token := strings.Repeat("c", 64)
+	withToken := strings.Replace(reply, hint, strings.TrimSuffix(hint, "}")+`,"suggestion_revision":"`+token+`"}`, 1)
+	check(detail+opt, "", 200, withToken, 200)
+	for _, bad := range []string{"", "bad", strings.ToUpper(token)} {
+		check(detail+opt, "", 200, strings.Replace(withToken, token, bad, 1), 503)
+	}
+	check(detail+opt, "", 200, strings.Replace(withToken, rev, person, 1), 503)
 	check(detail+opt, "", 200, strings.Replace(reply, `"reference_photos":2`, `"reference_photos":1`, 1), 503)
 	check(detail+opt, "", 409, "", 409)
 	queued := strings.TrimSuffix(hint, "}") + `,"suggestion_revision":"` + rev + `"}`
@@ -210,6 +217,7 @@ func TestGallerySingletonSuggestionsMobile(t *testing.T) {
 		page := fmt.Sprintf(`{"section":"%s","albums":[%s]}`, section, album)
 		check(path, "", 200, page, 503)
 		check(path+opt, "", 200, page, 200)
+		check(path+opt, "", 200, strings.Replace(page, queued, hint, 1), 503)
 		check(path+opt, "", 200, strings.Replace(page, `"matched_photos":1`, `"matched_photos":2`, 1), 503)
 		check("queue?cursor="+url.QueryEscape(rev+":"+uuid.NewString())+"&section="+section+opt, "", 200, page, 200)
 	}

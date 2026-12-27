@@ -3,10 +3,12 @@ package galleryreview
 import "context"
 
 type AlbumSuggestion struct {
-	PersonID        string `json:"person_id"`
-	MatchedPhotos   int    `json:"matched_photos"`
-	ReferencePhotos int    `json:"reference_photos"`
-	Confidence      string `json:"confidence"`
+	// Older Gallery releases omit this in details. Queue entries always require it.
+	SuggestionRevision *string `json:"suggestion_revision,omitempty"`
+	PersonID           string  `json:"person_id"`
+	MatchedPhotos      int     `json:"matched_photos"`
+	ReferencePhotos    int     `json:"reference_photos"`
+	Confidence         string  `json:"confidence"`
 }
 
 type AlbumSuggestions struct {
@@ -18,6 +20,7 @@ type AlbumSuggestions struct {
 
 func (s AlbumSuggestion) validForCount(count int, singletons bool) bool {
 	return (count >= 2 || singletons && count == 1) &&
+		(s.SuggestionRevision == nil || digest.MatchString(*s.SuggestionRevision)) &&
 		digest.MatchString(s.PersonID) && s.MatchedPhotos == count && s.ReferencePhotos >= 2 &&
 		(s.Confidence == "strong" || s.Confidence == "possible")
 }

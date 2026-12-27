@@ -7,11 +7,6 @@ import (
 	"strings"
 )
 
-type QueueSuggestion struct {
-	AlbumSuggestion
-	SuggestionRevision string `json:"suggestion_revision"`
-}
-
 type HiddenDecision struct {
 	Action     string `json:"action"`
 	DecisionID string `json:"decision_id"`
@@ -20,7 +15,7 @@ type HiddenDecision struct {
 type QueueAlbum struct {
 	Album
 	Decision   *HiddenDecision  `json:"decision,omitempty"`
-	Suggestion *QueueSuggestion `json:"suggestion,omitempty"`
+	Suggestion *AlbumSuggestion `json:"suggestion,omitempty"`
 }
 
 type AlbumQueue struct {
@@ -52,7 +47,7 @@ func (a QueueAlbum) validFor(section string, singletons bool) bool {
 	if section == "named" || section == "unnamed" {
 		return s == nil
 	}
-	return s != nil && digest.MatchString(s.SuggestionRevision) && s.validForCount(a.Count, singletons)
+	return s != nil && s.SuggestionRevision != nil && s.validForCount(a.Count, singletons)
 }
 
 // Empty pages may still carry a continuation. A cursor must always advance.
