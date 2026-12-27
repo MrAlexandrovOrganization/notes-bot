@@ -47,11 +47,12 @@ func (s *AssignmentState) UnmarshalJSON(data []byte) error {
 }
 
 type Assignment struct {
-	Revision string          `json:"revision"`
-	State    AssignmentState `json:"state,omitempty"`
-	Skipped  SkipFlag        `json:"skipped,omitempty"`
-	Values   []string        `json:"values"`
-	IDs      []string        `json:"ids"`
+	ConfirmedConflict bool            `json:"confirmed_conflict,omitempty"`
+	Revision          string          `json:"revision"`
+	State             AssignmentState `json:"state,omitempty"`
+	Skipped           SkipFlag        `json:"skipped,omitempty"`
+	Values            []string        `json:"values"`
+	IDs               []string        `json:"ids"`
 }
 
 type Photo struct {
@@ -108,6 +109,9 @@ func (p Photo) valid() bool {
 		return false
 	}
 	if p.DateSource != "" && (p.TakenAt == nil || p.DateSource != "metadata" && p.DateSource != "filename") {
+		return false
+	}
+	if p.Places.ConfirmedConflict || p.People.ConfirmedConflict && p.People.State != "none" && p.People.State != "inapplicable" {
 		return false
 	}
 	if p.Places.Skipped || p.People.Skipped && p.People.State != "inapplicable" {

@@ -61,3 +61,20 @@ func TestUnansweredPeopleFilter(t *testing.T) {
 	require.False(t, matchesPeopleFilter("unanswered", skipped))
 	require.True(t, matchesPeopleFilter("unmarked", skipped))
 }
+
+func TestConfirmedConflictOnlyOnNegativePeopleAnswer(t *testing.T) {
+	rev := strings.Repeat("a", 64)
+	empty := Assignment{Revision: rev, State: "empty", Values: []string{}, IDs: []string{}}
+	for _, state := range []AssignmentState{"", "empty", "unknown", "later", "none", "inapplicable", "selected"} {
+		field := empty
+		field.ConfirmedConflict = true
+		field.State = state
+		if state == "selected" {
+			field.Values, field.IDs = []string{"Вера"}, []string{""}
+		}
+		p := Photo{ID: rev, Tags: []string{}, People: field, Places: empty}
+		require.Equal(t, state == "none" || state == "inapplicable", p.valid(), state)
+		p.People, p.Places = empty, field
+		require.False(t, p.valid(), state)
+	}
+}

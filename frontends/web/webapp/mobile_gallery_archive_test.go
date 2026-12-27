@@ -254,6 +254,12 @@ func TestGalleryArchiveUnmarked(t *testing.T) {
 			p.People.State, cursor = "inapplicable", "third"
 		case "third":
 			p.People.State, p.People.Skipped = "inapplicable", true
+		case "conflict":
+			p.People.State, p.People.ConfirmedConflict = "none", true
+		case "skipped-conflict":
+			p.People.State, p.People.Skipped, p.People.ConfirmedConflict = "inapplicable", true, true
+		case "place-conflict":
+			p.People.State, p.Places.ConfirmedConflict = "none", true
 		case "unknown", "later", "empty":
 			p.People.State = galleryreview.AssignmentState(q.Get("cursor"))
 		case "legacy":
@@ -301,7 +307,19 @@ func TestGalleryArchiveUnmarked(t *testing.T) {
 		cursor = page.NextCursor
 	}
 	require.Empty(t, cursor)
-	for _, bad := range []string{"empty", "unknown", "later", "selected", "legacy", "badskip", "place"} {
+	for _, value := range []string{"conflict", "skipped-conflict"} {
+		raw := get(query+value, 200)
+		require.Contains(t, raw, `"confirmed_conflict":true`)
+		var page galleryreview.ArchivePage
+		require.NoError(t, json.Unmarshal([]byte(raw), &page))
+		want := photo
+		want.People.State, want.People.ConfirmedConflict = "none", true
+		if value == "skipped-conflict" {
+			want.People.State, want.People.Skipped = "inapplicable", true
+		}
+		require.Equal(t, []galleryreview.Photo{want}, page.Photos)
+	}
+	for _, bad := range []string{"empty", "unknown", "later", "selected", "legacy", "badskip", "place", "place-conflict"} {
 		get(query+bad, 503)
 	}
 }
