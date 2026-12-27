@@ -17,6 +17,8 @@ permissions:
 jobs:
   test:
     name: Lint & Test
+    outputs:
+      services: ${{ steps.plan.outputs.services }}
     runs-on: ubuntu-24.04
 
     steps:
@@ -97,6 +99,14 @@ jobs:
         if: always()
         run: make test-search-db-down
 
+      - name: Verify database continuity during app replacement
+        run: make test-release-db
+
+      - name: Resolve Linux binary dependencies after generation
+        id: plan
+        env:
+          RELEASE_BASE: ${{ github.event.before || github.event.pull_request.base.sha }}
+        run: make -s release-plan >> "$GITHUB_OUTPUT"
 
   images:
     name: Build and publish application images
@@ -106,14 +116,26 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
     outputs:
       manifest: ${{ steps.publish.outputs.manifest }}
+      search: ${{ steps.build.outputs.search }}
     env:
       IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify the previous release before reusing digests
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BASE: ${{ github.event.before }}
+          RELEASE_SERVICES: ${{ needs.test.outputs.services }}
+        run: make release-prepare
       - name: Build images without runtime secrets
-        run: make image-check image-build
+        id: build
+        env:
+          RELEASE_SELECTIVE: '1'
+        run: make image-check image-build image-verify
       - name: Log in to GHCR
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
@@ -137,7 +159,7 @@ jobs:
   search_worker:
     name: Deploy search worker to WSL
     needs: images
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.SEARCH_WORKER_DEPLOY_ENABLED == 'true' && !contains(github.event.head_commit.message, '[resources-only]')
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.images.outputs.search != 'false' && vars.SEARCH_WORKER_DEPLOY_ENABLED == 'true' && !contains(github.event.head_commit.message, '[resources-only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:

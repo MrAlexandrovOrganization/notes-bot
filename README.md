@@ -1007,9 +1007,10 @@ Recorded points показывает видимые измерения за вы
 
 ## Доставка образов из CI
 
-CI выполняет существующие проверки, затем `make image-build` собирает все собственные
+CI выполняет полный набор проверок. По умолчанию `make image-build` собирает все собственные
 образы из build-секций Compose без runtime-секретов и соседних checkout.
-Push main публикует **эти же** образы в GHCR через `make image-publish`.
+На push main при проверенной базе можно собрать только web и/или search. [План, проверка и откат](docs/granular-release.md).
+CI публикует **эти же** собранные образы в GHCR через `make image-publish`.
 Тег содержит SHA, run ID и attempt; artifact `image-release` содержит digest manifest.
 Платформа — `linux/amd64` (текущая VM). На PR публикации и доставки нет.
 Версии build args по-прежнему приходят из Make, определения сборки — из Compose.
@@ -1018,7 +1019,7 @@ SSH CD передаёт SHA, manifest и временный token в `make ci-de
 Эта цель из `makefiles/ci-deploy.mk` под одной блокировкой проверяет чистый main,
 отклоняет устаревший workflow, fast-forward обновляет checkout до проверенного SHA,
 временно авторизует Docker в GHCR и вызывает `make image-deploy` из нового Makefile.
-Сначала скачиваются все образы, затем `image-activate` сохраняет подготовку/миграции
+При полном выпуске сначала скачиваются все образы, затем `image-activate` сохраняет подготовку/миграции
 этого проекта и запускает Compose с `--no-build --pull never --wait`.
 Доступ к registry удаляется и при ошибке. `ci-deploy` требует переменные
 `DEPLOY_SHA`, `IMAGE_MANIFEST_B64`, `GHCR_USER`, `GHCR_TOKEN` из окружения;
