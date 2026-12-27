@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,9 +32,10 @@ var (
 )
 
 type Client struct {
-	base, host, token string
-	http              *http.Client
-	slots             chan struct{}
+	base, host, token        string
+	http                     *http.Client
+	thumbnails, full         chan struct{}
+	albumReads, previewReads readGroup
 }
 
 // New accepts only a fixed tailnet IPv4 endpoint, or loopback for local
@@ -49,7 +51,10 @@ func New(addr, host, token string) (*Client, error) {
 		return nil, ErrInvalid
 	}
 	return &Client{
-		base: "http://" + endpoint.String() + "/api/notes/", host: host, token: token, slots: make(chan struct{}, 4),
+		base: "http://" + endpoint.String() + "/api/notes/", host: host, token: token,
+		// Gallery serializes full-size rendering. Keep its queue separate
+		// and reserve at least one of the eight connections for metadata.
+		thumbnails: make(chan struct{}, 6), full: make(chan struct{}, 1),
 		http: &http.Client{Timeout: 24 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Transport: &http.Transport{MaxConnsPerHost: 8, MaxIdleConnsPerHost: 8, IdleConnTimeout: 60 * time.Second, MaxResponseHeaderBytes: 16 << 10}},
 	}, nil
@@ -181,13 +186,24 @@ func (c *Client) Preview(ctx context.Context, id, size string) ([]byte, error) {
 		return nil, ErrInvalid
 	}
 	path := "photos/" + id + "/preview"
+	slots := c.full
 	if size == "small" {
+		slots = c.thumbnails
 		path += "?size=small"
 	}
+	return c.previewReads.read(ctx, path, func(ctx context.Context) ([]byte, error) {
+		return c.preview(ctx, path, slots)
+	})
+}
+
+func (c *Client) preview(ctx context.Context, path string, slots chan struct{}) ([]byte, error) {
 	select {
-	case c.slots <- struct{}{}:
-		defer func() { <-c.slots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	case <-ctx.Done():
+		return nil, ErrUnavailable
+	}
+	if ctx.Err() != nil {
 		return nil, ErrUnavailable
 	}
 	b, err := c.fetch(ctx, path, nil, 8<<20)
@@ -202,7 +218,21 @@ func (c *Client) Preview(ctx context.Context, id, size string) ([]byte, error) {
 }
 
 func (c *Client) json(ctx context.Context, path string, body []byte, out any) error {
-	data, err := c.fetch(ctx, path, body, 2<<20)
+	load := func(ctx context.Context) ([]byte, error) {
+		return c.fetch(ctx, path, body, 2<<20)
+	}
+	var data []byte
+	var err error
+	if body == nil && (strings.HasPrefix(path, "albums?") || strings.HasPrefix(path, "albums/")) {
+		data, err = c.albumReads.read(ctx, path, load)
+	} else {
+		// Invalidate even on an ambiguous transport failure: the write
+		// could have succeeded in Gallery before its response was lost.
+		if body != nil && path != "search" && path != "albums/preview" {
+			defer c.albumReads.invalidate()
+		}
+		data, err = load(ctx)
+	}
 	if err != nil {
 		return err
 	}

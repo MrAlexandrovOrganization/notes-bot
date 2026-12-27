@@ -1,10 +1,13 @@
 package webapp
 
 import (
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"notes-bot/internal/diaryreview"
@@ -55,15 +58,60 @@ func (a *App) galleryAlbums(w http.ResponseWriter, r *http.Request) error {
 				}
 			}
 		}
-		mobileJSON(w, http.StatusOK, page)
+		galleryAlbumJSON(w, r, page)
 		return nil
 	}
 	list, err := a.Gallery.Albums(r.Context(), offset)
 	if err != nil {
 		return err
 	}
-	mobileJSON(w, http.StatusOK, list)
+	galleryAlbumJSON(w, r, list)
 	return nil
+}
+
+// Only compress large, validated album pages. JPEG previews and requests
+// carrying arbitrary user input do not pass through this writer.
+func galleryAlbumJSON(w http.ResponseWriter, r *http.Request, page any) {
+	w.Header().Add("Vary", "Accept-Encoding")
+	if !acceptsGalleryGzip(r.Header) {
+		mobileJSON(w, http.StatusOK, page)
+		return
+	}
+	data, err := json.Marshal(page)
+	if err != nil {
+		mobileError(w, http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	data = append(data, '\n')
+	if len(data) < 4096 {
+		_, _ = w.Write(data)
+		return
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	_, _ = z.Write(data)
+	_ = z.Close()
+}
+
+func acceptsGalleryGzip(header http.Header) bool {
+	for _, line := range header.Values("Accept-Encoding") {
+		for token := range strings.SplitSeq(line, ",") {
+			coding, params, hasParams := strings.Cut(token, ";")
+			if !strings.EqualFold(strings.TrimSpace(coding), "gzip") {
+				continue
+			}
+			if !hasParams {
+				return true
+			}
+			name, value, ok := strings.Cut(params, "=")
+			q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			return ok && strings.EqualFold(strings.TrimSpace(name), "q") && err == nil && q > 0 && q <= 1
+		}
+	}
+	return false
 }
 
 func (a *App) galleryMarks(w http.ResponseWriter, r *http.Request) error {

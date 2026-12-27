@@ -37,10 +37,17 @@ func (a *App) galleryHandler(handler func(http.ResponseWriter, *http.Request) er
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
+		if session, ok := ctx.Value(mobileSessionKey{}).(sessionToken); ok {
+			ctx = galleryreview.WithReadSession(ctx, session.ID)
+		}
 		err := handler(w, r.WithContext(ctx))
 		switch {
 		case err == nil:
 			return
+		case errors.Is(err, galleryreview.ErrUnavailable) && errors.Is(r.Context().Err(), context.Canceled):
+			// Client closed the request. Distinguish this in access logs
+			// from Gallery failures and our own deadline expiring.
+			w.WriteHeader(499)
 		case errors.Is(err, galleryreview.ErrInvalid):
 			mobileError(w, http.StatusBadRequest)
 		case errors.Is(err, galleryreview.ErrConflict):
