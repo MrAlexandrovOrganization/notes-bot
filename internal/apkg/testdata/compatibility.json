@@ -1,0 +1,90 @@
+{
+  "mixed": [
+    {
+      "guid": "notesClz01",
+      "ord": 0,
+      "question": "<span class=\"cloze\" data-cloze=\"Paris\" data-ordinal=\"1\">[capital]</span> is in <span class=\"cloze-inactive\" data-ordinal=\"2\">France</span>. Visit <span class=\"cloze\" data-cloze=\"Paris\" data-ordinal=\"1\">[...]</span>.",
+      "answer": "<span class=\"cloze\" data-ordinal=\"1\">Paris</span> is in <span class=\"cloze-inactive\" data-ordinal=\"2\">France</span>. Visit <span class=\"cloze\" data-ordinal=\"1\">Paris</span>.<br>\nGeography",
+      "question_audio": [],
+      "answer_audio": []
+    },
+    {
+      "guid": "notesClz01",
+      "ord": 1,
+      "question": "<span class=\"cloze-inactive\" data-ordinal=\"1\">Paris</span> is in <span class=\"cloze\" data-cloze=\"France\" data-ordinal=\"2\">[...]</span>. Visit <span class=\"cloze-inactive\" data-ordinal=\"1\">Paris</span>.",
+      "answer": "<span class=\"cloze-inactive\" data-ordinal=\"1\">Paris</span> is in <span class=\"cloze\" data-ordinal=\"2\">France</span>. Visit <span class=\"cloze-inactive\" data-ordinal=\"1\">Paris</span>.<br>\nGeography",
+      "question_audio": [],
+      "answer_audio": []
+    },
+    {
+      "guid": "notesCus01",
+      "ord": 0,
+      "question": "cat (animal)",
+      "answer": "cat (animal)<hr id=answer>chat",
+      "question_audio": [],
+      "answer_audio": []
+    },
+    {
+      "guid": "notesOpt00",
+      "ord": 0,
+      "question": "green",
+      "answer": "green\n\n<hr id=answer>\n\nvert",
+      "question_audio": [],
+      "answer_audio": []
+    },
+    {
+      "guid": "notesOpt01",
+      "ord": 0,
+      "question": "blue",
+      "answer": "blue\n\n<hr id=answer>\n\nbleu",
+      "question_audio": [],
+      "answer_audio": []
+    },
+    {
+      "guid": "notesOpt01",
+      "ord": 1,
+      "question": "bleu",
+      "answer": "bleu\n\n<hr id=answer>\n\nblue",
+      "question_audio": [],
+      "answer_audio": []
+    },
+    {
+      "guid": "notesRev01",
+      "ord": 0,
+      "question": "red",
+      "answer": "red\n\n<hr id=answer>\n\nrouge",
+      "question_audio": [],
+      "answer_audio": []
+    },
+    {
+      "guid": "notesRev01",
+      "ord": 1,
+      "question": "rouge",
+      "answer": "rouge\n\n<hr id=answer>\n\nred",
+      "question_audio": [],
+      "answer_audio": []
+    }
+  ],
+  "image": [
+    {
+      "guid": "notesImg01",
+      "ord": 0,
+      "question": "<img src=\"square.png\" alt=\"Blue square\">",
+      "answer": "<img src=\"square.png\" alt=\"Blue square\">\n\n<hr id=answer>\n\nBlue",
+      "question_audio": [],
+      "answer_audio": []
+    }
+  ],
+  "audio": [
+    {
+      "guid": "notesAud01",
+      "ord": 0,
+      "question": "[anki:play:q:0]",
+      "answer": "[anki:play:q:0]\n\n<hr id=answer>\n\nTone",
+      "question_audio": [
+        "tone.wav"
+      ],
+      "answer_audio": []
+    }
+  ]
+}

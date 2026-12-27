@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -60,11 +61,6 @@ func parseCollection(data []byte, modern bool) ([]Card, error) {
 	if err := c.metadata(modern); err != nil {
 		return nil, err
 	}
-	for id, m := range c.models {
-		if m == nil || !m.basic() {
-			delete(c.models, id)
-		}
-	}
 	return c.readCards()
 }
 
@@ -101,8 +97,16 @@ func (c *collection) query(name string, limit int, read func(*sqlite3.Stmt) erro
 	return nil
 }
 
+type note struct {
+	model        *model
+	guid         string
+	fields, tags []string
+	tagBytes     int
+	seen         bool
+}
+
 func (c *collection) readCards() ([]Card, error) {
-	notes := map[int64]Card{}
+	notes := map[int64]*note{}
 	guids := map[string]bool{}
 	total := 0
 	err := c.query("notes", maxCards, func(s *sqlite3.Stmt) error {
@@ -116,13 +120,18 @@ func (c *collection) readCards() ([]Card, error) {
 		if !validName(guid, 128) || strings.ContainsFunc(guid, unicode.IsSpace) || !norm.NFC.IsNormalString(guid) || id == 0 {
 			return errArchive
 		}
-		if guids[guid] || notes[id].ID != "" {
+		if guids[guid] || notes[id] != nil {
 			return errDuplicate
 		}
 		guids[guid] = true
 		m := c.models[mid]
 		if m == nil {
 			return errBasic
+		}
+		if m.formats == nil {
+			if err := m.compile(); err != nil {
+				return err
+			}
 		}
 		tags, fields := s.ColumnText(3), s.ColumnText(4)
 		size := len(guid) + len(tags) + len(fields)
@@ -133,8 +142,8 @@ func (c *collection) readCards() ([]Card, error) {
 		if !utf8.ValidString(fields) || !utf8.ValidString(tags) || strings.ContainsRune(fields, 0) || strings.ContainsRune(tags, 0) {
 			return errArchive
 		}
-		parts := strings.SplitN(fields, "\x1f", 4)
-		if len(parts) != len(m.Fields) || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		parts := strings.SplitN(fields, "\x1f", len(m.Fields)+1)
+		if len(parts) != len(m.Fields) {
 			return errBasic
 		}
 		for _, part := range parts {
@@ -142,28 +151,33 @@ func (c *collection) readCards() ([]Card, error) {
 				return errMedia
 			}
 		}
-		card := Card{ID: guid, Front: parts[0], Back: parts[1], Tags: strings.Fields(tags)}
-		if len(card.Tags) > 128 {
+		tagList := strings.Fields(tags)
+		if len(tagList) > 128 {
 			return errSize
 		}
-		if len(parts) == 3 {
-			card.Source = parts[2]
-		}
-		notes[id] = card
+		notes[id] = &note{model: m, guid: guid, fields: parts, tags: tagList, tagBytes: len(tags)}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	// A note may supply multiple cards. Bound the rendered output separately
+	// from the source so repeated fields and sibling cards count in full.
+	total = 0
+	seen := map[string]bool{}
 	cards := make([]Card, 0, len(notes))
 	err = c.query("cards", maxCards, func(s *sqlite3.Stmt) error {
 		if s.ColumnType(0) != sqlite3.INTEGER || s.ColumnType(1) != sqlite3.INTEGER || s.ColumnType(2) != sqlite3.INTEGER {
 			return errArchive
 		}
-		if s.ColumnInt64(2) != 0 {
+		n := notes[s.ColumnInt64(0)]
+		if n == nil {
+			return errArchive
+		}
+		ord := s.ColumnInt64(2)
+		if ord < 0 || ord >= maxCards {
 			return errBasic
 		}
-		id := s.ColumnInt64(0)
 		d := c.decks[s.ColumnInt64(1)]
 		if !validName(d.Name, 512) {
 			return errArchive
@@ -173,14 +187,19 @@ func (c *collection) readCards() ([]Card, error) {
 				return errArchive
 			}
 		}
-		card, ok := notes[id]
-		if !ok {
-			return errBasic
+		card, err := n.render(int(ord))
+		if err != nil {
+			return err
 		}
-		delete(notes, id)
+		if seen[card.ID] {
+			return errDuplicate
+		}
+		seen[card.ID] = true
+		n.seen = true
 		card.Deck = d.Name
-		total += len(card.Deck)
-		if total > maxContent {
+		size := len(card.ID) + len(card.Front) + len(card.Back) + len(card.Source) + n.tagBytes
+		total += size + len(card.Deck)
+		if size > maxCardBytes || total > maxContent {
 			return errSize
 		}
 		cards = append(cards, card)
@@ -189,10 +208,56 @@ func (c *collection) readCards() ([]Card, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(notes) != 0 {
-		return nil, errArchive
+	for _, n := range notes {
+		if !n.seen {
+			return nil, errArchive
+		}
 	}
 	return cards, nil
+}
+
+func (n *note) render(ord int) (Card, error) {
+	// Spaces are forbidden in source GUIDs. The sibling ID namespace can
+	// therefore never collide with an existing card or its Notes reviews.
+	card := Card{ID: n.guid, Tags: n.tags}
+	if ord != 0 {
+		card.ID = "anki " + strconv.Itoa(ord) + " " + n.guid
+	}
+	m := n.model
+	if m.source >= 0 {
+		card.Source = n.fields[m.source]
+	}
+	templateOrd := ord
+	var question, answer string
+	if m.Kind == 1 {
+		templateOrd = 0
+		var err error
+		question, answer, err = renderCloze(n.fields[m.formats[0].front.cloze], ord)
+		if err != nil {
+			return Card{}, err
+		}
+	}
+	if templateOrd >= len(m.formats) {
+		return Card{}, errBasic
+	}
+	t := m.formats[templateOrd]
+	front, qrefs, err := t.front.render(n.fields, "", question)
+	if err != nil {
+		return Card{}, err
+	}
+	back, arefs, err := t.back.render(n.fields, front, answer)
+	if err != nil {
+		return Card{}, err
+	}
+	// A plain card whose answer merely repeats the question has no answer.
+	if m.Kind == 0 && arefs&^qrefs == 0 {
+		return Card{}, errBasic
+	}
+	if hasMedia(front) || hasMedia(back) {
+		return Card{}, errMedia
+	}
+	card.Front, card.Back = front, back
+	return card, nil
 }
 
 func validName(s string, limit int) bool {

@@ -16,6 +16,9 @@ type model struct {
 	Kind      uint64     `json:"type"`
 	Fields    []field    `json:"flds"`
 	Templates []template `json:"tmpls"`
+
+	formats []cardFormat
+	source  int
 }
 
 type field struct {
@@ -24,10 +27,13 @@ type field struct {
 }
 
 type template struct {
+	Ord   int    `json:"ord"`
 	Front string `json:"qfmt"`
 	Back  string `json:"afmt"`
 }
 
+// Keep the original importer’s field-only output for existing Basic decks
+// after validating both sides, including any otherwise ignored markup.
 func (m model) basic() bool {
 	if m.Kind != 0 || len(m.Templates) != 1 || (len(m.Fields) != 2 && len(m.Fields) != 3) {
 		return false
@@ -40,9 +46,7 @@ func (m model) basic() bool {
 	t := m.Templates[0]
 	return strings.Contains(t.Front, "{{Front}}") &&
 		!strings.Contains(t.Front, "{{Back}}") &&
-		strings.Contains(t.Back, "{{Back}}") &&
-		!strings.Contains(t.Front+t.Back, "{{type:") &&
-		!hasMedia(t.Front) && !hasMedia(t.Back)
+		strings.Contains(t.Back, "{{Back}}")
 }
 
 // Anki 25.09.2 rslib/src/import_export/package/meta.rs maps legacy packages
@@ -107,9 +111,10 @@ func (c *collection) metadata(modern bool) error {
 			if !decodeConfig(s.ColumnRawBlob(2), nil, &t) {
 				return errArchive
 			}
-			if s.ColumnInt(1) != 0 {
-				return errBasic
+			if s.ColumnType(1) != sqlite3.INTEGER {
+				return errArchive
 			}
+			t.Ord = s.ColumnInt(1)
 			m.Templates = append(m.Templates, t)
 		}
 		return nil
