@@ -154,6 +154,19 @@ func (c *Client) AssignCreatedPerson(ctx context.Context, req AlbumAssignment, d
 // Preserve the client's request ID and snapshot revisions on retries. Only
 // Gallery has the complete membership and can commit all albums atomically.
 func (c *Client) AssignAlbums(ctx context.Context, req AlbumAssignment) (AlbumResult, error) {
+	return c.assignAlbums(ctx, "albums/assign", req)
+}
+
+// QuickAssignAlbum never creates a card, replaces a person or falls back to
+// the regular assignment endpoint. Gallery owns the atomic eligibility check.
+func (c *Client) QuickAssignAlbum(ctx context.Context, req AlbumAssignment) (AlbumResult, error) {
+	if len(req.Albums) != 1 || req.PersonID == "" || req.ReplacePersonID != "" || req.Label != "" || req.CreatePersonName != "" {
+		return AlbumResult{}, ErrInvalid
+	}
+	return c.assignAlbums(ctx, "albums/quick-assign", req)
+}
+
+func (c *Client) assignAlbums(ctx context.Context, path string, req AlbumAssignment) (AlbumResult, error) {
 	if req.Validate() != nil || req.CreatePersonName != "" {
 		return AlbumResult{}, ErrInvalid
 	}
@@ -162,7 +175,7 @@ func (c *Client) AssignAlbums(ctx context.Context, req AlbumAssignment) (AlbumRe
 		return AlbumResult{}, ErrInvalid
 	}
 	var reply AlbumResult
-	if err := c.json(ctx, "albums/assign", body, &reply); err != nil {
+	if err := c.json(ctx, path, body, &reply); err != nil {
 		return AlbumResult{}, err
 	}
 	if !validKey(reply.AlbumID) || reply.Count < 1 || reply.Confirmed == nil || *reply.Confirmed < 0 || *reply.Confirmed > reply.Count {

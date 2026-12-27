@@ -1,6 +1,7 @@
 package webapp
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -178,6 +179,49 @@ func (a *App) galleryAssign(w http.ResponseWriter, r *http.Request) error {
 	} else {
 		result, err = a.Gallery.AssignAlbums(r.Context(), req)
 	}
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}
+
+func (a *App) galleryAlbumSuggestions(w http.ResponseWriter, r *http.Request) error {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q) != 1 || len(q["revision"]) != 1 {
+		return galleryreview.ErrInvalid
+	}
+	result, err := a.Gallery.Suggestions(r.Context(), galleryreview.AlbumRef{
+		ID: r.PathValue("album"), Revision: q.Get("revision"),
+	})
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}
+
+func (a *App) galleryQuickAssign(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return galleryreview.ErrInvalid
+	}
+	// A present destination is a revision guard. Do not silently drop it
+	// when a malformed client sends null instead of an album reference.
+	var req struct {
+		galleryreview.AlbumAssignment
+		Destination json.RawMessage `json:"destination"`
+	}
+	if !mobileDecode(w, r, &req) {
+		return nil
+	}
+	if req.Destination != nil {
+		var ref galleryreview.AlbumRef
+		if decodeMobileJSON(bytes.NewReader(req.Destination), &ref) != nil {
+			return galleryreview.ErrInvalid
+		}
+		req.AlbumAssignment.Destination = &ref
+	}
+	result, err := a.Gallery.QuickAssignAlbum(r.Context(), req.AlbumAssignment)
 	if err != nil {
 		return err
 	}
