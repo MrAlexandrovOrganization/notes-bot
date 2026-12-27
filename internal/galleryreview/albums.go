@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 )
 
+const maxAlbumConfirmNone = 128
+
 const maxAlbumOffset = 10_000_000
 
 type Cover struct {
@@ -18,14 +20,15 @@ type Cover struct {
 }
 
 type Album struct {
-	Revision    string `json:"revision,omitempty"`
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Label       string `json:"label"`
-	PersonID    string `json:"person_id,omitempty"`
-	Count       int    `json:"count"`
-	Unconfirmed int    `json:"unconfirmed"`
-	Cover       *Cover `json:"cover,omitempty"`
+	CanConfirmNone bool   `json:"can_confirm_none,omitempty"`
+	Revision       string `json:"revision,omitempty"`
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	Label          string `json:"label"`
+	PersonID       string `json:"person_id,omitempty"`
+	Count          int    `json:"count"`
+	Unconfirmed    int    `json:"unconfirmed"`
+	Cover          *Cover `json:"cover,omitempty"`
 }
 
 type AlbumList struct {
@@ -84,6 +87,9 @@ func validCaption(s string) bool {
 }
 
 func (a Album) valid() bool {
+	if a.CanConfirmNone && (a.Label != "" || a.PersonID != "" || a.Revision == "" || a.Count != a.Unconfirmed || a.Count > maxAlbumConfirmNone) {
+		return false
+	}
 	return validKey(a.ID) && (a.Revision == "" || digest.MatchString(a.Revision)) && validCaption(a.Title) && a.Count > 0 && a.Unconfirmed >= 0 && a.Unconfirmed <= a.Count &&
 		(a.Label == "" && a.PersonID == "" || validCaption(a.Label) && (a.PersonID == "" || digest.MatchString(a.PersonID))) &&
 		(a.Cover == nil || a.Cover.valid())

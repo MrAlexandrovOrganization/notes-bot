@@ -141,7 +141,7 @@ func (a AlbumDecision) valid() bool {
 		return false
 	}
 	switch a.Action {
-	case "ignore", "none":
+	case "ignore", "none", "confirm_none":
 		return a.DecisionID == ""
 	case "restore":
 		return validKey(string(a.DecisionID))
@@ -163,7 +163,8 @@ func (c *Client) DecideAlbum(ctx context.Context, req AlbumDecision) (AlbumDecis
 	if err := c.json(ctx, "albums/decision", body, &reply); err != nil {
 		return AlbumDecisionResult{}, err
 	}
-	if reply.RequestID != req.RequestID || reply.AlbumID != req.AlbumID || reply.Revision != req.Revision || reply.Action != req.Action || reply.Count < 1 {
+	if reply.RequestID != req.RequestID || reply.AlbumID != req.AlbumID || reply.Revision != req.Revision || reply.Action != req.Action ||
+		reply.Count < 1 || req.Action == "confirm_none" && reply.Count > maxAlbumConfirmNone {
 		return AlbumDecisionResult{}, ErrUnavailable
 	}
 	return reply, nil

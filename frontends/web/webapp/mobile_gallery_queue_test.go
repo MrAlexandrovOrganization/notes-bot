@@ -82,6 +82,12 @@ func TestGalleryAlbumQueueMobile(t *testing.T) {
 	second := "queue?cursor=" + url.QueryEscape(cursor1) + "&section=suggestions"
 	third := "queue?cursor=" + url.QueryEscape(cursor2) + "&section=suggestions"
 	check(first, "", 0, "", 401)
+	allowed := strings.TrimSuffix(suggested, "}") + `,"can_confirm_none":true}`
+	check(first, "", 200, page("suggestions", allowed, ""), 200)
+	for _, counts := range []string{`"count":3,"unconfirmed":2`, `"count":129,"unconfirmed":129`} {
+		bad := strings.Replace(album, `"count":3,"unconfirmed":3`, counts, 1)
+		check("queue?section=unnamed", "", 200, page("unnamed", strings.TrimSuffix(bad, "}")+`,"can_confirm_none":true}`, ""), 503)
+	}
 	check(first, "", 200, page("suggestions", suggested, cursor1), 200)
 	check(second, "", 200, page("suggestions", "", cursor2), 200)
 	check(third, "", 200, page("suggestions", strings.Replace(suggested, id, uuid.NewString(), 1), ""), 200)
@@ -190,6 +196,23 @@ func TestGalleryAlbumDecisionMobile(t *testing.T) {
 	} {
 		check(route, ignore, 200, bad, 503)
 	}
+}
+
+func TestGalleryAlbumConfirmNoneMobile(t *testing.T) {
+	check := newAlbumQueueCheck(t)
+	const route = "decision"
+	prefix := fmt.Sprintf(`{"request_id":"%s","album_id":"%s","revision":"%s","action":"confirm_none"`, uuid.NewString(), uuid.NewString(), strings.Repeat("a", 64))
+	body := prefix + "}"
+	check(route, body, 0, "", 401)
+	check(route, prefix+`,"decision_id":"`+uuid.NewString()+`"}`, 0, "", 400)
+	for _, count := range []int{1, 128, 128} {
+		check(route, body, 200, fmt.Sprintf(`%s,"count":%d}`, prefix, count), 200)
+	}
+	for _, count := range []int{0, 129} {
+		check(route, body, 200, fmt.Sprintf(`%s,"count":%d}`, prefix, count), 503)
+	}
+	check(route, body, 200, strings.Replace(prefix, "confirm_none", "none", 1)+`,"count":1}`, 503)
+	check(route, body, 409, "changed", 409)
 }
 
 func TestGallerySingletonSuggestionsMobile(t *testing.T) {
