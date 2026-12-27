@@ -51,17 +51,23 @@ func (a QueueAlbum) validFor(section string, singletons bool) bool {
 }
 
 // Empty pages may still carry a continuation. A cursor must always advance.
-func (c *Client) ReadAlbumQueue(ctx context.Context, section, cursor string, singletons bool) (AlbumQueue, error) {
+func (c *Client) ReadAlbumQueue(ctx context.Context, section, cursor, person string, singletons bool) (AlbumQueue, error) {
 	switch section {
 	case "named", "unnamed", "suggestions", "dismissed", "hidden":
 	default:
 		return AlbumQueue{}, ErrInvalid
 	}
 	q := url.Values{"section": {section}}
-	if singletons {
-		if section != "suggestions" && section != "dismissed" {
+	if (singletons || person != "") && section != "suggestions" && section != "dismissed" {
+		return AlbumQueue{}, ErrInvalid
+	}
+	if person != "" {
+		if !digest.MatchString(person) {
 			return AlbumQueue{}, ErrInvalid
 		}
+		q.Set("person_id", person)
+	}
+	if singletons {
 		q.Set("singletons", "1")
 	}
 	if cursor != "" {
@@ -80,7 +86,7 @@ func (c *Client) ReadAlbumQueue(ctx context.Context, section, cursor string, sin
 	}
 	seen := make(map[string]bool, len(page.Albums))
 	for _, a := range page.Albums {
-		if !a.validFor(section, singletons) || seen[a.ID] {
+		if !a.validFor(section, singletons) || seen[a.ID] || person != "" && (a.Suggestion == nil || a.Suggestion.PersonID != person) {
 			return AlbumQueue{}, ErrUnavailable
 		}
 		seen[a.ID] = true

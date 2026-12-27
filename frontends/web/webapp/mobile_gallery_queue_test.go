@@ -89,6 +89,21 @@ func TestGalleryAlbumQueueMobile(t *testing.T) {
 		check("queue?section=unnamed", "", 200, page("unnamed", strings.TrimSuffix(bad, "}")+`,"can_confirm_none":true}`, ""), 503)
 	}
 	check(first, "", 200, page("suggestions", suggested, cursor1), 200)
+	for _, section := range []string{"suggestions", "dismissed"} {
+		scoped := "person_id=" + alias + "&section=" + section
+		check("queue?"+scoped, "", 200, page(section, suggested, ""), 200)
+		check("queue?"+scoped+"&singletons=1", "", 200, page(section, "", cursor1), 200)
+		next := "queue?cursor=" + url.QueryEscape(cursor1) + "&" + scoped + "&singletons=1"
+		check(next, "", 200, page(section, suggested, ""), 200)
+		check(next, "", 409, "cursor expired", 409)
+		check(next, "", 200, page(section, strings.Replace(suggested, alias, rev, 1), ""), 503)
+	}
+	for _, query := range []string{"section=hidden", "section=unnamed", "section=named", "section=suggestions&person_id=" + alias, "section=dismissed&extra=x"} {
+		check("queue?"+query+"&person_id="+alias, "", 0, "", 400)
+	}
+	for _, bad := range []string{"", id, strings.ToUpper(alias), alias[:63]} {
+		check(first+"&person_id="+bad, "", 0, "", 400)
+	}
 	check(second, "", 200, page("suggestions", "", cursor2), 200)
 	check(third, "", 200, page("suggestions", strings.Replace(suggested, id, uuid.NewString(), 1), ""), 200)
 	check("queue?section=dismissed", "", 200, page("dismissed", suggested, ""), 200)

@@ -255,10 +255,17 @@ func (a *App) galleryQuickAssign(w http.ResponseWriter, r *http.Request) error {
 
 func (a *App) galleryAlbumQueue(w http.ResponseWriter, r *http.Request) error {
 	q, singletons, err := albumSuggestionQuery(r.URL.RawQuery)
+	person := q.Get("person_id")
+	if values, ok := q["person_id"]; ok {
+		if len(values) != 1 || person == "" {
+			return galleryreview.ErrInvalid
+		}
+		q.Del("person_id")
+	}
 	if err != nil || len(q["section"]) != 1 || len(q) > 1 && (len(q) != 2 || len(q["cursor"]) != 1 || q.Get("cursor") == "") {
 		return galleryreview.ErrInvalid
 	}
-	page, err := a.Gallery.ReadAlbumQueue(r.Context(), q.Get("section"), q.Get("cursor"), singletons)
+	page, err := a.Gallery.ReadAlbumQueue(r.Context(), q.Get("section"), q.Get("cursor"), person, singletons)
 	if err != nil {
 		return err
 	}
