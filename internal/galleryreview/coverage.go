@@ -99,7 +99,7 @@ func matchesPeopleFilter(filter string, a Assignment) bool {
 		return a.State == "none" || a.State == "inapplicable"
 	case "pending":
 		return a.State == "empty" || a.State == "later"
-	case "suggested_none":
+	case "suggested_none", "unverified_empty", "scan_failed":
 		return a.State == "empty"
 	case "assigned":
 		return a.State == "selected" || a.State == "empty" || a.State == "later"

@@ -15,7 +15,7 @@ import (
 
 func (a *App) galleryArchive(w http.ResponseWriter, r *http.Request) error {
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
+	if err != nil || len(q["cursor"]) > 1 || len(q["limit"]) > 1 || len(q["period"]) > 1 || len(q["tag"]) > 1 {
 		return galleryreview.ErrInvalid
 	}
 	if q.Has("id") {

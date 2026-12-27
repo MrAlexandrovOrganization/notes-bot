@@ -241,3 +241,32 @@ func (a *App) galleryQuickAssign(w http.ResponseWriter, r *http.Request) error {
 	mobileJSON(w, http.StatusOK, result)
 	return nil
 }
+
+func (a *App) galleryAlbumQueue(w http.ResponseWriter, r *http.Request) error {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q["section"]) != 1 || len(q) > 1 && (len(q) != 2 || len(q["cursor"]) != 1 || q.Get("cursor") == "") {
+		return galleryreview.ErrInvalid
+	}
+	page, err := a.Gallery.ReadAlbumQueue(r.Context(), q.Get("section"), q.Get("cursor"))
+	if err != nil {
+		return err
+	}
+	galleryAlbumJSON(w, r, page)
+	return nil
+}
+
+func (a *App) gallerySuggestionDecision(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return galleryreview.ErrInvalid
+	}
+	var req galleryreview.SuggestionDecision
+	if !mobileDecode(w, r, &req) {
+		return nil
+	}
+	result, err := a.Gallery.DecideSuggestion(r.Context(), req)
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}

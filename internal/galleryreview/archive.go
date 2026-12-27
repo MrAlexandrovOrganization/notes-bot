@@ -132,7 +132,7 @@ func (c *Client) Archive(ctx context.Context, cursor, period, tag, people string
 	q := url.Values{"limit": {strconv.Itoa(limit)}, "cursor": {cursor}, "period": {period}, "tag": {tag}}
 	if people != "" {
 		switch people {
-		case "unmarked", "pending", "assigned", "none", "unknown", "inapplicable", "skip", "suggested_none":
+		case "unmarked", "pending", "assigned", "none", "unknown", "inapplicable", "skip", "suggested_none", "unverified_empty", "scan_failed":
 		default:
 			return ArchivePage{}, ErrInvalid
 		}
@@ -146,8 +146,8 @@ func (c *Client) Archive(ctx context.Context, cursor, period, tag, people string
 		return ArchivePage{}, ErrUnavailable
 	}
 	seen := map[string]bool{}
-	for _, p := range page.Photos {
-		if !p.valid() || seen[p.ID] {
+	for i, p := range page.Photos {
+		if !p.valid() || seen[p.ID] || i > 0 && !timelineBefore(page.Photos[i-1], p) {
 			return ArchivePage{}, ErrUnavailable
 		}
 		// Reject an unfiltered response instead of dropping photos locally

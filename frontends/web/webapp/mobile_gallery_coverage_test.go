@@ -145,7 +145,7 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 		case "assigned":
 			// A confirmed face can exist without an explicit archive label.
 			p.People.State = "empty"
-		case "suggested_none":
+		case "suggested_none", "unverified_empty", "scan_failed":
 			p.People.State = "empty"
 		case "skip", "unmarked":
 			p.People.State, p.People.Skipped = "inapplicable", true
@@ -161,7 +161,7 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(galleryreview.ArchivePage{Photos: []galleryreview.Photo{p}, NextCursor: "another"})
 	})
-	for _, filter := range []string{"assigned", "pending", "none", "unknown", "inapplicable", "skip", "suggested_none", "unmarked"} {
+	for _, filter := range []string{"assigned", "pending", "none", "unknown", "inapplicable", "skip", "suggested_none", "unverified_empty", "scan_failed", "unmarked"} {
 		path := "/mobile/v1/review/gallery/archive?limit=1&cursor=next&people=" + filter
 		res := mobileRequest(router, "GET", path, token, "")
 		require.Equal(t, 200, res.Code, filter)
@@ -175,5 +175,84 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 			res = mobileRequest(router, "GET", path+"&tag=wrong", token, "")
 			require.Equal(t, 503, res.Code, filter)
 		}
+	}
+}
+
+func TestGalleryScanQueuesMobileContinuation(t *testing.T) {
+	rev := strings.Repeat("b", 64)
+	empty := galleryreview.Assignment{Revision: rev, State: "empty", Values: []string{}, IDs: []string{}}
+	photos := make([]galleryreview.Photo, 5)
+	stamp := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for i := range photos {
+		photos[i] = galleryreview.Photo{ID: fmt.Sprintf("%064x", i+1), Tags: []string{"Trip"}, People: empty, Places: empty}
+		if i < 3 {
+			photos[i].TakenAt = &stamp
+		}
+	}
+	router, token := coverageRouter(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != "GET" || r.URL.Path != "/api/notes/archive" || q.Get("limit") != "2" || q.Get("tag") != "Trip" {
+			t.Error("lost archive filter")
+			w.WriteHeader(500)
+			return
+		}
+		switch q.Get("people") {
+		case "suggested_none", "scan_failed", "unverified_empty":
+		default:
+			t.Error("lost scan queue")
+			w.WriteHeader(500)
+			return
+		}
+		var page galleryreview.ArchivePage
+		switch q.Get("cursor") {
+		case "":
+			page = galleryreview.ArchivePage{Photos: photos[:2], NextCursor: "after_2"}
+		case "after_2":
+			page = galleryreview.ArchivePage{Photos: photos[2:4], NextCursor: "after_4"}
+		case "after_4":
+			page = galleryreview.ArchivePage{Photos: photos[4:]}
+		case "reversed":
+			page.Photos = []galleryreview.Photo{photos[1], photos[0]}
+		case "unknown_first":
+			page.Photos = []galleryreview.Photo{photos[4], photos[2]}
+		case "duplicate":
+			page.Photos = []galleryreview.Photo{photos[1], photos[1]}
+		case "stuck":
+			page = galleryreview.ArchivePage{Photos: photos[:2], NextCursor: "stuck"}
+		case "empty":
+			page = galleryreview.ArchivePage{Photos: []galleryreview.Photo{}}
+		default:
+			t.Error("unexpected cursor")
+			w.WriteHeader(500)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(page)
+	})
+	for _, filter := range []string{"suggested_none", "unverified_empty", "scan_failed"} {
+		path := "/mobile/v1/review/gallery/archive?limit=2&tag=Trip&people=" + filter + "&cursor="
+		cursor := ""
+		var got []string
+		for i := range 3 {
+			w := mobileRequest(router, "GET", path+cursor, token, "")
+			require.Equal(t, 200, w.Code)
+			var page galleryreview.ArchivePage
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+			require.Equal(t, i == 2, page.NextCursor == "")
+			for _, p := range page.Photos {
+				got = append(got, p.ID)
+			}
+			cursor = page.NextCursor
+		}
+		require.Len(t, got, 5)
+		for i, p := range photos {
+			require.Equal(t, p.ID, got[i])
+		}
+		for _, bad := range []string{"reversed", "unknown_first", "duplicate", "stuck"} {
+			require.Equal(t, 503, mobileRequest(router, "GET", path+bad, token, "").Code)
+		}
+		for _, extra := range []string{"&cursor=x", "&limit=1", "&tag=X", "&period=2026&period=2025"} {
+			require.Equal(t, 400, mobileRequest(router, "GET", path+extra, token, "").Code)
+		}
+		require.JSONEq(t, `{"photos":[],"next_cursor":""}`, mobileRequest(router, "GET", path+"empty", token, "").Body.String())
 	}
 }

@@ -31,13 +31,14 @@ type AlbumRef struct {
 }
 
 type AlbumAssignment struct {
-	RequestID        string     `json:"request_id"`
-	Albums           []AlbumRef `json:"albums"`
-	PersonID         albumText  `json:"person_id,omitempty"`
-	Label            albumText  `json:"label,omitempty"`
-	ReplacePersonID  albumText  `json:"replace_person_id,omitempty"`
-	CreatePersonName albumText  `json:"create_person_name,omitempty"`
-	Destination      *AlbumRef  `json:"destination,omitempty"`
+	RequestID          string     `json:"request_id"`
+	Albums             []AlbumRef `json:"albums"`
+	PersonID           albumText  `json:"person_id,omitempty"`
+	Label              albumText  `json:"label,omitempty"`
+	ReplacePersonID    albumText  `json:"replace_person_id,omitempty"`
+	CreatePersonName   albumText  `json:"create_person_name,omitempty"`
+	Destination        *AlbumRef  `json:"destination,omitempty"`
+	SuggestionRevision albumText  `json:"suggestion_revision,omitempty"`
 }
 
 type AlbumResult struct {
@@ -61,6 +62,13 @@ func (ref AlbumRef) valid() bool {
 }
 
 func (req AlbumAssignment) Validate() error {
+	if req.SuggestionRevision != "" {
+		return ErrInvalid
+	}
+	return req.validateFields()
+}
+
+func (req AlbumAssignment) validateFields() error {
 	if !validKey(req.RequestID) || len(req.Albums) < 1 || len(req.Albums) > 60 {
 		return ErrInvalid
 	}
@@ -154,22 +162,23 @@ func (c *Client) AssignCreatedPerson(ctx context.Context, req AlbumAssignment, d
 // Preserve the client's request ID and snapshot revisions on retries. Only
 // Gallery has the complete membership and can commit all albums atomically.
 func (c *Client) AssignAlbums(ctx context.Context, req AlbumAssignment) (AlbumResult, error) {
+	if req.Validate() != nil || req.CreatePersonName != "" {
+		return AlbumResult{}, ErrInvalid
+	}
 	return c.assignAlbums(ctx, "albums/assign", req)
 }
 
 // QuickAssignAlbum never creates a card, replaces a person or falls back to
 // the regular assignment endpoint. Gallery owns the atomic eligibility check.
 func (c *Client) QuickAssignAlbum(ctx context.Context, req AlbumAssignment) (AlbumResult, error) {
-	if len(req.Albums) != 1 || req.PersonID == "" || req.ReplacePersonID != "" || req.Label != "" || req.CreatePersonName != "" {
+	if req.validateFields() != nil || len(req.Albums) != 1 || req.PersonID == "" || req.ReplacePersonID != "" ||
+		req.SuggestionRevision != "" && !digest.MatchString(string(req.SuggestionRevision)) {
 		return AlbumResult{}, ErrInvalid
 	}
 	return c.assignAlbums(ctx, "albums/quick-assign", req)
 }
 
 func (c *Client) assignAlbums(ctx context.Context, path string, req AlbumAssignment) (AlbumResult, error) {
-	if req.Validate() != nil || req.CreatePersonName != "" {
-		return AlbumResult{}, ErrInvalid
-	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return AlbumResult{}, ErrInvalid
