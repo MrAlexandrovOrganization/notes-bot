@@ -97,6 +97,8 @@ func matchesPeopleFilter(filter string, a Assignment) bool {
 		return true
 	case "unmarked":
 		return a.State == "none" || a.State == "inapplicable"
+	case "unanswered":
+		return a.State == "empty" || a.State == "later" || a.State == "unknown"
 	case "pending":
 		return a.State == "empty" || a.State == "later"
 	case "suggested_none", "unverified_empty", "scan_failed":

@@ -50,3 +50,14 @@ func TestSkipFlagIsOnlySentWhenSet(t *testing.T) {
 		require.Error(t, json.Unmarshal([]byte(raw), &field), raw)
 	}
 }
+
+func TestUnansweredPeopleFilter(t *testing.T) {
+	for _, state := range []AssignmentState{"empty", "later", "unknown", "none", "inapplicable", "selected", ""} {
+		a := Assignment{State: state}
+		require.Equal(t, matchesPeopleFilter("pending", a) || matchesPeopleFilter("unknown", a),
+			matchesPeopleFilter("unanswered", a), state)
+	}
+	skipped := Assignment{State: "inapplicable", Skipped: true}
+	require.False(t, matchesPeopleFilter("unanswered", skipped))
+	require.True(t, matchesPeopleFilter("unmarked", skipped))
+}

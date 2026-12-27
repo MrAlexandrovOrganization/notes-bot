@@ -140,6 +140,8 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 		p := galleryreview.Photo{ID: strings.Repeat("a", 64), Tags: []string{"Other"}, People: empty, Places: empty}
 		p.Places.State, p.Places.Values, p.Places.IDs = "selected", []string{"Place"}, []string{uuid.NewString()}
 		switch q.Get("people") {
+		case "unanswered":
+			p.People.State = "unknown"
 		case "pending":
 			p.People.State = "later"
 		case "assigned":
@@ -161,7 +163,7 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(galleryreview.ArchivePage{Photos: []galleryreview.Photo{p}, NextCursor: "another"})
 	})
-	for _, filter := range []string{"assigned", "pending", "none", "unknown", "inapplicable", "skip", "suggested_none", "unverified_empty", "scan_failed", "unmarked"} {
+	for _, filter := range []string{"assigned", "pending", "none", "unknown", "inapplicable", "skip", "suggested_none", "unverified_empty", "scan_failed", "unmarked", "unanswered"} {
 		path := "/mobile/v1/review/gallery/archive?limit=1&cursor=next&people=" + filter
 		res := mobileRequest(router, "GET", path, token, "")
 		require.Equal(t, 200, res.Code, filter)
@@ -169,6 +171,9 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &page))
 		require.Len(t, page.Photos, 1)
 		require.Equal(t, "another", page.NextCursor)
+		if filter == "unanswered" {
+			require.Equal(t, galleryreview.AssignmentState("unknown"), page.Photos[0].People.State)
+		}
 		require.Equal(t, filter == "skip" || filter == "unmarked", bool(page.Photos[0].People.Skipped))
 		require.Equal(t, []string{"Place"}, page.Photos[0].Places.Values)
 		if filter != "unmarked" {
