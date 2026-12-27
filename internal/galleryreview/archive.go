@@ -127,7 +127,9 @@ func (c *Client) Archive(ctx context.Context, cursor, period, tag, people string
 	// Gallery owns the calendar and tag normalization used by the website.
 	q := url.Values{"limit": {strconv.Itoa(limit)}, "cursor": {cursor}, "period": {period}, "tag": {tag}}
 	if people != "" {
-		if people != "unmarked" {
+		switch people {
+		case "unmarked", "pending", "assigned", "none", "unknown", "inapplicable", "skip", "suggested_none":
+		default:
 			return ArchivePage{}, ErrInvalid
 		}
 		q.Set("people", people)
@@ -146,7 +148,7 @@ func (c *Client) Archive(ctx context.Context, cursor, period, tag, people string
 		}
 		// Reject an unfiltered response instead of dropping photos locally
 		// and returning a cursor for a different set of results.
-		if people == "unmarked" && p.People.State != "none" && p.People.State != "inapplicable" {
+		if !matchesPeopleFilter(people, p.People) {
 			return ArchivePage{}, ErrUnavailable
 		}
 		seen[p.ID] = true

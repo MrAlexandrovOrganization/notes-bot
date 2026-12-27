@@ -1,0 +1,37 @@
+package webapp
+
+import (
+	"net/http"
+
+	"notes-bot/internal/galleryreview"
+)
+
+func (a *App) galleryPeopleCoverage(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return galleryreview.ErrInvalid
+	}
+	result, err := a.Gallery.PeopleCoverage(r.Context())
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}
+
+func (a *App) galleryConfirmNone(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return galleryreview.ErrInvalid
+	}
+	// Enough for 128 pairs of SHA-256 identifiers and revisions.
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	var req galleryreview.ConfirmNone
+	if !mobileDecode(w, r, &req) {
+		return nil
+	}
+	result, err := a.Gallery.ConfirmNone(r.Context(), req)
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}

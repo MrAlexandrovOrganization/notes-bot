@@ -282,7 +282,7 @@ func TestGalleryArchiveUnmarked(t *testing.T) {
 		require.Equal(t, status, res.Code, query)
 		return res.Body.String()
 	}
-	for _, query := range []string{"people=", "people=%xx", "people=skip", "people=unmarked&people=unmarked", "id=" + id + "&people=unmarked"} {
+	for _, query := range []string{"people=", "people=%xx", "people=skipped", "people=unmarked&people=unmarked", "id=" + id + "&people=unmarked"} {
 		get(query, 400)
 	}
 	query := "people=unmarked&period=2024&tag=" + url.QueryEscape("Старый тег") + "&limit=1&cursor="
