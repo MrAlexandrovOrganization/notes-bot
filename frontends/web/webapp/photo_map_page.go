@@ -22,7 +22,7 @@ const mapHTML = mapHead + `
 <div class="field"><canvas id="grid" aria-label="Географическая сетка"></canvas><div id="pins"></div>
 <nav><button id="plus" aria-label="Приблизить">+</button><button id="minus" aria-label="Отдалить">−</button><button id="fit">Обзор</button></nav>
 <div class="key"><b>●</b> GPS оригинала　<i>◎</i> Центр зоны　<strong>◉</strong> Группа</div></div>
-<p class="muted">Сетка координат без внешней подложки. Круг показывает текущие границы зоны. Место на фото не определяет положение камеры.</p>
+<p class="muted">В выборке до 100 последних фото и до 60 фото по каждой из восьми меток мест. Старые снимки могут отсутствовать. Круг показывает текущие границы зоны. Место на фото не определяет положение камеры.</p>
 <p id="source" class="muted"></p></article>
 <aside><div class="row"><h2 id="heading">Фотографии</h2><button id="all" hidden>Все фото</button></div>
 <div id="items"></div><button id="more" hidden>Показать ещё</button></aside></main>

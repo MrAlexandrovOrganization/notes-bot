@@ -21,6 +21,7 @@ import (
 
 type syntheticArchive struct {
 	requests, previews atomic.Int32
+	historical         atomic.Bool
 	edit, legacy       atomic.Bool
 }
 
@@ -35,26 +36,43 @@ func mapFixture(t *testing.T) (*App, *syntheticArchive) {
 	const person = "33333333-3333-4333-8333-333333333333"
 	a.GeoReminders = &webGeoRemindersClient{places: []*loc.Place{
 		{Id: city, Name: "Портовый", Latitude: 12.29, Longitude: -42.34, RadiusM: 3200},
+		{Id: "44444444-4444-4444-8444-444444444444", Name: "Скрытое место", Latitude: 12.34, Longitude: -42.34, RadiusM: 100},
 		{Id: cafe, Name: "Кафе у воды", Latitude: 12.25, Longitude: -42.25, RadiusM: 180},
 	}}
 	stats := &syntheticArchive{}
 	token := strings.Repeat("X", 40)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("Cookie") != "" {
+		if (r.Method != "GET" && r.URL.Path != "/api/notes/search") || r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("Cookie") != "" {
 			t.Error("wrong private request")
 			w.WriteHeader(403)
 			return
 		}
 		switch {
-		case r.URL.Path == "/api/notes/archive":
+		case r.URL.Path == "/api/notes/cards":
+			if r.URL.Query().Get("limit") != "1" || r.URL.Query().Get("kind") != "places" {
+				t.Error("wrong cards scope")
+			}
+			_, _ = w.Write([]byte(`{"cards":[],"suggestions":["кафе у воды","Кафе у воды","Лишнее"]}`))
+		case r.URL.Path == "/api/notes/archive" || r.URL.Path == "/api/notes/search":
 			stats.requests.Add(1)
 			empty := galleryreview.Assignment{State: "empty", Revision: strings.Repeat("b", 64), Values: []string{}, IDs: []string{}}
 			page := galleryreview.ArchivePage{Photos: []galleryreview.Photo{}}
-			start, stop := 0, 3
-			if r.URL.Query().Get("cursor") == "" {
-				page.NextCursor = "next"
+			start, stop := 0, 6
+			search := r.URL.Path == "/api/notes/search"
+			if search {
+				var q galleryreview.SearchRequest
+				if r.Method != "POST" || r.URL.RawQuery != "" || json.NewDecoder(r.Body).Decode(&q) != nil || q.Query != "#кафе у воды" || q.Limit != 60 || q.SimilarID != "" {
+					t.Error("unexpected tag search")
+				}
+				stop = 3
 			} else {
-				start, stop = 3, 6
+				if r.URL.Query().Get("cursor") != "" || r.URL.Query().Get("limit") != "100" {
+					t.Error("archive traversal")
+				}
+				page.NextCursor = "next"
+				if stats.historical.Load() {
+					start = 3
+				}
 			}
 			for i := start; i < stop; i++ {
 				stamp := time.Date(2025, 5, 1-i, 12, 30, 0, 0, time.UTC)
@@ -84,7 +102,11 @@ func mapFixture(t *testing.T) (*App, *syntheticArchive) {
 				}
 				page.Photos = append(page.Photos, photo)
 			}
-			_ = json.NewEncoder(w).Encode(page)
+			if search {
+				_ = json.NewEncoder(w).Encode(map[string]any{"photos": page.Photos, "semantic_available": true})
+			} else {
+				_ = json.NewEncoder(w).Encode(page)
+			}
 		case r.URL.Path == "/api/notes/photo-map/exif":
 			if stats.legacy.Load() {
 				w.WriteHeader(404)
@@ -167,6 +189,13 @@ func TestPrivatePhotoMap(t *testing.T) {
 	blocked := httptest.NewRecorder()
 	router.ServeHTTP(blocked, cross)
 	require.Equal(t, 403, blocked.Code)
+	cross.URL.Path = photoMapPath
+	cross.Header.Set("Sec-Fetch-Mode", "navigate")
+	cross.Header.Set("Sec-Fetch-Site", "cross-site")
+	login := httptest.NewRecorder()
+	router.ServeHTTP(login, cross)
+	require.Equal(t, 200, login.Code)
+	require.Equal(t, mapLogin, login.Body.String())
 	head := httptest.NewRequest("HEAD", "https://notes.test"+photoMapPath+"/data", nil)
 	head.AddCookie(cookie)
 	header := httptest.NewRecorder()
@@ -177,6 +206,8 @@ func TestPrivatePhotoMap(t *testing.T) {
 	var data mapData
 	require.NoError(t, json.Unmarshal(call("/data", "", cookie, 200).Body.Bytes(), &data))
 	require.Len(t, data.Photos, 6)
+	require.Len(t, data.Zones, 2)
+	require.NotContains(t, string(snap.data), "Скрытое место")
 	require.Len(t, data.Photos[0].Places, 2)
 	require.Len(t, data.Photos[0].People, 1)
 	require.NotNil(t, data.Photos[0].EXIF)
@@ -197,8 +228,26 @@ func TestPrivatePhotoMap(t *testing.T) {
 	var after mapData
 	require.NoError(t, json.Unmarshal(next.data, &after))
 	require.Empty(t, after.Photos[0].Places)
+	require.Len(t, after.Zones, 1)
 	require.Nil(t, after.Checked)
 	require.Nil(t, after.Photos[0].EXIF)
 	call("/logout", "exit=1", cookie, 303)
 	call("/data", "", cookie, 401)
+}
+
+func TestPhotoMapHistoricalTags(t *testing.T) {
+	a, stats := mapFixture(t)
+	stats.historical.Store(true)
+	snapshot, err := a.buildPhotoMap(t.Context(), 0)
+	require.NoError(t, err)
+	require.Len(t, snapshot.ids, 5)
+	require.True(t, snapshot.ids[strings.Repeat("a", 64)])
+	require.False(t, snapshot.ids[strings.Repeat("c", 64)])
+	require.EqualValues(t, 2, stats.requests.Load())
+	tags := strings.Fields("a b c d e f g h i j")
+	active := map[string]bool{}
+	for _, tag := range tags {
+		active[tag] = true
+	}
+	require.Equal(t, tags[:8], mapTags(active, tags))
 }

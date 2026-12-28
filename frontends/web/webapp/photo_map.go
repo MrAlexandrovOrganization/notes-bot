@@ -22,10 +22,14 @@ func IsPhotoMapRequest(r *http.Request) bool {
 	return r.URL.Path == photoMapPath || strings.HasPrefix(r.URL.Path, photoMapPath+"/")
 }
 
+func (a *App) photoMapEnabled() bool {
+	return a.Gallery != nil && a.GeoReminders != nil && a.Cfg.RootID > 0 && a.Cfg.WebPassword != "" && a.Cfg.WebSessionSecret != ""
+}
+
 // This VPN-only instance owns Gallery access and the revocation table.
 // A map cookie cannot be exchanged for a web, automation or native session.
 func (a *App) registerPhotoMap(mux *http.ServeMux) {
-	if a.Gallery == nil || a.Cfg.RootID <= 0 || a.Cfg.WebPassword == "" || a.Cfg.WebSessionSecret == "" {
+	if !a.photoMapEnabled() {
 		return
 	}
 	routes := http.NewServeMux()
@@ -41,7 +45,16 @@ func (a *App) registerPhotoMap(mux *http.ServeMux) {
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-		if !cookieSecure(r) || sameOrigin(r) != nil || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		if !cookieSecure(r) {
+			w.WriteHeader(403)
+			return
+		}
+		if sameOrigin(r) != nil || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			// A link opened from another site may only show the static login form.
+			if r.Method == http.MethodGet && r.URL.Path == photoMapPath && r.Header.Get("Sec-Fetch-Mode") == "navigate" {
+				writeMapText(w, "text/html", 200, mapLogin)
+				return
+			}
 			w.WriteHeader(403)
 			return
 		}
