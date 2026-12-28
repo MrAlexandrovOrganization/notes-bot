@@ -23,6 +23,34 @@ def digest(service, digit):
 
 
 class PlanTests(unittest.TestCase):
+    def test_learning_is_web_only_with_verified_owners(self):
+        owners = {"internal/apkg": {"web"}, "internal/learning": {"web"}}
+        paths = [
+            "internal/learning/store.go",
+            "internal/apkg/media.go",
+            "internal/apkg/testdata/audio-legacy.apkg",
+            "internal/apkg/testdata/generate_compatibility.py",
+            "scripts/release_plan.py",
+            "scripts/test_release_plan.py",
+        ]
+        self.assertEqual(planner.affected(paths, owners), {"web"})
+        self.assertEqual(planner.affected(paths[-2:], owners), planner.SERVICES)
+        for path in ["internal/learning/schema.go", "internal/learning/sql/import.sql",
+                     "internal/apkg/testdata/data.sql", "scripts/images.py"]:
+            self.assertEqual(planner.affected(paths + [path], owners), planner.SERVICES)
+        owners["internal/apkg"].add("core")
+        self.assertEqual(planner.affected(paths, owners), planner.SERVICES)
+
+    def test_web_only_never_falls_back_to_full_build(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            planner, "Path", return_value=Path(tmp) / "selection.json"
+        ), patch.dict(os.environ, {"RELEASE_BASE": "a" * 40,
+                                  "GITHUB_REPOSITORY": "example/project"}):
+            for services in ["", "web search", "web"]:
+                os.environ["RELEASE_SERVICES"] = services
+                with patch.object(planner, "baseline", side_effect=ValueError), self.assertRaises(ValueError):
+                    planner.prepare(web_only=True)
+
     def test_release_gates(self):
         self.assertEqual(set(release_graph.graph({"policy": 2})), {"policy", "smoke"})
         private = release_graph.graph({"gallery": "a" * 40})

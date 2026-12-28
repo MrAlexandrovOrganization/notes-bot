@@ -30,7 +30,23 @@ def dependencies():
 def affected(paths, owners):
     selected = set()
     for path in paths:
+        # These two files run only in CI. On their own they do not justify
+        # reusing any image (the empty selection still means a full build).
+        if path in {"scripts/release_plan.py", "scripts/test_release_plan.py"}:
+            continue
         if path == "README.md" or (path.startswith("docs/") and path.endswith(".md")):
+            continue
+        if re.fullmatch(
+            r"internal/(?:learning|apkg)/[\w-]+\.go|"
+            r"internal/apkg/testdata/(?:[\w-]+\.apkg|compatibility\.(?:json|md)|generate_compatibility\.py)",
+            path,
+        ):
+            package = "/".join(path.split("/")[:2])
+            if owners.get(package) != {"web"} or re.search(
+                r"migrat|schema|contract|generated|_templ\.go", path, re.I
+            ):
+                return SERVICES
+            selected.add("web")
             continue
         if not path.endswith(".go") or not path.startswith(
             (
@@ -136,16 +152,20 @@ def baseline(base, repo):
     return manifest
 
 
-def prepare():
+def prepare(web_only=False):
     path = Path(".images/selection.json")
     path.unlink(missing_ok=True)
     base = os.environ.get("RELEASE_BASE", "")
     selected = set(os.environ.get("RELEASE_SERVICES", "").split())
+    if web_only and selected != {"web"}:
+        raise ValueError("Expected a web-only release plan")
     if (
         not selected
         or not selected <= SELECTIVE
         or not re.fullmatch("[0-9a-f]{40}", base)
     ):
+        if web_only:
+            raise ValueError("Web-only release requires a valid base")
         return
     try:
         previous = baseline(base, os.environ["GITHUB_REPOSITORY"].lower())
@@ -158,6 +178,8 @@ def prepare():
         subprocess.SubprocessError,
         zipfile.BadZipFile,
     ):
+        if web_only:
+            raise ValueError("Web-only release requires a verified baseline")
         print("No verified baseline available. Building all services.")
         return
     path.parent.mkdir(exist_ok=True)
@@ -181,6 +203,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "plan":
         print("services=" + " ".join(sorted(plan(os.environ.get("RELEASE_BASE", "")))))
     elif sys.argv[1] == "prepare":
-        prepare()
+        subject = subprocess.check_output(["git", "log", "-1", "--format=%s"], text=True)
+        prepare(web_only="[web-only]" in subject)
     else:
         raise SystemExit(2)

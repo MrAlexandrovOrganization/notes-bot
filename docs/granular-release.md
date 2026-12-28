@@ -12,6 +12,7 @@
 | Только версия правил после первой миграции Gallery | Команда Gallery через stdin, затем проверка обеих очередей. Нет push или сборки |
 | Только код Gallery | Проверки, один образ, digest и активация Gallery |
 | Go-код Mobile Gallery и internal/galleryreview | web, если граф подтверждает единственного потребителя |
+| Go-код internal/apkg и internal/learning, тестовые колоды и генератор совместимости | web, если каждый затронутый пакет нужен только web |
 | Только Go-код search | search и его worker, если он включён |
 | Оба независимых компонента | web и search |
 | Общая схема, SQL, proto, lockfile, сборочные файлы, неизвестный путь или недоступная база | Все шесть образов |
@@ -25,6 +26,11 @@ PR и workflow_dispatch запускают полный путь. На push в m
 образов нужен artifact успешного push именно github.event.before в том же
 репозитории, успешная активация, совпадение SHA-256 архива и всех шести
 GHCR-ссылок. На недоступный или просроченный artifact CI отвечает полной сборкой.
+Для push в main с пометкой `[web-only]` в заголовке коммита этап
+`release-prepare` остановится до сборки, если план отличается от одного web
+или не удалось проверить предыдущую поставку. Файлы `scripts/release_plan.py`
+и `scripts/test_release_plan.py` не входят в образы. Сами по себе изменения
+этих двух файлов не дают основания повторно использовать прежние образы.
 Проверить интеграцию чтения можно командой
 `GITHUB_REPOSITORY=MrAlexandrovOrganization/notes-bot RELEASE_BASE=<SHA> RELEASE_SERVICES=web make release-prepare`
 в одноразовом checkout с авторизованным gh. Успех создаёт .images/selection.json.
