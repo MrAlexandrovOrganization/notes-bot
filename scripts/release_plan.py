@@ -1,5 +1,6 @@
 """Plan after generation and tests. Only isolated application changes may reuse digests."""
 
+import base64
 import hashlib
 import io
 import json
@@ -100,9 +101,13 @@ def plan(base):
 
 
 def api(endpoint):
-    return subprocess.check_output(
-        ["gh", "api", "repos/{owner}/{repo}/actions/" + endpoint], timeout=45
-    )
+    command = ["gh", "api", "repos/{owner}/{repo}/actions/" + endpoint]
+    if endpoint.endswith(("/logs", "/zip")):
+        # New gh versions reject binary/control bytes even in captured output.
+        help_text = subprocess.check_output(["gh", "api", "--help"], timeout=10)
+        if b"--allow-escape-sequences" in help_text:
+            command.append("--allow-escape-sequences")
+    return subprocess.check_output(command, timeout=45)
 
 
 class ActivationSkipped(ValueError):
@@ -134,8 +139,41 @@ def dashboard_parent(base):
     return parent
 
 
+DEPLOY = re.compile(r"Deploy published digests to VM(?: \[([a-f0-9]{64})\])?")
+
+
+def read_deployment_record(job, run):
+    expected = DEPLOY.fullmatch(job["name"])[1]
+    if (
+        not expected
+        or job["run_id"] != run["id"]
+        or job["head_sha"] != run["head_sha"]
+        or job["run_attempt"] != run["run_attempt"]
+    ):
+        raise ValueError("Unverified deployment record")
+    log = api(f"jobs/{job['id']}/logs")
+    (encoded,) = re.findall(
+        rb"(?m)^(?:[0-9T:.-]+Z )?notes-release-v1=([A-Za-z0-9+/=]{1,65536})\r?$", log
+    )
+    if hashlib.sha256(encoded).hexdigest() != expected:
+        raise ValueError("Deployment record digest mismatch")
+    return json.loads(base64.b64decode(encoded, validate=True))
+
+
+def read_archive(artifact):
+    if artifact["size_in_bytes"] > 65536:
+        raise ValueError("Oversized artifact")
+    data = api(f"artifacts/{artifact['id']}/zip")
+    if "sha256:" + hashlib.sha256(data).hexdigest() != artifact["digest"]:
+        raise ValueError("Artifact digest mismatch")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if archive.getinfo("release.json").file_size > 65536:
+            raise ValueError("Oversized manifest")
+        return json.loads(archive.read("release.json"))
+
+
 def baseline(base, repo):
-    """Only reuse an artifact of a successful main push at the exact base SHA."""
+    """Only reuse a verified release of a successful main push at the exact base SHA."""
     runs = json.loads(
         api(
             f"workflows/ci-cd.yml/runs?branch=main&event=push&head_sha={base}&status=success"
@@ -151,24 +189,26 @@ def baseline(base, repo):
         and item["head_repository"]["full_name"].lower() == repo
     )
     jobs = json.loads(api(f"runs/{run['id']}/jobs?filter=all&per_page=100"))["jobs"]
-    deployments = [j["conclusion"] for j in jobs if j["name"] == "Deploy published digests to VM"]
-    if deployments == ["skipped"]:
+    deployments = [
+        j for j in jobs
+        if DEPLOY.fullmatch(j["name"])
+        or (j["name"] == "Deploy published digests to VM []" and j["conclusion"] == "skipped")
+    ]
+    if [j["conclusion"] for j in deployments] == ["skipped"]:
         raise ActivationSkipped("Resources push did not activate an image")
-    if "success" not in deployments:
+    successful = [j for j in deployments if j["conclusion"] == "success"]
+    if not successful:
         raise ValueError("No previous activation")
     artifacts = json.loads(api(f"runs/{run['id']}/artifacts"))["artifacts"]
-    (artifact,) = [
-        a for a in artifacts if a["name"] == "image-release" and not a["expired"]
-    ]
-    if artifact["size_in_bytes"] > 65536:
-        raise ValueError("Oversized artifact")
-    data = api(f"artifacts/{artifact['id']}/zip")
-    if "sha256:" + hashlib.sha256(data).hexdigest() != artifact["digest"]:
-        raise ValueError("Artifact digest mismatch")
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        if archive.getinfo("release.json").file_size > 65536:
-            raise ValueError("Oversized manifest")
-        manifest = json.loads(archive.read("release.json"))
+    active = [a for a in artifacts if a["name"] == "image-release" and not a["expired"]]
+    if active:
+        (artifact,) = active
+        manifest = read_archive(artifact)
+    else:
+        (job,) = successful
+        manifest = read_deployment_record(job, run)
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("images"), dict):
+        raise ValueError("Invalid image manifest")
     if manifest["revision"] != base or manifest["platform"] != "linux/amd64":
         raise ValueError("Unexpected baseline")
     if set(manifest["images"]) != SERVICES:
@@ -255,6 +295,6 @@ if __name__ == "__main__":
     if sys.argv[1] == "plan":
         print("services=" + " ".join(sorted(plan(os.environ.get("RELEASE_BASE", "")))))
     elif sys.argv[1] == "prepare":
-        prepare(web_only="[web-only]" in subject)
+        prepare(web_only="[web-only]" in subject or os.environ.get("RELEASE_REQUIRE_WEB_ONLY") == "1")
     else:
         raise SystemExit(2)

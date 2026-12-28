@@ -1,5 +1,6 @@
 """Release boundaries, using synthetic registry and Compose responses."""
 
+import base64
 import hashlib
 import io
 import json
@@ -204,6 +205,58 @@ class PlanTests(unittest.TestCase):
         with patch.object(planner, "api", side_effect=responses + [data + b"x"]):
             with self.assertRaises(ValueError):
                 planner.baseline(base, "example/project")
+
+    def test_deployment_record(self):
+        base = "b" * 40
+        manifest = {
+            "revision": base, "platform": images.PLATFORM,
+            "images": {name: digest(name, "d") for name in planner.SERVICES},
+        }
+        run = {
+            "id": 11, "head_sha": base, "head_branch": "main", "event": "push",
+            "head_repository": {"full_name": "example/project"},
+            "conclusion": "success", "run_attempt": 2,
+        }
+        encoded = base64.b64encode(json.dumps(manifest).encode())
+        expected = hashlib.sha256(encoded).hexdigest()
+        job = {
+            "name": f"Deploy published digests to VM [{expected}]",
+            "conclusion": "success", "id": 12, "head_sha": base,
+            "run_id": 11, "run_attempt": 2,
+        }
+        line = b"2026-12-28T02:00:00.123Z notes-release-v1=" + encoded + b"\r\n"
+
+        def restore(jobs, log=line, artifacts=None):
+            responses = [
+                json.dumps({"workflow_runs": [run]}), json.dumps({"jobs": jobs}),
+                json.dumps({"artifacts": artifacts or []}), log,
+            ]
+            with patch.object(planner, "api", side_effect=responses):
+                return planner.baseline(base, "example/project")
+
+        self.assertEqual(restore([job]), manifest)
+        expired = [{"name": "image-release", "expired": True}]
+        self.assertEqual(restore([job], artifacts=expired), manifest)
+        for log in (b"", line + line, line.replace(encoded, b"e30=")):
+            with self.assertRaises(ValueError):
+                restore([job], log)
+        for change in (
+            {"run_id": 10}, {"run_attempt": 1}, {"head_sha": "a" * 40},
+            {"conclusion": "failure"}, {"name": "Deploy published digests to VM"},
+        ):
+            with self.assertRaises(ValueError):
+                restore([dict(job, **change)])
+        with self.assertRaises(ValueError):
+            restore([job, job])
+        with self.assertRaises(planner.ActivationSkipped):
+            restore([dict(job, name="Deploy published digests to VM []", conclusion="skipped")])
+        bad = dict(manifest, revision="a" * 40)
+        other = base64.b64encode(json.dumps(bad).encode())
+        other_job = dict(job, name=job["name"].replace(expected, hashlib.sha256(other).hexdigest()))
+        with self.assertRaises(ValueError):
+            restore([other_job], line.replace(encoded, other))
+        with self.assertRaises(ValueError):
+            restore([job], artifacts=[{"name": "image-release", "expired": False, "size_in_bytes": 65537}])
 
 
 class ReleaseTests(unittest.TestCase):

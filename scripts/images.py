@@ -2,6 +2,7 @@
 
 import base64
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -227,6 +228,10 @@ def publish():
         encoded = base64.b64encode(json.dumps(manifest).encode()).decode()
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"manifest={encoded}\n")
+            public = {key: manifest[key] for key in ("revision", "platform", "images")}
+            record = base64.b64encode(json.dumps(public).encode()).decode()
+            output.write(f"record={record}\n")
+            output.write(f"record_sha256={hashlib.sha256(record.encode()).hexdigest()}\n")
 
 
 def validate(manifest):

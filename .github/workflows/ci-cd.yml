@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       validation_base:
-        description: Optional comparison SHA for a manual validation
+        description: Full verified release SHA (required for no-publish validation)
         type: string
 
 run-name: ${{ inputs.validation_only && format('No-publish validation {0}', github.sha) || '' }}
@@ -67,13 +67,20 @@ jobs:
             tools-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Validate explicit comparison revision
-        if: inputs.validation_base != ''
+        if: inputs.validation_only || inputs.validation_base != ''
         env:
           BASE: ${{ inputs.validation_base }}
         run: |
           case "$BASE" in *[!0-9a-f]*|'') exit 1 ;; esac
           test "${#BASE}" -eq 40
           git merge-base --is-ancestor "$BASE" HEAD
+
+      - name: Limit tool concurrency on WSL
+        if: runner.environment == 'self-hosted'
+        run: |
+          echo 'GOMAXPROCS=1' >> "$GITHUB_ENV"
+          echo 'GOMEMLIMIT=384MiB' >> "$GITHUB_ENV"
+          echo 'GOFLAGS=-p=1' >> "$GITHUB_ENV"
 
       - name: Install tools
         run: make install
@@ -154,11 +161,21 @@ jobs:
       actions: read
     outputs:
       manifest: ${{ steps.publish.outputs.manifest }}
+      record: ${{ steps.publish.outputs.record }}
+      record_sha256: ${{ steps.publish.outputs.record_sha256 }}
       search: ${{ steps.build.outputs.search }}
     env:
-      IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}
+      IMAGE_REPOSITORY: ${{ inputs.validation_only && 'local/notes-validation' || format('ghcr.io/{0}', github.repository) }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify the baseline for a local web build
+        if: inputs.validation_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BASE: ${{ inputs.validation_base }}
+          RELEASE_SERVICES: web
+          RELEASE_REQUIRE_WEB_ONLY: '1'
+        run: make release-prepare
       - name: Verify the previous release before reusing digests
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
@@ -171,6 +188,11 @@ jobs:
         env:
           RELEASE_SELECTIVE: '1'
         run: make image-check image-build image-verify
+      - name: Record local validation image provenance
+        if: inputs.validation_only
+        run: |
+          image=$(python3 -c 'import json; print(json.load(open(".images/build.json"))["images"]["web"])')
+          docker image inspect --format 'local_image_id={{.Id}} platform={{.Os}}/{{.Architecture}} revision={{index .Config.Labels "org.opencontainers.image.revision"}}' "$image"
       - name: Log in to GHCR
         if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
@@ -185,6 +207,7 @@ jobs:
       - name: Save digest manifest
         if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: image-release
           path: .images/release.json
@@ -223,7 +246,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   deploy:
-    name: Deploy published digests to VM
+    name: Deploy published digests to VM [${{ needs.images.outputs.record_sha256 }}]
     needs: [images, search_worker]
     if: always() && !inputs.validation_only && needs.images.result == 'success' && (needs.search_worker.result == 'success' || needs.search_worker.result == 'skipped') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[resources-only]')
     runs-on: >-
@@ -240,6 +263,10 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     steps:
+      - name: Record the published image references for baseline recovery
+        env:
+          RELEASE_RECORD: ${{ needs.images.outputs.record }}
+        run: printf 'notes-release-v1=%s\n' "$RELEASE_RECORD"
       - name: Deploy checked revision and published images
         uses: appleboy/ssh-action@v1.2.2
         env:
