@@ -74,7 +74,7 @@ func (a *App) webSession(r *http.Request) (sessionToken, bool) {
 		return sessionToken{}, false
 	}
 	tok, ok := a.parseSession(cookie.Value)
-	return tok, ok && !strings.HasPrefix(tok.ID, mobileSessionPrefix) &&
+	return tok, ok && !strings.HasPrefix(tok.ID, mapSessionPrefix) && !strings.HasPrefix(tok.ID, mobileSessionPrefix) &&
 		!strings.HasPrefix(tok.ID, automationSessionPrefix) && a.activeSession(tok)
 }
 
@@ -140,6 +140,10 @@ func (a *App) revokeSession(r *http.Request) {
 	if !ok {
 		return
 	}
+	a.revokeToken(tok)
+}
+
+func (a *App) revokeToken(tok sessionToken) {
 	now := time.Now()
 	a.sessionsMu.Lock()
 	defer a.sessionsMu.Unlock()

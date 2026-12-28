@@ -86,6 +86,7 @@ func (a *App) NewMobileRouter() http.Handler {
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.HandleFunc("POST /mobile/v1/session", a.mobileLogin)
 	mux.Handle("/mobile/", a.mobileAuth(protected))
+	a.registerPhotoMap(mux)
 	return a.logRequests(mux)
 }
 
