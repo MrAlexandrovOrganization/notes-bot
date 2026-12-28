@@ -82,6 +82,10 @@ func TestGalleryAlbumQueueMobile(t *testing.T) {
 	second := "queue?cursor=" + url.QueryEscape(cursor1) + "&section=suggestions"
 	third := "queue?cursor=" + url.QueryEscape(cursor2) + "&section=suggestions"
 	check(first, "", 0, "", 401)
+	for _, progress := range []string{`{}`, `{"total":2}`, `{"ready":0}`, `{"ready":-1,"total":2}`, `{"ready":2,"total":1}`, `{"ready":0,"total":null}`} {
+		check(first, "", 200, strings.TrimSuffix(page("suggestions", "", ""), "}")+`,"preparation":`+progress+"}", 503)
+	}
+	check("queue?section=named", "", 200, `{"section":"named","albums":[],"preparation":{"ready":0,"total":1}}`, 503)
 	allowed := strings.TrimSuffix(suggested, "}") + `,"can_confirm_none":true}`
 	check(first, "", 200, page("suggestions", allowed, ""), 200)
 	for _, counts := range []string{`"count":3,"unconfirmed":2`, `"count":129,"unconfirmed":129`} {
@@ -91,6 +95,14 @@ func TestGalleryAlbumQueueMobile(t *testing.T) {
 	check(first, "", 200, page("suggestions", suggested, cursor1), 200)
 	for _, section := range []string{"suggestions", "dismissed"} {
 		scoped := "person_id=" + alias + "&section=" + section
+		for _, query := range []string{"section=" + section, scoped + "&singletons=1"} {
+			for _, progress := range []string{`{"ready":0,"total":0}`, `{"ready":0,"total":4}`, `{"ready":4,"total":4}`} {
+				data := strings.TrimSuffix(page(section, "", cursor1), "}") + `,"preparation":` + progress + "}"
+				check("queue?"+query, "", 200, data, 200)
+			}
+			data := strings.TrimSuffix(page(section, suggested, ""), "}") + `,"preparation":{"ready":2,"total":4}}`
+			check("queue?"+query, "", 200, data, 200)
+		}
 		check("queue?"+scoped, "", 200, page(section, suggested, ""), 200)
 		check("queue?"+scoped+"&singletons=1", "", 200, page(section, "", cursor1), 200)
 		next := "queue?cursor=" + url.QueryEscape(cursor1) + "&" + scoped + "&singletons=1"

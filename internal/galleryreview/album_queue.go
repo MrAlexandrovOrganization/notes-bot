@@ -18,10 +18,17 @@ type QueueAlbum struct {
 	Suggestion *AlbumSuggestion `json:"suggestion,omitempty"`
 }
 
+// Pointers distinguish missing counts from a completed empty queue (0/0).
+type QueuePreparation struct {
+	Ready *int `json:"ready"`
+	Total *int `json:"total"`
+}
+
 type AlbumQueue struct {
-	Section    string       `json:"section"`
-	Albums     []QueueAlbum `json:"albums"`
-	NextCursor string       `json:"next_cursor,omitempty"`
+	Preparation *QueuePreparation `json:"preparation,omitempty"`
+	Section     string            `json:"section"`
+	Albums      []QueueAlbum      `json:"albums"`
+	NextCursor  string            `json:"next_cursor,omitempty"`
 }
 
 func queueCursorValid(cursor string) bool {
@@ -83,6 +90,12 @@ func (c *Client) ReadAlbumQueue(ctx context.Context, section, cursor, person str
 	if page.Section != section || page.Albums == nil || len(page.Albums) > 24 ||
 		page.NextCursor != "" && (!queueCursorValid(page.NextCursor) || page.NextCursor == cursor) {
 		return AlbumQueue{}, ErrUnavailable
+	}
+	if p := page.Preparation; p != nil {
+		if (section != "suggestions" && section != "dismissed") || p.Ready == nil || p.Total == nil ||
+			*p.Ready < 0 || *p.Ready > *p.Total {
+			return AlbumQueue{}, ErrUnavailable
+		}
 	}
 	seen := make(map[string]bool, len(page.Albums))
 	for _, a := range page.Albums {
