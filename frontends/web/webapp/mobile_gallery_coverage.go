@@ -6,6 +6,18 @@ import (
 	"notes-bot/internal/galleryreview"
 )
 
+func (a *App) galleryPeopleInbox(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return galleryreview.ErrInvalid
+	}
+	result, err := a.Gallery.PeopleInbox(r.Context())
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}
+
 func (a *App) galleryPeopleCoverage(w http.ResponseWriter, r *http.Request) error {
 	if r.URL.RawQuery != "" {
 		return galleryreview.ErrInvalid

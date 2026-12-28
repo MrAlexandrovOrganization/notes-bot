@@ -76,6 +76,18 @@ func TestGalleryPeopleCoverageMobile(t *testing.T) {
 			require.JSONEq(t, fmt.Sprintf(`{"error":%d}`, want), res.Body.String())
 		}
 	}
+	const inbox = `{"total":12,"resolved":3,"hidden":1,"remaining":8,"grouped":2,"extra_faces":1,"suggested_none":1,"scan_pending":1,"scan_failed":1,"unverified_empty":1,"manual":1,"additional":2}`
+	check(exchange{"GET", "inbox", "", 200, inbox}, 200)
+	check(exchange{method: "GET", path: "inbox?x=1"}, 400)
+	for _, bad := range []string{
+		strings.Replace(inbox, `"hidden":1,`, "", 1),
+		strings.Replace(inbox, `"total":12`, `"total":13`, 1),
+		strings.Replace(inbox, `"manual":1`, `"manual":2`, 1),
+		strings.Replace(inbox, `"additional":2`, `"additional":9`, 1),
+		strings.Replace(inbox, `"scan_pending":1`, `"scan_pending":-1`, 1),
+	} {
+		check(exchange{"GET", "inbox", "", 200, bad}, 503)
+	}
 	get := exchange{"GET", "coverage", "", 200, counts}
 	check(get, 200)
 	for _, bad := range []string{
@@ -139,22 +151,41 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 		}
 		p := galleryreview.Photo{ID: strings.Repeat("a", 64), Tags: []string{"Other"}, People: empty, Places: empty}
 		p.Places.State, p.Places.Values, p.Places.IDs = "selected", []string{"Place"}, []string{uuid.NewString()}
-		switch q.Get("people") {
-		case "unanswered":
-			p.People.State = "unknown"
-		case "pending":
-			p.People.State = "later"
-		case "assigned":
-			// A confirmed face can exist without an explicit archive label.
-			p.People.State = "empty"
-		case "suggested_none", "unverified_empty", "scan_failed":
-			p.People.State = "empty"
-		case "skip", "unmarked":
-			p.People.State, p.People.Skipped = "inapplicable", true
-		case "none", "inapplicable", "unknown":
-			p.People.State = galleryreview.AssignmentState(q.Get("people"))
-		default:
-			t.Error("unexpected people filter")
+		if reason, ok := strings.CutPrefix(q.Get("people"), "inbox_"); ok {
+			p.InboxReason = reason
+			ids := []string{}
+			switch reason {
+			case "grouped", "extra_faces":
+				ids = append(ids, uuid.NewString())
+				p.People.State, p.People.Values, p.People.IDs = "selected", []string{"Existing"}, []string{uuid.NewString()}
+			case "manual":
+				p.People.State = "later"
+			case "outside":
+				p.InboxReason = "scan_pending"
+			}
+			p.PendingAlbumIDs = &ids
+			if q.Get("tag") == "mixed" {
+				p.InboxReason = "grouped"
+				p.PendingAlbumIDs = nil
+			}
+		} else {
+			switch q.Get("people") {
+			case "unanswered":
+				p.People.State = "unknown"
+			case "pending":
+				p.People.State = "later"
+			case "assigned":
+				// A confirmed face can exist without an explicit archive label.
+				p.People.State = "empty"
+			case "suggested_none", "unverified_empty", "scan_failed":
+				p.People.State = "empty"
+			case "skip", "unmarked":
+				p.People.State, p.People.Skipped = "inapplicable", true
+			case "none", "inapplicable", "unknown":
+				p.People.State = galleryreview.AssignmentState(q.Get("people"))
+			default:
+				t.Error("unexpected people filter")
+			}
 		}
 		if q.Get("tag") == "wrong" {
 			p.People = empty
@@ -163,7 +194,7 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(galleryreview.ArchivePage{Photos: []galleryreview.Photo{p}, NextCursor: "another"})
 	})
-	for _, filter := range []string{"assigned", "pending", "none", "unknown", "inapplicable", "skip", "suggested_none", "unverified_empty", "scan_failed", "unmarked", "unanswered"} {
+	for _, filter := range []string{"inbox_grouped", "inbox_extra_faces", "inbox_manual", "inbox_scan_pending", "inbox_scan_failed", "inbox_suggested_none", "inbox_unverified_empty", "inbox_outside", "assigned", "pending", "none", "unknown", "inapplicable", "skip", "suggested_none", "unverified_empty", "scan_failed", "unmarked", "unanswered"} {
 		path := "/mobile/v1/review/gallery/archive?limit=1&cursor=next&people=" + filter
 		res := mobileRequest(router, "GET", path, token, "")
 		require.Equal(t, 200, res.Code, filter)
@@ -176,6 +207,12 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 		}
 		require.Equal(t, filter == "skip" || filter == "unmarked", bool(page.Photos[0].People.Skipped))
 		require.Equal(t, []string{"Place"}, page.Photos[0].Places.Values)
+		if strings.HasPrefix(filter, "inbox_") {
+			require.NotNil(t, page.Photos[0].PendingAlbumIDs)
+			require.NotEmpty(t, page.Photos[0].InboxReason)
+			res = mobileRequest(router, "GET", path+"&tag=mixed", token, "")
+			require.Equal(t, 503, res.Code, filter)
+		}
 		if filter != "unmarked" {
 			res = mobileRequest(router, "GET", path+"&tag=wrong", token, "")
 			require.Equal(t, 503, res.Code, filter)
