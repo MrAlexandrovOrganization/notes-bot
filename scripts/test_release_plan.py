@@ -23,6 +23,19 @@ def digest(service, digit):
 
 
 class PlanTests(unittest.TestCase):
+    def test_explicit_web_baseline_after_failed_push(self):
+        base, failed = "a" * 40, "b" * 40
+        tag = f"[web-base={base}]"
+        subject = f"[web-only] {tag} Fix check"
+        self.assertEqual(planner.release_base(subject, failed), base)
+        self.assertEqual(planner.release_base("[web-only] Normal", failed), failed)
+        for invalid in [tag, subject + tag, subject[:-16], "[web-only] [web-base=HEAD]"]:
+            with self.assertRaises(ValueError):
+                planner.release_base(invalid, failed)
+        with self.assertRaises(ValueError):
+            planner.release_base(subject, "")
+
+
     def test_dashboard_parent_requires_only_monitoring_paths(self):
         parent = "b" * 40
         message = parent + "\n[resources-only] dashboard\n"

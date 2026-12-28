@@ -233,13 +233,28 @@ def prepare(web_only=False):
     )
 
 
+def release_base(subject, event_base):
+    # A failed push has no image artifact. Recompute the entire diff against
+    # the specified deployed revision in plan, then verify its successful deployment
+    # manifest in prepare. The host checks both revision and all prior refs.
+    if "[web-base" not in subject:
+        return event_base
+    refs = re.findall(r"\[web-base=([0-9a-f]{40})\]", subject)
+    if "[web-only]" not in subject or len(refs) != 1 or subject.count("[web-base") != 1:
+        raise ValueError("Invalid web recovery baseline")
+    if not re.fullmatch("[0-9a-f]{40}", event_base) or event_base == "0" * 40:
+        raise ValueError("Expected push baseline")
+    return refs[0]
+
+
 if __name__ == "__main__":
     import sys
 
+    subject = subprocess.check_output(["git", "log", "-1", "--format=%s"], text=True)
+    os.environ["RELEASE_BASE"] = release_base(subject, os.environ.get("RELEASE_BASE", ""))
     if sys.argv[1] == "plan":
         print("services=" + " ".join(sorted(plan(os.environ.get("RELEASE_BASE", "")))))
     elif sys.argv[1] == "prepare":
-        subject = subprocess.check_output(["git", "log", "-1", "--format=%s"], text=True)
         prepare(web_only="[web-only]" in subject)
     else:
         raise SystemExit(2)
