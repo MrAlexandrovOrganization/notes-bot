@@ -311,3 +311,54 @@ func TestGalleryAlreadyBoundReceiptMobile(t *testing.T) {
 		check(route, quick, 200, bad, 503)
 	}
 }
+
+func TestGalleryAlbumQueueRankedReview(t *testing.T) {
+	check := newAlbumQueueCheck(t)
+	const path = "queue?section=review&singletons=1"
+	alias, rev := strings.Repeat("b", 64), strings.Repeat("a", 64)
+	album := func(extra string) string {
+		return fmt.Sprintf(`{"revision":"%s","id":"%s","title":"Album","label":"","count":1,"unconfirmed":1,"can_confirm_none":true,%s}`, rev, uuid.NewString(), extra)
+	}
+	page := func(rows ...string) string {
+		return `{"section":"review","preparation":{"ready":3,"total":4},"albums":[` + strings.Join(rows, ",") + `]}`
+	}
+	weak := album(fmt.Sprintf(`"review_state":"weak","similarity":0,"suggestion":{"person_id":"%s","matched_photos":1,"reference_photos":1,"confidence":"weak","suggestion_revision":"%s"}`, alias, rev))
+	strong := album(fmt.Sprintf(`"review_state":"qualified","similarity":0.83,"suggestion":{"person_id":"%s","matched_photos":1,"reference_photos":2,"confidence":"strong","suggestion_revision":"%s"}`, alias, rev))
+	manual, pending := album(`"review_state":"no_evidence"`), album(`"review_state":"pending"`)
+	check(path, "", 200, page(strong, weak, manual, pending), 200)
+	check("queue?section=review", "", 0, "", 400)
+	scope := "queue?person_id=" + alias + "&section=review&singletons=1"
+	check(scope, "", 200, page(weak), 200)
+	check(scope, "", 200, page(pending), 503)
+	check(scope, "", 200, page(strings.Replace(weak, alias, rev, 1)), 503)
+	for _, bad := range []string{
+		strings.Replace(weak, `"similarity":0`, `"similarity":1.1`, 1),
+		strings.Replace(weak, `"similarity":0,`, "", 1),
+		strings.Replace(weak, "weak", "pending", 1),
+		strings.Replace(weak, "weak", "qualified", 1),
+		album(`"review_state":"no_evidence","similarity":0`),
+		album(`"review_state":"unknown"`),
+	} {
+		check(path, "", 200, page(bad), 503)
+	}
+	check("queue?section=suggestions&singletons=1", "", 200, strings.Replace(page(weak), "review", "suggestions", 1), 503)
+}
+
+// Exercise the authenticated mobile handler and HTTP client together. The
+// gallery fixture requires byte-for-byte replay, including the accepted proof.
+func TestGalleryWeakReviewQuickReplay(t *testing.T) {
+	check := newAlbumQueueCheck(t)
+	rev, guard := strings.Repeat("a", 64), strings.Repeat("c", 64)
+	for _, person := range []string{strings.Repeat("b", 64), strings.Repeat("d", 64)} {
+		source, target, request := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		page := fmt.Sprintf(`{"section":"review","albums":[{"id":"%s","revision":"%s","title":"Group","label":"","count":2,"unconfirmed":2,"review_state":"weak","similarity":0.41,"suggestion":{"person_id":"%s","matched_photos":2,"reference_photos":1,"confidence":"weak","suggestion_revision":"%s"}}]}`, source, rev, person, guard)
+		check("queue?person_id="+person+"&section=review&singletons=1", "", 200, page, 200)
+		intent := fmt.Sprintf(`{"request_id":"%s","albums":[{"id":"%s","revision":"%s"}],"person_id":"%s","destination":{"id":"%s","revision":"%s"},"suggestion_revision":"%s"}`, request, source, rev, person, target, rev, guard)
+		result := fmt.Sprintf(`{"album_id":"%s","count":3,"confirmed":3}`, target)
+		check("quick-assign", intent, 503, "lost", 503)
+		check("quick-assign", intent, 200, result, 200)
+		check("quick-assign", intent, 200, result, 200)
+		check("quick-assign", strings.Replace(intent, guard, rev, 1), 409, "conflict", 409)
+		check("assign", intent, 0, "", 400)
+	}
+}

@@ -14,8 +14,10 @@ type HiddenDecision struct {
 
 type QueueAlbum struct {
 	Album
-	Decision   *HiddenDecision  `json:"decision,omitempty"`
-	Suggestion *AlbumSuggestion `json:"suggestion,omitempty"`
+	ReviewState string           `json:"review_state,omitempty"`
+	Similarity  *float64         `json:"similarity,omitempty"`
+	Decision    *HiddenDecision  `json:"decision,omitempty"`
+	Suggestion  *AlbumSuggestion `json:"suggestion,omitempty"`
 }
 
 // Pointers distinguish missing counts from a completed empty queue (0/0).
@@ -36,11 +38,36 @@ func queueCursorValid(cursor string) bool {
 	return ok && digest.MatchString(revision) && validKey(id)
 }
 
+func (a QueueAlbum) validReview() bool {
+	s := a.Suggestion
+	switch a.ReviewState {
+	case "no_evidence", "pending":
+		return s == nil && a.Similarity == nil
+	case "weak", "qualified":
+		if s == nil || s.SuggestionRevision == nil || a.Similarity == nil ||
+			*a.Similarity < -1 || *a.Similarity > 1 {
+			return false
+		}
+		if a.ReviewState == "qualified" {
+			return s.validForCount(a.Count, true)
+		}
+		return s.Confidence == "weak" && s.ReferencePhotos >= 1 && s.MatchedPhotos == a.Count &&
+			digest.MatchString(s.PersonID) && digest.MatchString(*s.SuggestionRevision)
+	}
+	return false
+}
+
 func (a QueueAlbum) validFor(section string, singletons bool) bool {
 	if !a.valid() || a.Revision == "" || (a.Label != "") != (section == "named") {
 		return false
 	}
 	if section != "named" && a.Unconfirmed != a.Count {
+		return false
+	}
+	if section == "review" {
+		return singletons && a.Decision == nil && a.validReview()
+	}
+	if a.ReviewState != "" || a.Similarity != nil {
 		return false
 	}
 	if section == "hidden" {
@@ -60,12 +87,16 @@ func (a QueueAlbum) validFor(section string, singletons bool) bool {
 // Empty pages may still carry a continuation. A cursor must always advance.
 func (c *Client) ReadAlbumQueue(ctx context.Context, section, cursor, person string, singletons bool) (AlbumQueue, error) {
 	switch section {
+	case "review":
+		if !singletons {
+			return AlbumQueue{}, ErrInvalid
+		}
 	case "named", "unnamed", "suggestions", "dismissed", "hidden":
 	default:
 		return AlbumQueue{}, ErrInvalid
 	}
 	q := url.Values{"section": {section}}
-	if (singletons || person != "") && section != "suggestions" && section != "dismissed" {
+	if (singletons || person != "") && section != "suggestions" && section != "dismissed" && section != "review" {
 		return AlbumQueue{}, ErrInvalid
 	}
 	if person != "" {
@@ -92,7 +123,7 @@ func (c *Client) ReadAlbumQueue(ctx context.Context, section, cursor, person str
 		return AlbumQueue{}, ErrUnavailable
 	}
 	if p := page.Preparation; p != nil {
-		if (section != "suggestions" && section != "dismissed") || p.Ready == nil || p.Total == nil ||
+		if (section != "suggestions" && section != "dismissed" && section != "review") || p.Ready == nil || p.Total == nil ||
 			*p.Ready < 0 || *p.Ready > *p.Total {
 			return AlbumQueue{}, ErrUnavailable
 		}
