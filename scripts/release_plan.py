@@ -105,6 +105,35 @@ def api(endpoint):
     )
 
 
+class ActivationSkipped(ValueError):
+    pass
+
+
+def dashboard_parent(base):
+    """Only a single, independently deployed monitoring change may intervene."""
+    if subprocess.check_output(
+        ["git", "rev-parse", "--is-shallow-repository"], text=True
+    ).strip() == "true":
+        subprocess.run(
+            ["git", "fetch", "--no-tags", "--no-write-fetch-head", "--depth=2", "origin", base],
+            check=True, timeout=60,
+        )
+    parent, subject = subprocess.check_output(
+        ["git", "show", "-s", "--format=%P%n%s", base], text=True
+    ).splitlines()
+    if not re.fullmatch("[0-9a-f]{40}", parent) or not subject.startswith("[resources-only] "):
+        raise ValueError("Expected a single-parent resources commit")
+    paths = subprocess.check_output(
+        ["git", "diff", "--no-renames", "--name-only", "-z", parent, base]
+    ).decode().rstrip("\0").split("\0")
+    for path in paths:
+        if not path.startswith(("monitoring/", "ops/annotation-progress/")) and (
+            path != "scripts/build_location_blacklist_dashboard.py"
+        ):
+            raise ValueError("Unverified resource change")
+    return parent
+
+
 def baseline(base, repo):
     """Only reuse an artifact of a successful main push at the exact base SHA."""
     runs = json.loads(
@@ -122,10 +151,10 @@ def baseline(base, repo):
         and item["head_repository"]["full_name"].lower() == repo
     )
     jobs = json.loads(api(f"runs/{run['id']}/jobs?filter=all&per_page=100"))["jobs"]
-    if not any(
-        j["name"] == "Deploy published digests to VM" and j["conclusion"] == "success"
-        for j in jobs
-    ):
+    deployments = [j["conclusion"] for j in jobs if j["name"] == "Deploy published digests to VM"]
+    if deployments == ["skipped"]:
+        raise ActivationSkipped("Resources push did not activate an image")
+    if "success" not in deployments:
         raise ValueError("No previous activation")
     artifacts = json.loads(api(f"runs/{run['id']}/artifacts"))["artifacts"]
     (artifact,) = [
@@ -168,7 +197,14 @@ def prepare(web_only=False):
             raise ValueError("Web-only release requires a valid base")
         return
     try:
-        previous = baseline(base, os.environ["GITHUB_REPOSITORY"].lower())
+        repo = os.environ["GITHUB_REPOSITORY"].lower()
+        try:
+            previous = baseline(base, repo)
+        except ActivationSkipped:
+            if not web_only:
+                raise
+            base = dashboard_parent(base)
+            previous = baseline(base, repo)
     except (
         ValueError,
         KeyError,

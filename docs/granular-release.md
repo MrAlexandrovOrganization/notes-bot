@@ -31,6 +31,12 @@ GHCR-ссылок. На недоступный или просроченный a
 или не удалось проверить предыдущую поставку. Файлы `scripts/release_plan.py`
 и `scripts/test_release_plan.py` не входят в образы. Сами по себе изменения
 этих двух файлов не дают основания повторно использовать прежние образы.
+Если предыдущий успешный push с пометкой `[resources-only]` пропустил
+доставку на VM, для `[web-only]` допускается проверить его единственного
+родителя. Разрешены только изменения в `monitoring/`, `ops/annotation-progress/`
+и `scripts/build_location_blacklist_dashboard.py`. Проверки активации родителя,
+контрольной суммы артефакта и совпадения всех работающих образов сохраняются.
+Второй пропуск подряд останавливает выпуск.
 Проверить интеграцию чтения можно командой
 `GITHUB_REPOSITORY=MrAlexandrovOrganization/notes-bot RELEASE_BASE=<SHA> RELEASE_SERVICES=web make release-prepare`
 в одноразовом checkout с авторизованным gh. Успех создаёт .images/selection.json.
