@@ -164,3 +164,30 @@ func TestTimelineReadKeys(t *testing.T) {
 		}
 	})
 }
+
+func TestAlbumSharedCorrelation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := WithReadSession(t.Context(), "one")
+		var group readGroup
+		release := make(chan struct{})
+		seen := make(chan string, 2)
+		read := func(ctx context.Context) {
+			_, _ = group.read(ctx, "albums?offset=0", func(ctx context.Context) ([]byte, error) {
+				seen <- albumRequest(ctx).id
+				<-release
+				return nil, nil
+			})
+		}
+		const first = "dc6f0b20-0956-453f-a5ed-4c7fe7ae9286"
+		go read(WithAlbumRequest(ctx, first, nil))
+		synctest.Wait()
+		var upstream string
+		go read(WithAlbumRequest(ctx, "bf035cf7-33ae-42be-8fbd-59fbf590d40f", func(id string) { upstream = id }))
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		require.Equal(t, first, upstream)
+		require.Len(t, seen, 1)
+		require.Equal(t, first, <-seen)
+	})
+}

@@ -17,12 +17,13 @@ func WithReadSession(ctx context.Context, id string) context.Context {
 type readKey struct{ session, path string }
 
 type readFlight struct {
-	done    chan struct{}
-	cancel  context.CancelFunc
-	readers int
-	stale   bool
-	data    []byte
-	err     error
+	requestID string
+	done      chan struct{}
+	cancel    context.CancelFunc
+	readers   int
+	stale     bool
+	data      []byte
+	err       error
 }
 
 // readGroup shares only in-flight work. Each session has independent readers,
@@ -55,6 +56,9 @@ func (g *readGroup) read(ctx context.Context, path string, load func(context.Con
 			return nil, ErrUnavailable
 		}
 		f := g.join(ctx, key, load)
+		if current := albumRequest(ctx); current.joined != nil && current.id != f.requestID {
+			current.joined(f.requestID)
+		}
 		select {
 		case <-ctx.Done():
 			g.leave(key, f)
@@ -80,7 +84,7 @@ func (g *readGroup) join(ctx context.Context, key readKey, load func(context.Con
 	}
 	// A disappearing thumbnail must not cancel another view's request.
 	work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	f := &readFlight{readers: 1, cancel: cancel, done: make(chan struct{})}
+	f := &readFlight{requestID: albumRequest(ctx).id, readers: 1, cancel: cancel, done: make(chan struct{})}
 	g.active[key] = f
 	go func() {
 		defer cancel()

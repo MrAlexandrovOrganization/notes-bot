@@ -21,6 +21,7 @@ import (
 
 // App holds shared dependencies for all HTTP handlers.
 type App struct {
+	diagnostics    diagnosticStore
 	Stash          *stash.Client
 	Gallery        *galleryreview.Client
 	Learning       *learning.Store

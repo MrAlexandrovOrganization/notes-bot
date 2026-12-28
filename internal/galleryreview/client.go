@@ -252,6 +252,9 @@ func (c *Client) fetch(ctx context.Context, path string, body []byte, limit int6
 		return nil, ErrUnavailable
 	}
 	req.Host = c.host
+	if id := albumRequest(ctx).id; id != "" && (strings.HasPrefix(path, "albums?") || strings.HasPrefix(path, "albums/")) {
+		req.Header.Set("X-Request-ID", id)
+	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
