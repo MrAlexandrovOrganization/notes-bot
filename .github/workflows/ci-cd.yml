@@ -6,23 +6,9 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      self_hosted_only:
-        description: Run trusted main on the WSL runner without hosted compute
-        type: boolean
-        default: false
-      validation_only:
-        description: Check and build locally without registry publication or deployment
-        type: boolean
-        default: false
-      validation_base:
-        description: Full verified release SHA (required for no-publish validation)
-        type: string
-
-run-name: ${{ inputs.validation_only && format('No-publish validation {0}', github.sha) || '' }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.validation_only && '-validation' || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -31,15 +17,9 @@ permissions:
 jobs:
   test:
     name: Lint & Test
-    if: inputs.validation_only != true || (github.event.repository.private && github.ref == 'refs/heads/main')
     outputs:
       services: ${{ steps.plan.outputs.services }}
-    runs-on: >-
-      ${{ fromJSON(github.event.repository.private && github.ref == 'refs/heads/main' &&
-      github.event_name != 'pull_request' &&
-      (inputs.validation_only || inputs.self_hosted_only || vars.CI_SELF_HOSTED_ONLY == 'true') &&
-      '{"group":"container-builders","labels":["self-hosted","linux","X64","container-build","build-amd64","route-wsl"]}' ||
-      '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v7
@@ -49,38 +29,21 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache: true
           cache-dependency-path: go.sum
 
       # Cache prebuilt dev tools (buf, protoc-gen-*, templ) and buf's own
       # module cache so `make install` and `buf` don't recompile/download
       # from scratch on every run. Include both canonical version sources.
       - name: Cache installed tools
-        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |
             ~/go/bin
             ~/.cache/buf
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', 'makefiles/versions.mk') }}
+          key: tools-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', 'makefiles/versions.mk') }}
           restore-keys: |
-            tools-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Validate explicit comparison revision
-        if: inputs.validation_only || inputs.validation_base != ''
-        env:
-          BASE: ${{ inputs.validation_base }}
-        run: |
-          case "$BASE" in *[!0-9a-f]*|'') exit 1 ;; esac
-          test "${#BASE}" -eq 40
-          git merge-base --is-ancestor "$BASE" HEAD
-
-      - name: Limit tool concurrency on WSL
-        if: runner.environment == 'self-hosted'
-        run: |
-          echo 'GOMAXPROCS=1' >> "$GITHUB_ENV"
-          echo 'GOMEMLIMIT=384MiB' >> "$GITHUB_ENV"
-          echo 'GOFLAGS=-p=1' >> "$GITHUB_ENV"
+            tools-${{ runner.os }}-
 
       - name: Install tools
         run: make install
@@ -88,7 +51,7 @@ jobs:
       - name: Check generated contracts, formatting, code and tests
         run: make check
         env:
-          PROTO_BREAKING_AGAINST: .git#ref=${{ inputs.validation_base || github.event.pull_request.base.sha || github.event.before || 'HEAD^' }},subdir=proto
+          PROTO_BREAKING_AGAINST: .git#ref=${{ github.event.pull_request.base.sha || github.event.before }},subdir=proto
 
       - name: Install golangci-lint
         run: make install-golangci-lint
@@ -142,18 +105,13 @@ jobs:
       - name: Resolve Linux binary dependencies after generation
         id: plan
         env:
-          RELEASE_BASE: ${{ inputs.validation_base || github.event.before || github.event.pull_request.base.sha || 'HEAD^' }}
+          RELEASE_BASE: ${{ github.event.before || github.event.pull_request.base.sha }}
         run: make -s release-plan >> "$GITHUB_OUTPUT"
 
   images:
     name: Build and publish application images
     needs: [test]
-    runs-on: >-
-      ${{ fromJSON(github.event.repository.private && github.ref == 'refs/heads/main' &&
-      github.event_name != 'pull_request' &&
-      (inputs.validation_only || inputs.self_hosted_only || vars.CI_SELF_HOSTED_ONLY == 'true') &&
-      '{"group":"container-builders","labels":["self-hosted","linux","X64","container-build","build-amd64","route-wsl"]}' ||
-      '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -161,21 +119,11 @@ jobs:
       actions: read
     outputs:
       manifest: ${{ steps.publish.outputs.manifest }}
-      record: ${{ steps.publish.outputs.record }}
-      record_sha256: ${{ steps.publish.outputs.record_sha256 }}
       search: ${{ steps.build.outputs.search }}
     env:
-      IMAGE_REPOSITORY: ${{ inputs.validation_only && 'local/notes-validation' || format('ghcr.io/{0}', github.repository) }}
+      IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify the baseline for a local web build
-        if: inputs.validation_only
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_BASE: ${{ inputs.validation_base }}
-          RELEASE_SERVICES: web
-          RELEASE_REQUIRE_WEB_ONLY: '1'
-        run: make release-prepare
       - name: Verify the previous release before reusing digests
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
@@ -188,13 +136,8 @@ jobs:
         env:
           RELEASE_SELECTIVE: '1'
         run: make image-check image-build image-verify
-      - name: Record local validation image provenance
-        if: inputs.validation_only
-        run: |
-          image=$(python3 -c 'import json; print(json.load(open(".images/build.json"))["images"]["web"])')
-          docker image inspect --format 'local_image_id={{.Id}} platform={{.Os}}/{{.Architecture}} revision={{index .Config.Labels "org.opencontainers.image.revision"}}' "$image"
       - name: Log in to GHCR
-        if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -202,12 +145,11 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the images built above
         id: publish
-        if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: make image-publish
       - name: Save digest manifest
-        if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
-        continue-on-error: true
         with:
           name: image-release
           path: .images/release.json
@@ -217,13 +159,8 @@ jobs:
   search_worker:
     name: Deploy search worker to WSL
     needs: images
-    if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.images.outputs.search != 'false' && vars.SEARCH_WORKER_DEPLOY_ENABLED == 'true' && !contains(github.event.head_commit.message, '[resources-only]')
-    runs-on: >-
-      ${{ fromJSON(github.event.repository.private && github.ref == 'refs/heads/main' &&
-      github.event_name != 'pull_request' &&
-      (inputs.validation_only || inputs.self_hosted_only || vars.CI_SELF_HOSTED_ONLY == 'true') &&
-      '{"group":"container-builders","labels":["self-hosted","linux","X64","container-build","build-amd64","route-wsl"]}' ||
-      '"ubuntu-24.04"') }}
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.images.outputs.search != 'false' && vars.SEARCH_WORKER_DEPLOY_ENABLED == 'true' && !contains(github.event.head_commit.message, '[resources-only]')
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
       contents: read
@@ -246,15 +183,10 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   deploy:
-    name: Deploy published digests to VM [${{ needs.images.outputs.record_sha256 }}]
+    name: Deploy published digests to VM
     needs: [images, search_worker]
-    if: always() && !inputs.validation_only && needs.images.result == 'success' && (needs.search_worker.result == 'success' || needs.search_worker.result == 'skipped') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[resources-only]')
-    runs-on: >-
-      ${{ fromJSON(github.event.repository.private && github.ref == 'refs/heads/main' &&
-      github.event_name != 'pull_request' &&
-      (inputs.validation_only || inputs.self_hosted_only || vars.CI_SELF_HOSTED_ONLY == 'true') &&
-      '{"group":"container-builders","labels":["self-hosted","linux","X64","container-build","build-amd64","route-wsl"]}' ||
-      '"ubuntu-24.04"') }}
+    if: always() && needs.images.result == 'success' && (needs.search_worker.result == 'success' || needs.search_worker.result == 'skipped') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[resources-only]')
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
       contents: read
@@ -263,10 +195,6 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     steps:
-      - name: Record the published image references for baseline recovery
-        env:
-          RELEASE_RECORD: ${{ needs.images.outputs.record }}
-        run: printf 'notes-release-v1=%s\n' "$RELEASE_RECORD"
       - name: Deploy checked revision and published images
         uses: appleboy/ssh-action@v1.2.2
         env:
