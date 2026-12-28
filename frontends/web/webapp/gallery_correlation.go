@@ -15,7 +15,7 @@ const mobileAlbumsPath = "/mobile/v1/review/gallery/albums"
 // PrivateDiagnosticRoute excludes even failed requests from URL-based
 // access logs and OTel spans, including incident lookups and album details.
 func PrivateDiagnosticRoute(r *http.Request) bool {
-	return strings.HasPrefix(r.URL.Path, diagnosticPath) || strings.HasPrefix(r.URL.Path, mobileAlbumsPath) ||
+	return strings.HasPrefix(r.URL.Path, mobileFinancePath) || strings.HasPrefix(r.URL.Path, diagnosticPath) || strings.HasPrefix(r.URL.Path, mobileAlbumsPath) ||
 		strings.HasPrefix(r.URL.Path, "/mobile/v1/review/gallery/people/photo-albums")
 }
 

@@ -36,6 +36,8 @@ services:
       METRICS_PORT: "9105"
       OTEL_EXPORTER_OTLP_ENDPOINT: ${NOTES_OTLP_ENDPOINT:?Set existing trace collector}
     volumes:
+      - mobile_ledger:/var/lib/notes-ledger
+      - mobile_ledger_key:/var/lib/notes-ledger-key
       - type: bind
         source: ${NOTES_MOBILE_RELEASE_HOST_DIR:-./.mobile-releases}
         target: /mobile-releases
@@ -55,3 +57,7 @@ services:
     extends:
       file: compose/docker-compose.base.yml
       service: base
+
+volumes:
+  mobile_ledger:
+  mobile_ledger_key:

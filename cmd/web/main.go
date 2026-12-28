@@ -19,6 +19,7 @@ import (
 	"notes-bot/internal/commandstore"
 	"notes-bot/internal/diaryreview"
 	"notes-bot/internal/finance"
+	"notes-bot/internal/financevault"
 	"notes-bot/internal/galleryreview"
 	"notes-bot/internal/grpcutil"
 	"notes-bot/internal/health"
@@ -175,6 +176,11 @@ func main() {
 		readTimeout = 2 * time.Minute
 	}
 	if cfg.MobileOnly {
+		app.FinanceVault, err = financevault.Open("/var/lib/notes-ledger", "/var/lib/notes-ledger-key")
+		if err != nil {
+			logger.Fatal("finance ledger or key unavailable")
+		}
+		defer app.FinanceVault.Close()
 		app.Stash, err = stash.New(os.Getenv("NOTES_STASH_URL"))
 		if err != nil {
 			logger.Fatal("invalid mobile stash configuration")

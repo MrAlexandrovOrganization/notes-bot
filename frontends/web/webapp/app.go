@@ -11,6 +11,7 @@ import (
 	"notes-bot/frontends/telegram/clients"
 	"notes-bot/frontends/web/config"
 	"notes-bot/internal/finance"
+	"notes-bot/internal/financevault"
 	"notes-bot/internal/galleryreview"
 	"notes-bot/internal/learning"
 	"notes-bot/internal/stash"
@@ -31,6 +32,8 @@ type App struct {
 	Health         appleHealthStore
 	Calendar       calendarClient
 	Finance        *finance.Store
+	FinanceVault   *financevault.Vault
+	financeGate    sync.Mutex
 	CommandModel   *clients.LLMClient
 	Automations    apb.AutomationsServiceClient
 	Workflows      apb.WorkflowsServiceClient
