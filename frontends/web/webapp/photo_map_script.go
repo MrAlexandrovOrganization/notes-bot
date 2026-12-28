@@ -47,7 +47,7 @@ function filter(){
  }
  }
  pins=[...groups.values()];
- $('info').textContent='Фото: '+rows.length+'   ·   На карте: '+onMap.size+'   ·   Вне карты: '+(rows.length-onMap.size);
+ $('info').textContent='В выборке: '+rows.length+'   ·   На карте: '+onMap.size+'   ·   Вне карты: '+(rows.length-onMap.size);
  rows.sort((a,b)=>Number(onMap.has(b.id))-Number(onMap.has(a.id)));
  select();fit()
 }

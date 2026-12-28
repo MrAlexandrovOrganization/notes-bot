@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"golang.org/x/text/unicode/norm"
 	"notes-bot/internal/galleryreview"
 	"notes-bot/internal/timeutil"
 )
@@ -60,56 +64,39 @@ func mapLabels(field galleryreview.Assignment) []mapLabel {
 	return result
 }
 
-// Only the background loop traverses metadata. Bound memory, pace requests,
-// and publish only complete snapshots. No original, thumbnail or diary reads.
-func (a *App) buildPhotoMap(ctx context.Context, pause time.Duration) (*photoMapSnapshot, error) {
-	data := mapData{Photos: []mapPhoto{}, Zones: []mapZone{}}
-	snapshot := &photoMapSnapshot{ids: make(map[string]bool)}
-	var cursor string
-	// Bound retained labels before encoding. A pathological page must not
-	// consume the entire mobile instance's memory budget.
-	labelBudget := 4 << 20
-	loc := timeutil.FixedZone(a.Cfg.TimezoneOffsetHours)
-	for page := 0; ; page++ {
-		if page >= 250 {
-			return nil, galleryreview.ErrUnavailable
+// A label only narrows the search. Send back Gallery's own labels in the
+// request body, never a private Locations name or geometry. Gallery handles
+// literal #tags without semantic search. Never follow archive cursors.
+func mapTags(names map[string]bool, suggestions []string) []string {
+	var tags []string
+	seen := map[string]bool{}
+	for _, label := range suggestions {
+		key := mapTagKey(label)
+		if !names[key] || seen[key] || key == "" || strings.HasPrefix(key, "#") ||
+			utf8.RuneCountInString(label) > 48 || strings.ContainsFunc(label, unicode.IsControl) {
+			continue
 		}
-		if page > 0 {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(pause):
-			}
-		}
-		batch, err := a.Gallery.Archive(ctx, cursor, "", "", "", 100)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range batch.Photos {
-			for _, field := range []galleryreview.Assignment{p.People, p.Places} {
-				for _, label := range field.Values {
-					labelBudget -= len(label) + 96
-				}
-			}
-			if labelBudget < 0 || snapshot.ids[p.ID] {
-				return nil, galleryreview.ErrUnavailable
-			}
-			snapshot.ids[p.ID] = true
-			item := mapPhoto{ID: p.ID, State: string(p.Places.State), Places: mapLabels(p.Places), People: mapLabels(p.People), DateSource: p.DateSource}
-			if p.TakenAt != nil {
-				item.Date = p.TakenAt.In(loc).Format(time.DateOnly)
-				item.Day = timeutil.TodayDateAt(*p.TakenAt, a.Cfg.TimezoneOffsetHours, a.Cfg.DayStartHour)
-			}
-			data.Photos = append(data.Photos, item)
-		}
-		cursor = batch.NextCursor
-		if cursor == "" {
+		seen[key] = true
+		tags = append(tags, label)
+		if len(tags) == 8 {
 			break
 		}
 	}
+	return tags
+}
+
+func mapTagKey(label string) string {
+	return norm.NFC.String(strings.ToLower(strings.Join(strings.Fields(label), " ")))
+}
+
+func (a *App) buildPhotoMap(ctx context.Context, pause time.Duration) (*photoMapSnapshot, error) {
+	data := mapData{Photos: []mapPhoto{}, Zones: []mapZone{}}
+	snapshot := &photoMapSnapshot{ids: make(map[string]bool)}
+	names := map[string]bool{}
 	zonesCtx, cancel := context.WithTimeout(ctx, placesTimeout)
-	defer cancel()
+
 	zones, err := a.listPlaces(zonesCtx)
+	cancel()
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +107,75 @@ func (a *App) buildPhotoMap(ctx context.Context, pause time.Duration) (*photoMap
 			return nil, galleryreview.ErrUnavailable
 		}
 		seen[z.Id] = true
-		data.Zones = append(data.Zones, mapZone{z.Id, z.Name, z.Latitude, z.Longitude, z.RadiusM})
+		names[mapTagKey(z.Name)] = true
+	}
+	latest, err := a.Gallery.Archive(ctx, "", "", "", "", 100)
+	if err != nil {
+		return nil, err
+	}
+	var tags []string
+	if len(zones) > 0 && latest.NextCursor != "" {
+		page, err := a.Gallery.Cards(ctx, "places", "", 1)
+		if err != nil {
+			return nil, err
+		}
+		tags = mapTags(names, page.Suggestions)
+	}
+	used := map[string]bool{}
+	labelBudget := 4 << 20
+	loc := timeutil.FixedZone(a.Cfg.TimezoneOffsetHours)
+	for i := 0; i <= len(tags); i++ {
+		photos := latest.Photos
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(pause):
+			}
+			result, err := a.Gallery.Search(ctx, galleryreview.SearchRequest{Query: "#" + tags[i-1], Limit: 60})
+			if err != nil {
+				return nil, err
+			}
+			photos = result.Photos
+		}
+		for _, p := range photos {
+			if snapshot.ids[p.ID] {
+				continue
+			}
+			linked := false
+			if p.Places.State == "selected" {
+				for _, id := range p.Places.IDs {
+					if seen[id] {
+						used[id] = true
+						linked = true
+					}
+				}
+			}
+			// Ignore historical tags and unrelated matches outside the recent page.
+			if i > 0 && !linked {
+				continue
+			}
+			for _, field := range []galleryreview.Assignment{p.People, p.Places} {
+				for _, label := range field.Values {
+					labelBudget -= len(label) + 96
+				}
+			}
+			if labelBudget < 0 {
+				return nil, galleryreview.ErrUnavailable
+			}
+			snapshot.ids[p.ID] = true
+			item := mapPhoto{ID: p.ID, State: string(p.Places.State), Places: mapLabels(p.Places), People: mapLabels(p.People), DateSource: p.DateSource}
+			if p.TakenAt != nil {
+				item.Date = p.TakenAt.In(loc).Format(time.DateOnly)
+				item.Day = timeutil.TodayDateAt(*p.TakenAt, a.Cfg.TimezoneOffsetHours, a.Cfg.DayStartHour)
+			}
+			data.Photos = append(data.Photos, item)
+		}
+	}
+	for _, z := range zones {
+		if used[z.Id] {
+			data.Zones = append(data.Zones, mapZone{z.Id, z.Name, z.Latitude, z.Longitude, z.RadiusM})
+		}
 	}
 	window, err := a.Gallery.MapEXIF(ctx)
 	if err != nil {
@@ -147,7 +202,7 @@ func (a *App) buildPhotoMap(ctx context.Context, pause time.Duration) (*photoMap
 }
 
 func (a *App) RunPhotoMap(ctx context.Context) {
-	if a.Gallery == nil || a.GeoReminders == nil || a.Cfg.RootID <= 0 {
+	if !a.photoMapEnabled() {
 		return
 	}
 	for ctx.Err() == nil {
