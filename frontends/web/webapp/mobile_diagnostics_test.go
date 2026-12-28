@@ -223,3 +223,68 @@ func TestAlbumCorrelation(t *testing.T) {
 	require.GreaterOrEqual(t, fields["duration_ms"], int64(10))
 	require.Len(t, fields, 4)
 }
+
+func TestDiagnosticAlbumDetail(t *testing.T) {
+	a := testApp(t)
+	core, logs := observer.New(zap.InfoLevel)
+	a.Logger = zap.New(core)
+	h := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	id, route, request := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	common := fmt.Sprintf(`"at":%d,"endpoint":"detail","route_nonce":"%s","request_id":"%s"`, time.Now().Unix(), route, request)
+	raw := fmt.Sprintf(`{"version":1,"incident_id":"%s","events":[
+		{%s,"state":"album_detail_request","section":"pending","offset_zero":true,"revision_present":true,"timeline_revision_present":false},
+		{%s,"state":"album_detail_result","http_status":409,"elapsed_ms":125,"retry_index":0},
+		{%s,"state":"validation","validation_failure":"membership","singleton":true,"cache_hit":true,"same_album":true,"same_photo":false,"same_face_if_cached":false,"same_person":true,"same_revision":false,"count_changed":true},
+		{%s,"state":"actions_state","blocked_reason":"unverified","has_verified_page":false,"assign_visible":false,"hide_visible":true,"actions_enabled":false}
+	]}`, id, common, common, common, common)
+	result := postReport(h, token, gzipReport(t, raw))
+	require.Equal(t, 200, result.Code)
+	get := mobileRequest(h, "GET", diagnosticPath+"/"+id, token, "")
+	require.JSONEq(t, raw, get.Body.String())
+	for _, invalid := range [][2]string{
+		{`"state":"validation"`, `"state":"validation","http_status":409`},
+		{`"state":"album_detail_result"`, `"state":"response"`},
+		{`"cache_hit":true`, `"cache_hit":true,"build":1`},
+		{route, "https://secret.test"},
+	} {
+		require.Equal(t, 400, postReport(h, token, gzipReport(t, strings.Replace(raw, invalid[0], invalid[1], 1))).Code)
+	}
+	require.Empty(t, logs.All())
+}
+
+func TestDiagnosticDetailSeparation(t *testing.T) {
+	for _, field := range []string{
+		`"operation_id":"da28b44e-7359-4784-9d67-db89c7ef74b4"`, `"build":0`, `"retry":0`, `"status":409`, `"duration_ms":0`,
+		`"section":"other"`, `"section":""`, `"revision":1`, `"validation_failure":"private"`, `"blocked_reason":"https://secret.test"`,
+		`"retry_index":256`, `"elapsed_ms":-1`, `"elapsed_ms":3600001`, `"http_status":600`, `"http_status":99`,
+		`"cache_hit":0`, `"assign_visible":"true"`, `"same_photo":null`, `"route_nonce":"da28b44e-7359-5784-9d67-db89c7ef74b4"`,
+	} {
+		var event diagnosticEvent
+		if !strings.HasPrefix(field, `"http_status"`) {
+			field = `"http_status":200,` + field
+		}
+		require.Error(t, json.Unmarshal([]byte(`{"at":1,"endpoint":"detail","state":"album_detail_result",`+field+`}`), &event), field)
+	}
+	for _, field := range []string{`"route_nonce":"da28b44e-7359-4784-9d67-db89c7ef74b4"`, `"http_status":409`, `"elapsed_ms":0`, `"retry_index":0`, `"same_album":false`, `"blocked_reason":"none"`, `"section":"plain"`} {
+		var event diagnosticEvent
+		require.Error(t, json.Unmarshal([]byte(`{"at":1,"endpoint":"quick","state":"response","build":1,`+field+`}`), &event), field)
+	}
+}
+
+func TestDiagnosticStateSpecificFields(t *testing.T) {
+	for _, fragment := range []string{
+		`"endpoint":"detail","state":"album_detail_result"`,
+		`"endpoint":"detail","state":"album_detail_request","http_status":200`,
+		`"endpoint":"detail","state":"validation","blocked_reason":"none"`,
+		`"endpoint":"detail","state":"actions_state","validation_failure":"membership"`,
+		`"endpoint":"detail","state":"validation","validation_failure":"private"`,
+		`"endpoint":"detail","state":"actions_state","blocked_reason":"private"`,
+		`"endpoint":"list","build":1,"state":"cacheHit"`,
+		`"endpoint":"list","build":1,"state":"cacheMiss"`,
+		`"endpoint":"list","build":1,"state":"stale"`,
+	} {
+		var event diagnosticEvent
+		require.Error(t, json.Unmarshal([]byte(`{"at":1,`+fragment+`}`), &event), fragment)
+	}
+}
