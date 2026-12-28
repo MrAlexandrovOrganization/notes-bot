@@ -1,5 +1,7 @@
 """Synthetic delivery checks; never contact a registry or start a service."""
 
+import base64
+import hashlib
 import importlib.util
 import json
 import os
@@ -153,7 +155,12 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(
             json.loads((images.STATE / "release.json").read_text()), self.manifest
         )
-        self.assertTrue((self.root / "output").read_text().startswith("manifest="))
+        values = dict(line.split("=", 1) for line in (self.root / "output").read_text().splitlines())
+        self.assertEqual(json.loads(base64.b64decode(values["manifest"])), self.manifest)
+        self.assertEqual(json.loads(base64.b64decode(values["record"])), self.manifest)
+        self.assertEqual(
+            values["record_sha256"], hashlib.sha256(values["record"].encode()).hexdigest()
+        )
 
     def test_explicit_migration_uses_active_release_without_build_or_pull(self):
         images.write(images.STATE / "current.json", self.manifest)

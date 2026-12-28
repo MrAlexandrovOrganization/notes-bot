@@ -119,6 +119,8 @@ jobs:
       actions: read
     outputs:
       manifest: ${{ steps.publish.outputs.manifest }}
+      record: ${{ steps.publish.outputs.record }}
+      record_sha256: ${{ steps.publish.outputs.record_sha256 }}
       search: ${{ steps.build.outputs.search }}
     env:
       IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}
@@ -150,6 +152,7 @@ jobs:
       - name: Save digest manifest
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: image-release
           path: .images/release.json
@@ -183,7 +186,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   deploy:
-    name: Deploy published digests to VM
+    name: Deploy published digests to VM [${{ needs.images.outputs.record_sha256 }}]
     needs: [images, search_worker]
     if: always() && needs.images.result == 'success' && (needs.search_worker.result == 'success' || needs.search_worker.result == 'skipped') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[resources-only]')
     runs-on: ubuntu-24.04
@@ -195,6 +198,10 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     steps:
+      - name: Record the published image references for baseline recovery
+        env:
+          RELEASE_RECORD: ${{ needs.images.outputs.record }}
+        run: printf 'notes-release-v1=%s\n' "$RELEASE_RECORD"
       - name: Deploy checked revision and published images
         uses: appleboy/ssh-action@v1.2.2
         env:
