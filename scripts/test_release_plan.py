@@ -23,6 +23,42 @@ def digest(service, digit):
 
 
 class PlanTests(unittest.TestCase):
+    def test_dashboard_parent_requires_only_monitoring_paths(self):
+        parent = "b" * 40
+        message = parent + "\n[resources-only] dashboard\n"
+        paths = b"monitoring/chart.json\0ops/annotation-progress/a.sql\0"
+        with patch.object(subprocess, "check_output", side_effect=["false", message, paths]):
+            self.assertEqual(planner.dashboard_parent("a" * 40), parent)
+        for header, changed in [
+            (message, paths + b"internal/learning/store.go\0"),
+            (message, b""),
+            (message.replace("[resources-only]", "ordinary"), paths),
+            (parent + " " + message, paths),
+        ]:
+            with patch.object(subprocess, "check_output", side_effect=["false", header, changed]):
+                with self.assertRaises(ValueError):
+                    planner.dashboard_parent("a" * 40)
+
+    def test_dashboard_only_skips_one_explicitly_skipped_deploy(self):
+        tip, parent = "a" * 40, "b" * 40
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, RELEASE_SERVICES="web", RELEASE_BASE=tip, GITHUB_REPOSITORY="example/project"
+        ), patch.object(planner, "dashboard_parent", return_value=parent) as check:
+            out = Path(tmp) / "selection.json"
+            with patch.object(planner, "Path", return_value=out), patch.object(
+                planner, "baseline", side_effect=[planner.ActivationSkipped(), {"images": {"web": "previous"}}]
+            ) as baseline:
+                planner.prepare(web_only=True)
+                self.assertEqual(json.loads(out.read_text())["base"], parent)
+                baseline.assert_called_with(parent, "example/project")
+            for failure in [ValueError(), planner.ActivationSkipped()]:
+                with patch.object(planner, "Path", return_value=out), patch.object(
+                    planner, "baseline", side_effect=failure
+                ), self.assertRaises(ValueError):
+                    planner.prepare(web_only=True)
+                self.assertFalse(out.exists())
+            self.assertEqual(check.call_count, 2)
+
     def test_learning_is_web_only_with_verified_owners(self):
         owners = {"internal/apkg": {"web"}, "internal/learning": {"web"}}
         paths = [

@@ -1,0 +1,209 @@
+{
+  "uid": "notes-annotation-progress",
+  "title": "Прогресс разметки",
+  "schemaVersion": 41,
+  "tags": [
+    "notes",
+    "разметка"
+  ],
+  "editable": false,
+  "timezone": "Europe/Moscow",
+  "weekStart": "monday",
+  "refresh": "",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Состояние на конец периода",
+      "description": "Сбор выполняется раз в день. Пустая ячейка означает, что показатель или снимок пока отсутствует. Доля считается от указанного размера архива или числа дней. Назначения альбомов охватывают все сохранённые операции. Отклонения и восстановления показывают сохранённые операции с предложениями. Показатели дневника берутся из сохранённых Markdown-метаданных.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-annotation-progress"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notes-annotation-progress"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "WITH definitions(position, source, section, label, key, denominator) AS (\n    VALUES\n    ( 1, 'gallery', 'Архив', 'Фото и видео', 'media_total', NULL),\n    ( 2, 'gallery', 'Люди', 'Назначены', 'people_assigned', 'media_total'),\n    ( 3, 'gallery', 'Люди', 'Один человек', 'people_assigned_one', 'media_total'),\n    ( 4, 'gallery', 'Люди', 'Несколько людей', 'people_assigned_many', 'media_total'),\n    ( 5, 'gallery', 'Люди', 'Назначения нужно уточнить', 'people_assigned_unresolved', 'media_total'),\n    ( 6, 'gallery', 'Люди', 'Ожидают разметки', 'people_pending', 'media_total'),\n    ( 7, 'gallery', 'Люди', 'Людей нет', 'people_none', 'media_total'),\n    ( 8, 'gallery', 'Люди', 'Неизвестны', 'people_unknown', 'media_total'),\n    ( 9, 'gallery', 'Люди', 'Неприменимо', 'people_inapplicable', 'media_total'),\n    (10, 'gallery', 'Люди', 'Отложены', 'people_skipped', 'media_total'),\n    (11, 'gallery', 'Люди', 'Конфликт', 'people_conflict', 'media_total'),\n    (12, 'gallery', 'Люди', 'Уникальные именованные люди', 'people_named_unique', NULL),\n    (13, 'gallery', 'Места', 'Выбраны', 'places_selected', 'media_total'),\n    (14, 'gallery', 'Места', 'Места нет', 'places_none', 'media_total'),\n    (15, 'gallery', 'Места', 'Неприменимо', 'places_inapplicable', 'media_total'),\n    (16, 'gallery', 'Места', 'Неизвестны', 'places_unknown', 'media_total'),\n    (17, 'gallery', 'Места', 'Ожидают разметки', 'places_pending', 'media_total'),\n    (18, 'gallery', 'Поиск лиц', 'Не обработано', 'scan_unprocessed', 'media_total'),\n    (19, 'gallery', 'Поиск лиц', 'Пустой результат без проверки', 'scan_unverified_empty', 'media_total'),\n    (20, 'gallery', 'Поиск лиц', 'Пустой результат подтверждён', 'scan_verified_empty', 'media_total'),\n    (21, 'gallery', 'Поиск лиц', 'Ошибка обработки', 'scan_failed', 'media_total'),\n    (22, 'gallery', 'Поиск лиц', 'Лица найдены', 'scan_with_faces', 'media_total'),\n    (23, 'gallery', 'Поиск лиц', 'Предложено «Людей нет»', 'people_suggested_none', NULL),\n    (24, 'gallery', 'Группы лиц', 'Видимые', 'groups_visible', NULL),\n    (25, 'gallery', 'Группы лиц', 'Без имени', 'groups_anonymous', NULL),\n    (26, 'gallery', 'Группы лиц', 'Нужно уточнить', 'groups_unresolved', NULL),\n    (27, 'gallery', 'Группы лиц', 'Подтверждённые', 'groups_confirmed', NULL),\n    (28, 'gallery', 'Группы лиц', 'Скрытые', 'groups_hidden', NULL),\n    (29, 'gallery', 'Альбомы и предложения', 'Сохранённые операции назначения альбомов', 'album_assignment_receipts', NULL),\n    (30, 'gallery', 'Альбомы и предложения', 'Сохранённые отклонения предложений', 'offer_dismiss_receipts', NULL),\n    (31, 'gallery', 'Альбомы и предложения', 'Сохранённые восстановления предложений', 'offer_restore_receipts', NULL),\n    (32, 'notes', 'Дневник Notes (Markdown)', 'Прошедших дней с заметкой в индексе', 'days_total', NULL),\n    (33, 'notes', 'Дневник Notes (Markdown)', 'С решением по людям', 'days_people_decided', 'days_total'),\n    (34, 'notes', 'Дневник Notes (Markdown)', 'С решением по местам', 'days_places_decided', 'days_total'),\n    (35, 'notes', 'Дневник Notes (Markdown)', 'С обоими решениями', 'days_both_decided', 'days_total')\n),\nlatest AS (\n    SELECT DISTINCT ON (source) source, sampled_at, metrics\n    FROM annotation_progress.snapshots\n    WHERE sampled_at <= $__timeTo()::timestamptz\n    ORDER BY source, sampled_at DESC\n)\nSELECT definitions.section AS \"Раздел\",\n       definitions.label AS \"Показатель\",\n       (latest.metrics ->> definitions.key)::bigint AS \"Количество\",\n       (latest.metrics ->> definitions.denominator)::bigint AS \"Всего\",\n       round(\n           100 * (latest.metrics ->> definitions.key)::numeric\n               / nullif((latest.metrics ->> definitions.denominator)::numeric, 0), 1\n       ) AS \"Доля, %\",\n       latest.sampled_at AS \"Снимок\"\nFROM definitions\nLEFT JOIN latest USING (source)\nORDER BY definitions.position;"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 16
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Охват разметки",
+      "description": "Фактически собранные снимки за выбранный период. Люди назначены и места выбраны считаются от архива, дни с обоими решениями считаются от числа индексируемых дневных заметок за прошедшие дни.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-annotation-progress"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notes-annotation-progress"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "WITH definitions(position, source, section, label, key, denominator) AS (\n    VALUES\n    ( 1, 'gallery', 'Архив', 'Фото и видео', 'media_total', NULL),\n    ( 2, 'gallery', 'Люди', 'Назначены', 'people_assigned', 'media_total'),\n    ( 3, 'gallery', 'Люди', 'Один человек', 'people_assigned_one', 'media_total'),\n    ( 4, 'gallery', 'Люди', 'Несколько людей', 'people_assigned_many', 'media_total'),\n    ( 5, 'gallery', 'Люди', 'Назначения нужно уточнить', 'people_assigned_unresolved', 'media_total'),\n    ( 6, 'gallery', 'Люди', 'Ожидают разметки', 'people_pending', 'media_total'),\n    ( 7, 'gallery', 'Люди', 'Людей нет', 'people_none', 'media_total'),\n    ( 8, 'gallery', 'Люди', 'Неизвестны', 'people_unknown', 'media_total'),\n    ( 9, 'gallery', 'Люди', 'Неприменимо', 'people_inapplicable', 'media_total'),\n    (10, 'gallery', 'Люди', 'Отложены', 'people_skipped', 'media_total'),\n    (11, 'gallery', 'Люди', 'Конфликт', 'people_conflict', 'media_total'),\n    (12, 'gallery', 'Люди', 'Уникальные именованные люди', 'people_named_unique', NULL),\n    (13, 'gallery', 'Места', 'Выбраны', 'places_selected', 'media_total'),\n    (14, 'gallery', 'Места', 'Места нет', 'places_none', 'media_total'),\n    (15, 'gallery', 'Места', 'Неприменимо', 'places_inapplicable', 'media_total'),\n    (16, 'gallery', 'Места', 'Неизвестны', 'places_unknown', 'media_total'),\n    (17, 'gallery', 'Места', 'Ожидают разметки', 'places_pending', 'media_total'),\n    (18, 'gallery', 'Поиск лиц', 'Не обработано', 'scan_unprocessed', 'media_total'),\n    (19, 'gallery', 'Поиск лиц', 'Пустой результат без проверки', 'scan_unverified_empty', 'media_total'),\n    (20, 'gallery', 'Поиск лиц', 'Пустой результат подтверждён', 'scan_verified_empty', 'media_total'),\n    (21, 'gallery', 'Поиск лиц', 'Ошибка обработки', 'scan_failed', 'media_total'),\n    (22, 'gallery', 'Поиск лиц', 'Лица найдены', 'scan_with_faces', 'media_total'),\n    (23, 'gallery', 'Поиск лиц', 'Предложено «Людей нет»', 'people_suggested_none', NULL),\n    (24, 'gallery', 'Группы лиц', 'Видимые', 'groups_visible', NULL),\n    (25, 'gallery', 'Группы лиц', 'Без имени', 'groups_anonymous', NULL),\n    (26, 'gallery', 'Группы лиц', 'Нужно уточнить', 'groups_unresolved', NULL),\n    (27, 'gallery', 'Группы лиц', 'Подтверждённые', 'groups_confirmed', NULL),\n    (28, 'gallery', 'Группы лиц', 'Скрытые', 'groups_hidden', NULL),\n    (29, 'gallery', 'Альбомы и предложения', 'Сохранённые операции назначения альбомов', 'album_assignment_receipts', NULL),\n    (30, 'gallery', 'Альбомы и предложения', 'Сохранённые отклонения предложений', 'offer_dismiss_receipts', NULL),\n    (31, 'gallery', 'Альбомы и предложения', 'Сохранённые восстановления предложений', 'offer_restore_receipts', NULL),\n    (32, 'notes', 'Дневник Notes (Markdown)', 'Прошедших дней с заметкой в индексе', 'days_total', NULL),\n    (33, 'notes', 'Дневник Notes (Markdown)', 'С решением по людям', 'days_people_decided', 'days_total'),\n    (34, 'notes', 'Дневник Notes (Markdown)', 'С решением по местам', 'days_places_decided', 'days_total'),\n    (35, 'notes', 'Дневник Notes (Markdown)', 'С обоими решениями', 'days_both_decided', 'days_total')\n)\nSELECT snapshots.sampled_at AS \"time\",\n       definitions.section || ' · ' || definitions.label AS metric,\n       round(\n           100 * (snapshots.metrics ->> definitions.key)::numeric\n               / nullif((snapshots.metrics ->> definitions.denominator)::numeric, 0), 1\n       )::double precision AS value\nFROM annotation_progress.snapshots\nJOIN definitions USING (source)\nWHERE $__timeFilter(snapshots.sampled_at)\n  AND definitions.key IN ('people_assigned', 'places_selected', 'days_both_decided')\n  AND snapshots.metrics ? definitions.key\nORDER BY snapshots.sampled_at, definitions.position;"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 10
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          },
+          "unit": "percent",
+          "max": 100,
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Количество по снимкам",
+      "description": "Показатели архива, лиц и дневника на момент сбора. История начинается с первого сохранённого снимка.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-annotation-progress"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notes-annotation-progress"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "WITH definitions(position, source, section, label, key, denominator) AS (\n    VALUES\n    ( 1, 'gallery', 'Архив', 'Фото и видео', 'media_total', NULL),\n    ( 2, 'gallery', 'Люди', 'Назначены', 'people_assigned', 'media_total'),\n    ( 3, 'gallery', 'Люди', 'Один человек', 'people_assigned_one', 'media_total'),\n    ( 4, 'gallery', 'Люди', 'Несколько людей', 'people_assigned_many', 'media_total'),\n    ( 5, 'gallery', 'Люди', 'Назначения нужно уточнить', 'people_assigned_unresolved', 'media_total'),\n    ( 6, 'gallery', 'Люди', 'Ожидают разметки', 'people_pending', 'media_total'),\n    ( 7, 'gallery', 'Люди', 'Людей нет', 'people_none', 'media_total'),\n    ( 8, 'gallery', 'Люди', 'Неизвестны', 'people_unknown', 'media_total'),\n    ( 9, 'gallery', 'Люди', 'Неприменимо', 'people_inapplicable', 'media_total'),\n    (10, 'gallery', 'Люди', 'Отложены', 'people_skipped', 'media_total'),\n    (11, 'gallery', 'Люди', 'Конфликт', 'people_conflict', 'media_total'),\n    (12, 'gallery', 'Люди', 'Уникальные именованные люди', 'people_named_unique', NULL),\n    (13, 'gallery', 'Места', 'Выбраны', 'places_selected', 'media_total'),\n    (14, 'gallery', 'Места', 'Места нет', 'places_none', 'media_total'),\n    (15, 'gallery', 'Места', 'Неприменимо', 'places_inapplicable', 'media_total'),\n    (16, 'gallery', 'Места', 'Неизвестны', 'places_unknown', 'media_total'),\n    (17, 'gallery', 'Места', 'Ожидают разметки', 'places_pending', 'media_total'),\n    (18, 'gallery', 'Поиск лиц', 'Не обработано', 'scan_unprocessed', 'media_total'),\n    (19, 'gallery', 'Поиск лиц', 'Пустой результат без проверки', 'scan_unverified_empty', 'media_total'),\n    (20, 'gallery', 'Поиск лиц', 'Пустой результат подтверждён', 'scan_verified_empty', 'media_total'),\n    (21, 'gallery', 'Поиск лиц', 'Ошибка обработки', 'scan_failed', 'media_total'),\n    (22, 'gallery', 'Поиск лиц', 'Лица найдены', 'scan_with_faces', 'media_total'),\n    (23, 'gallery', 'Поиск лиц', 'Предложено «Людей нет»', 'people_suggested_none', NULL),\n    (24, 'gallery', 'Группы лиц', 'Видимые', 'groups_visible', NULL),\n    (25, 'gallery', 'Группы лиц', 'Без имени', 'groups_anonymous', NULL),\n    (26, 'gallery', 'Группы лиц', 'Нужно уточнить', 'groups_unresolved', NULL),\n    (27, 'gallery', 'Группы лиц', 'Подтверждённые', 'groups_confirmed', NULL),\n    (28, 'gallery', 'Группы лиц', 'Скрытые', 'groups_hidden', NULL),\n    (29, 'gallery', 'Альбомы и предложения', 'Сохранённые операции назначения альбомов', 'album_assignment_receipts', NULL),\n    (30, 'gallery', 'Альбомы и предложения', 'Сохранённые отклонения предложений', 'offer_dismiss_receipts', NULL),\n    (31, 'gallery', 'Альбомы и предложения', 'Сохранённые восстановления предложений', 'offer_restore_receipts', NULL),\n    (32, 'notes', 'Дневник Notes (Markdown)', 'Прошедших дней с заметкой в индексе', 'days_total', NULL),\n    (33, 'notes', 'Дневник Notes (Markdown)', 'С решением по людям', 'days_people_decided', 'days_total'),\n    (34, 'notes', 'Дневник Notes (Markdown)', 'С решением по местам', 'days_places_decided', 'days_total'),\n    (35, 'notes', 'Дневник Notes (Markdown)', 'С обоими решениями', 'days_both_decided', 'days_total')\n)\nSELECT snapshots.sampled_at AS \"time\",\n       definitions.section || ' · ' || definitions.label AS metric,\n       (snapshots.metrics ->> definitions.key)::bigint AS value\nFROM annotation_progress.snapshots\nJOIN definitions USING (source)\nWHERE $__timeFilter(snapshots.sampled_at)\n  AND definitions.key IN (\n      'media_total', 'people_assigned', 'places_selected', 'scan_with_faces',\n      'groups_confirmed', 'days_total', 'days_both_decided'\n  )\n  AND snapshots.metrics ? definitions.key\nORDER BY snapshots.sampled_at, definitions.position;"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 10
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Изменение за день и неделю",
+      "description": "Сравнение с последним доступным снимком за предыдущий московский день или день неделю назад. Разница появляется при наличии обоих снимков.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-annotation-progress"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notes-annotation-progress"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "refId": "A",
+          "rawSql": "WITH definitions(position, source, section, label, key, denominator) AS (\n    VALUES\n    ( 1, 'gallery', 'Архив', 'Фото и видео', 'media_total', NULL),\n    ( 2, 'gallery', 'Люди', 'Назначены', 'people_assigned', 'media_total'),\n    ( 3, 'gallery', 'Люди', 'Один человек', 'people_assigned_one', 'media_total'),\n    ( 4, 'gallery', 'Люди', 'Несколько людей', 'people_assigned_many', 'media_total'),\n    ( 5, 'gallery', 'Люди', 'Назначения нужно уточнить', 'people_assigned_unresolved', 'media_total'),\n    ( 6, 'gallery', 'Люди', 'Ожидают разметки', 'people_pending', 'media_total'),\n    ( 7, 'gallery', 'Люди', 'Людей нет', 'people_none', 'media_total'),\n    ( 8, 'gallery', 'Люди', 'Неизвестны', 'people_unknown', 'media_total'),\n    ( 9, 'gallery', 'Люди', 'Неприменимо', 'people_inapplicable', 'media_total'),\n    (10, 'gallery', 'Люди', 'Отложены', 'people_skipped', 'media_total'),\n    (11, 'gallery', 'Люди', 'Конфликт', 'people_conflict', 'media_total'),\n    (12, 'gallery', 'Люди', 'Уникальные именованные люди', 'people_named_unique', NULL),\n    (13, 'gallery', 'Места', 'Выбраны', 'places_selected', 'media_total'),\n    (14, 'gallery', 'Места', 'Места нет', 'places_none', 'media_total'),\n    (15, 'gallery', 'Места', 'Неприменимо', 'places_inapplicable', 'media_total'),\n    (16, 'gallery', 'Места', 'Неизвестны', 'places_unknown', 'media_total'),\n    (17, 'gallery', 'Места', 'Ожидают разметки', 'places_pending', 'media_total'),\n    (18, 'gallery', 'Поиск лиц', 'Не обработано', 'scan_unprocessed', 'media_total'),\n    (19, 'gallery', 'Поиск лиц', 'Пустой результат без проверки', 'scan_unverified_empty', 'media_total'),\n    (20, 'gallery', 'Поиск лиц', 'Пустой результат подтверждён', 'scan_verified_empty', 'media_total'),\n    (21, 'gallery', 'Поиск лиц', 'Ошибка обработки', 'scan_failed', 'media_total'),\n    (22, 'gallery', 'Поиск лиц', 'Лица найдены', 'scan_with_faces', 'media_total'),\n    (23, 'gallery', 'Поиск лиц', 'Предложено «Людей нет»', 'people_suggested_none', NULL),\n    (24, 'gallery', 'Группы лиц', 'Видимые', 'groups_visible', NULL),\n    (25, 'gallery', 'Группы лиц', 'Без имени', 'groups_anonymous', NULL),\n    (26, 'gallery', 'Группы лиц', 'Нужно уточнить', 'groups_unresolved', NULL),\n    (27, 'gallery', 'Группы лиц', 'Подтверждённые', 'groups_confirmed', NULL),\n    (28, 'gallery', 'Группы лиц', 'Скрытые', 'groups_hidden', NULL),\n    (29, 'gallery', 'Альбомы и предложения', 'Сохранённые операции назначения альбомов', 'album_assignment_receipts', NULL),\n    (30, 'gallery', 'Альбомы и предложения', 'Сохранённые отклонения предложений', 'offer_dismiss_receipts', NULL),\n    (31, 'gallery', 'Альбомы и предложения', 'Сохранённые восстановления предложений', 'offer_restore_receipts', NULL),\n    (32, 'notes', 'Дневник Notes (Markdown)', 'Прошедших дней с заметкой в индексе', 'days_total', NULL),\n    (33, 'notes', 'Дневник Notes (Markdown)', 'С решением по людям', 'days_people_decided', 'days_total'),\n    (34, 'notes', 'Дневник Notes (Markdown)', 'С решением по местам', 'days_places_decided', 'days_total'),\n    (35, 'notes', 'Дневник Notes (Markdown)', 'С обоими решениями', 'days_both_decided', 'days_total')\n),\nlatest AS (\n    SELECT DISTINCT ON (source) source, sampled_at, metrics\n    FROM annotation_progress.snapshots\n    WHERE sampled_at <= $__timeTo()::timestamptz\n    ORDER BY source, sampled_at DESC\n),\nperiods(days, label) AS (\n    VALUES (1, 'День'), (7, 'Неделя')\n),\ncomparisons AS (\n    SELECT definitions.position, definitions.section, definitions.label,\n           periods.days, periods.label AS period,\n           latest.sampled_at AS last_at, baseline.sampled_at AS first_at,\n           (latest.metrics ->> definitions.key)::bigint AS last_count,\n           (baseline.metrics ->> definitions.key)::bigint AS first_count,\n           (latest.metrics ->> definitions.denominator)::bigint AS last_total,\n           (baseline.metrics ->> definitions.denominator)::bigint AS first_total\n    FROM definitions\n    JOIN latest USING (source)\n    CROSS JOIN periods\n    LEFT JOIN LATERAL (\n        SELECT sampled_at, metrics\n        FROM annotation_progress.snapshots\n        WHERE source = latest.source\n          AND sampled_at >= (\n              (latest.sampled_at AT TIME ZONE 'Europe/Moscow')::date - periods.days\n          )::timestamp AT TIME ZONE 'Europe/Moscow'\n          AND sampled_at < (\n              (latest.sampled_at AT TIME ZONE 'Europe/Moscow')::date - periods.days + 1\n          )::timestamp AT TIME ZONE 'Europe/Moscow'\n        ORDER BY sampled_at DESC\n        LIMIT 1\n    ) AS baseline ON true\n    WHERE definitions.key IN (\n        'media_total', 'people_assigned', 'people_pending', 'places_selected',\n        'places_pending', 'scan_with_faces', 'groups_confirmed', 'days_total',\n        'days_people_decided', 'days_places_decided', 'days_both_decided'\n    )\n)\nSELECT period AS \"Период\", section AS \"Раздел\", label AS \"Показатель\",\n       last_count AS \"Количество\", last_total AS \"Всего\",\n       round(100 * last_count::numeric / nullif(last_total, 0), 1) AS \"Доля, %\",\n       last_count - first_count AS \"Δ количества\",\n       round(\n           100 * (last_count::numeric / nullif(last_total, 0)\n                   - first_count::numeric / nullif(first_total, 0)), 1\n       ) AS \"Δ доли, п. п.\",\n       first_at AS \"Базовый снимок\", last_at AS \"Последний снимок\"\nFROM comparisons\nORDER BY days, position;"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 15
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "version": 1,
+  "description": "Галерея и дневник Notes показаны отдельно. Показатели Notes отражают сохранённые Markdown-метаданные в индексируемых дневных заметках за прошедшие дни. Ответы, которые есть только в журнале мобильного приложения, и ежедневные события здесь не представлены."
+}

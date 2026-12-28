@@ -1,0 +1,10 @@
+[Unit]
+Description=Capture Notes and Gallery annotation counts daily
+
+[Timer]
+OnCalendar=*-*-* 04:15:00 Europe/Moscow
+Persistent=true
+Unit=notes-annotation-progress.service
+
+[Install]
+WantedBy=timers.target
