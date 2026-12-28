@@ -34,7 +34,7 @@ func TestKafkaGeoNotifications(t *testing.T) {
 	const owner int64 = 101
 
 	place := &loc.Place{Id: uuid.NewString(), Name: "Парк", Version: 1}
-	rule := &pb.Rule{PlaceId: place.Id, Title: "Прогулка", Transition: "entered", Repeat: "always"}
+	rule := &pb.Rule{PlaceId: place.Id, Title: "Прогулка", Transition: "entered", Repeat: "always", CreateTask: true}
 	require.NoError(t, validateRule(rule))
 	require.NoError(t, store.Create(ctx, owner, rule, uuid.NewString()))
 	_, err = store.Pool.Exec(ctx, "UPDATE geo_rules SET created_at=now()-interval '5 minutes'")
@@ -68,7 +68,7 @@ func TestKafkaGeoNotifications(t *testing.T) {
 	modernDone := make(chan struct{})
 	wg.Go(func() {
 		defer close(modernDone)
-		store.PublishNotifications(modernPublisher, broker, owner, log)
+		store.PublishNotifications(modernPublisher, broker, owner, false, log)
 	})
 	wg.Go(func() { store.ConsumeAPNS(workers, broker, owner, sender, log) })
 	wg.Go(func() { store.ConsumeMobileFeed(workers, broker, owner, log) })
@@ -114,12 +114,63 @@ func TestKafkaGeoNotifications(t *testing.T) {
 	transition.Sequence = 2
 	feed.NextSequence = 2
 	require.NoError(t, store.Apply(ctx, 1, feed, map[string]*loc.Place{place.Id: place}, now))
+	// Simulate a restart while a previous delivery is leased. A live lease
+	// cannot be stolen, and the same row becomes eligible after expiry.
+	leased, err := store.Claim(ctx, owner)
+	require.NoError(t, err)
+	require.NotNil(t, leased)
+	restarted := &Server{Store: store, Owner: owner, KafkaDelivery: true}
+	result, err = restarted.ClaimDelivery(ctx, request)
+	require.NoError(t, err)
+	require.Nil(t, result.GetDelivery())
+	blocked, err := store.Claim(ctx, owner)
+	require.NoError(t, err)
+	require.Nil(t, blocked)
+	_, err = store.Pool.Exec(ctx, "UPDATE geo_deliveries SET lease_until=now()-interval '1 second' WHERE id=$1", leased.Id)
+	require.NoError(t, err)
+
+	// Notes only: even running APNs and Telegram consumers must ignore this
+	// event. The original delivery is acknowledged by the Kafka publisher.
+	server = restarted
+	result, err = server.ClaimDelivery(ctx, request)
+	require.NoError(t, err)
+	require.Nil(t, result.GetDelivery())
+	mobilePublisher, stopMobilePublisher := context.WithCancel(workers)
+	defer stopMobilePublisher()
+	mobileDone := make(chan struct{})
+	wg.Go(func() { defer close(mobileDone); store.PublishNotifications(mobilePublisher, broker, owner, true, log) })
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		out, err := server.ListMobileEvents(ctx, &pb.ListMobileEventsRequest{UserId: owner})
+		require.NoError(c, err)
+		require.Len(c, out.GetEvents(), 2)
+		require.Equal(c, leased.Id, out.GetEvents()[0].Id)
+		var sent bool
+		require.NoError(c, store.Pool.QueryRow(ctx, "SELECT status='sent' FROM geo_deliveries WHERE event_sequence=2").Scan(&sent))
+		require.True(c, sent)
+	}, 15*time.Second, 200*time.Millisecond)
+	stopMobilePublisher()
+	<-mobileDone
+	cursor, err := store.Cursor(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, cursor)
+	var tasks int
+	require.NoError(t, store.Pool.QueryRow(ctx, "SELECT count(*) FROM geo_task_executions WHERE event_sequence=2 AND status='pending'").Scan(&tasks))
+	require.Equal(t, 1, tasks)
+	server.TelegramDelivery = true
+	server.KafkaDelivery = false
+	result, err = server.ClaimDelivery(ctx, request)
+	require.NoError(t, err)
+	require.Nil(t, result.GetDelivery())
+
+	transition.Sequence = 3
+	feed.NextSequence = 3
+	require.NoError(t, store.Apply(ctx, 2, feed, map[string]*loc.Place{place.Id: place}, now))
 	wg.Go(func() { store.PublishMobileFeed(workers, broker, owner, log) })
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		events, err := store.mobileEvents(ctx, owner)
 		require.NoError(c, err)
-		require.Len(c, events, 2)
-		require.Equal(c, moved.Id, events[1].Id)
+		require.Len(c, events, 3)
+		require.Equal(c, moved.Id, events[2].Id)
 	}, 15*time.Second, 200*time.Millisecond)
 
 	// Legacy Telegram still owns its original delivery lease. The Kafka

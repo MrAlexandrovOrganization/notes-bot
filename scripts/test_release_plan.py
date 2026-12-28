@@ -23,6 +23,23 @@ def digest(service, digit):
 
 
 class PlanTests(unittest.TestCase):
+    def test_scoped_notifications_requires_private_go_code_and_verified_base(self):
+        paths = ["cmd/notifications/main.go", "internal/georeminders/kafka.go", "scripts/images.py", ".env.example"]
+        owners = {"cmd/notifications": {"notifications"}, "internal/georeminders": {"notifications"}}
+        self.assertEqual(planner.affected(paths, owners), planner.SERVICES)
+        self.assertEqual(planner.affected(paths, owners, notifications_only=True), {"notifications"})
+        for path in ["compose/compose.yml", "internal/georeminders/schema.go", "internal/georeminders/query.sql"]:
+            self.assertEqual(planner.affected(paths + [path], owners, notifications_only=True), planner.SERVICES)
+        owners["internal/georeminders"].add("web")
+        self.assertEqual(planner.affected(paths, owners, notifications_only=True), planner.SERVICES)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            planner, "Path", return_value=Path(tmp) / "selection.json"
+        ), patch.dict(os.environ, RELEASE_BASE="b" * 40, GITHUB_REPOSITORY="example/project"):
+            for selection in ("notifications", "notifications web", "web", ""):
+                os.environ["RELEASE_SERVICES"] = selection
+                with patch.object(planner, "baseline", side_effect=ValueError), self.assertRaises(ValueError):
+                    planner.prepare(notifications_only=True)
+
     def test_explicit_web_baseline_after_failed_push(self):
         base, failed = "a" * 40, "b" * 40
         tag = f"[web-base={base}]"
@@ -254,6 +271,19 @@ class ReleaseTests(unittest.TestCase):
         )
         images.write(images.STATE / "release.json", self.release)
         images.write(images.STATE / "current.json", self.old)
+
+    def test_only_notifications_may_change(self):
+        selection = dict(self.selection, changed=["notifications"])
+        images.write(images.STATE / "selection.json", dict(selection, head=images.revision()))
+        with patch.object(images, "run", return_value=json.dumps([digest("notifications", "e")])) as run:
+            images.build()
+            images.publish()
+        self.assertEqual([call.args[1] for call in run.call_args_list], ["build", "push", "image"])
+        manifest = json.loads((images.STATE / "release.json").read_text())
+        self.assertEqual(images.selection_for_host(manifest, self.old, False), ["notifications"])
+        self.assertEqual(manifest["images"], dict(self.old["images"], notifications=digest("notifications", "e")))
+        with self.assertRaises(ValueError):
+            images.selection_for_host(dict(manifest, changed=["web", "notifications"]), self.old, False)
 
     def test_mobile_build_and_publish(self):
         with patch.object(

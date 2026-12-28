@@ -28,9 +28,11 @@ type notificationEvent struct {
 // PublishNotifications relays the same rows that were committed with the rule
 // and Location cursor. A crash between publishing and acknowledging can replay
 // the same ID. Each channel uses that ID to deduplicate independently.
-func (s *Store) PublishNotifications(ctx context.Context, brokers string, user int64, log *zap.Logger) {
+// Feed-only events must remain private to the mobile feed even if a Telegram
+// or APNs consumer starts later and reads the topic from its first offset.
+func (s *Store) PublishNotifications(ctx context.Context, brokers string, user int64, feedOnly bool, log *zap.Logger) {
 	runNotificationPublisher(ctx, brokers, log, func(ctx context.Context, writer *kafka.Writer) (bool, error) {
-		return s.publishNotification(ctx, writer, user)
+		return s.publishNotification(ctx, writer, user, feedOnly)
 	})
 }
 
@@ -77,13 +79,13 @@ func runNotificationPublisher(ctx context.Context, brokers string, log *zap.Logg
 	}
 }
 
-func (s *Store) publishNotification(ctx context.Context, writer *kafka.Writer, user int64) (bool, error) {
+func (s *Store) publishNotification(ctx context.Context, writer *kafka.Writer, user int64, feedOnly bool) (bool, error) {
 	delivery, err := s.Claim(ctx, user)
 	if err != nil || delivery == nil {
 		return false, err
 	}
 	event := notificationEvent{
-		ID: delivery.Id, UserID: user, Title: delivery.Title, PlaceName: delivery.PlaceName,
+		ID: delivery.Id, UserID: user, Title: delivery.Title, FeedOnly: feedOnly, PlaceName: delivery.PlaceName,
 		Transition: delivery.Transition, ExpiresAt: delivery.ExpiresAt.AsTime(),
 	}
 	err = writeNotification(ctx, writer, event)

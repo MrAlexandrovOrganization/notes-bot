@@ -27,9 +27,19 @@ def dependencies():
     return owners
 
 
-def affected(paths, owners):
+def affected(paths, owners, *, notifications_only=False):
     selected = set()
     for path in paths:
+        # Explicit notifications releases also validate their activation tooling
+        # and fail closed in prepare if a verified baseline is unavailable.
+        if notifications_only and path in {"scripts/images.py", ".env.example"}:
+            continue
+        if notifications_only and path.startswith(("cmd/notifications/", "internal/georeminders/")):
+            if (not path.endswith(".go") or owners.get(str(Path(path).parent)) != {"notifications"}
+                    or re.search(r"migrat|schema|contract|generated", path, re.I)):
+                return SERVICES
+            selected.add("notifications")
+            continue
         # These two files run only in CI. On their own they do not justify
         # reusing any image (the empty selection still means a full build).
         if path in {"scripts/release_plan.py", "scripts/test_release_plan.py"}:
@@ -67,7 +77,7 @@ def affected(paths, owners):
     return selected or SERVICES
 
 
-def plan(base):
+def plan(base, *, notifications_only=False):
     if not re.fullmatch("[0-9a-f]{40}", base) or base == "0" * 40:
         return SERVICES
     try:
@@ -94,7 +104,7 @@ def plan(base):
         )
         if schema:
             return SERVICES
-        return affected(changed, dependencies())
+        return affected(changed, dependencies(), notifications_only=notifications_only)
     except (OSError, UnicodeError, subprocess.CalledProcessError):
         return SERVICES
 
@@ -181,20 +191,22 @@ def baseline(base, repo):
     return manifest
 
 
-def prepare(web_only=False):
+def prepare(web_only=False, *, notifications_only=False):
     path = Path(".images/selection.json")
     path.unlink(missing_ok=True)
     base = os.environ.get("RELEASE_BASE", "")
     selected = set(os.environ.get("RELEASE_SERVICES", "").split())
+    if notifications_only and selected != {"notifications"}:
+        raise ValueError("Expected a notifications-only release plan")
     if web_only and selected != {"web"}:
         raise ValueError("Expected a web-only release plan")
     if (
         not selected
-        or not selected <= SELECTIVE
+        or (not notifications_only and not selected <= SELECTIVE)
         or not re.fullmatch("[0-9a-f]{40}", base)
     ):
-        if web_only:
-            raise ValueError("Web-only release requires a valid base")
+        if web_only or notifications_only:
+            raise ValueError("Scoped release requires a valid base")
         return
     try:
         repo = os.environ["GITHUB_REPOSITORY"].lower()
@@ -214,8 +226,8 @@ def prepare(web_only=False):
         subprocess.SubprocessError,
         zipfile.BadZipFile,
     ):
-        if web_only:
-            raise ValueError("Web-only release requires a verified baseline")
+        if web_only or notifications_only:
+            raise ValueError("Scoped release requires a verified baseline")
         print("No verified baseline available. Building all services.")
         return
     path.parent.mkdir(exist_ok=True)
@@ -252,9 +264,11 @@ if __name__ == "__main__":
 
     subject = subprocess.check_output(["git", "log", "-1", "--format=%s"], text=True)
     os.environ["RELEASE_BASE"] = release_base(subject, os.environ.get("RELEASE_BASE", ""))
+    notifications_only = "[notifications-only]" in subject
     if sys.argv[1] == "plan":
-        print("services=" + " ".join(sorted(plan(os.environ.get("RELEASE_BASE", "")))))
+        selected = plan(os.environ["RELEASE_BASE"], notifications_only=notifications_only)
+        print("services=" + " ".join(sorted(selected)))
     elif sys.argv[1] == "prepare":
-        prepare(web_only="[web-only]" in subject)
+        prepare(web_only="[web-only]" in subject, notifications_only=notifications_only)
     else:
         raise SystemExit(2)

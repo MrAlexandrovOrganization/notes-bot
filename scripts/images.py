@@ -104,6 +104,11 @@ def revision():
     return run("git", "rev-parse", "HEAD", capture=True).strip()
 
 
+def valid_selection(changed):
+    services = set(changed)
+    return bool(services) and (services <= {"web", "search"} or services == {"notifications"})
+
+
 def build():
     repo = os.environ.get("IMAGE_REPOSITORY", f"local/{ROOT.name}").lower()
     sha = revision()
@@ -124,10 +129,7 @@ def build():
             "base",
         }:
             raise ValueError("Stale or malformed release selection")
-        if not selection["changed"] or not set(selection["changed"]) <= {
-            "web",
-            "search",
-        }:
+        if not valid_selection(selection["changed"]):
             raise ValueError("Invalid services")
         if set(selection["previous"]) != set(definitions):
             raise ValueError("Service graph changed")
@@ -253,7 +255,7 @@ def selection_for_host(manifest, current, worker):
     if "changed" not in manifest:
         return None
     changed = set(manifest["changed"])
-    if not changed or not changed <= {"search", "web"}:
+    if not valid_selection(changed):
         raise ValueError("Invalid selective release")
     prior = manifest["previous"]
     if set(prior) != set(manifest["images"]):

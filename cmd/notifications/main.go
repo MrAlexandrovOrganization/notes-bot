@@ -36,6 +36,14 @@ func init() {
 	logger = applog.New("notes-bot-notifications")
 }
 
+// Without APNs the original Telegram consumer owns the outbox unless
+// explicitly disabled. In that case Kafka owns it for the mobile feed alone.
+func configureGeoDelivery(server *georeminders.Server, push bool) {
+	server.TelegramDelivery = env.Bool("GEO_TELEGRAM_ENABLED", !push)
+	server.KafkaDelivery = push || !server.TelegramDelivery
+	server.PushEnabled = push
+}
+
 func main() {
 	notifications.SetLogger(logger)
 
@@ -107,10 +115,9 @@ func main() {
 		return
 	}
 
-	kafkaGeo := env.Bool("GEO_KAFKA_ENABLED", false)
-	telegramGeo := env.Bool("GEO_TELEGRAM_ENABLED", false)
+	enableAPNS := env.Bool("GEO_KAFKA_ENABLED", false)
 	var apns *georeminders.APNS
-	if kafkaGeo {
+	if enableAPNS {
 		if geoConfig.Address == "" || cfg.KafkaBootstrapServers == "" {
 			logger.Fatal("geofence Kafka delivery requires Location and a Kafka broker")
 		}
@@ -224,14 +231,17 @@ func main() {
 			workflowServer.LocationToken = geoConfig.Token
 		}
 
-		geoServer.KafkaDelivery = kafkaGeo
-		geoServer.TelegramDelivery = telegramGeo
-		geoServer.PushEnabled = apns != nil
+		configureGeoDelivery(geoServer, apns != nil)
+		logger.Info("geofence delivery routes", zap.Bool("mobile_feed", true), zap.Bool("apns", geoServer.PushEnabled), zap.Bool("telegram", geoServer.TelegramDelivery))
 		actionWorkers.Go(func() { geoStore.ConsumeMobileFeed(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, logger) })
-		if kafkaGeo {
-			actionWorkers.Go(func() { geoStore.PublishNotifications(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, logger) })
-			actionWorkers.Go(func() { geoStore.ConsumeAPNS(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, apns, logger) })
-			if telegramGeo {
+		if geoServer.KafkaDelivery {
+			actionWorkers.Go(func() {
+				geoStore.PublishNotifications(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, !geoServer.PushEnabled, logger)
+			})
+			if geoServer.PushEnabled {
+				actionWorkers.Go(func() { geoStore.ConsumeAPNS(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, apns, logger) })
+			}
+			if geoServer.TelegramDelivery {
 				actionWorkers.Go(func() { geoStore.ConsumeTelegram(ctx, cfg.KafkaBootstrapServers, geoConfig.UserID, logger) })
 			}
 		} else {
