@@ -65,6 +65,29 @@ type ConfirmedPhotos struct {
 // Only Gallery can verify scan results and revisions atomically. Preserve
 // the client's request ID and original order across retries.
 func (c *Client) ConfirmNone(ctx context.Context, req ConfirmNone) (ConfirmedPhotos, error) {
+	return c.confirmPhotos(ctx, "people/confirm-none", req, req)
+}
+
+type AssignNoFaces struct {
+	ConfirmNone
+	PersonIDs []string `json:"person_ids"`
+}
+
+func (c *Client) AssignNoFaces(ctx context.Context, req AssignNoFaces) (ConfirmedPhotos, error) {
+	if len(req.PersonIDs) == 0 || len(req.PersonIDs) > 50 {
+		return ConfirmedPhotos{}, ErrInvalid
+	}
+	seen := make(map[string]bool, len(req.PersonIDs))
+	for _, id := range req.PersonIDs {
+		if !validKey(id) || seen[id] {
+			return ConfirmedPhotos{}, ErrInvalid
+		}
+		seen[id] = true
+	}
+	return c.confirmPhotos(ctx, "people/assign-no-faces", req.ConfirmNone, req)
+}
+
+func (c *Client) confirmPhotos(ctx context.Context, path string, req ConfirmNone, payload any) (ConfirmedPhotos, error) {
 	if !validKey(req.RequestID) || len(req.Photos) == 0 || len(req.Photos) > 128 {
 		return ConfirmedPhotos{}, ErrInvalid
 	}
@@ -75,12 +98,12 @@ func (c *Client) ConfirmNone(ctx context.Context, req ConfirmNone) (ConfirmedPho
 		}
 		seen[p.ID] = true
 	}
-	body, err := json.Marshal(req)
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return ConfirmedPhotos{}, ErrInvalid
 	}
 	var reply ConfirmedPhotos
-	if err = c.json(ctx, "people/confirm-none", body, &reply); err != nil {
+	if err = c.json(ctx, path, body, &reply); err != nil {
 		return ConfirmedPhotos{}, err
 	}
 	if reply.Count != len(req.Photos) {

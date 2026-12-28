@@ -111,6 +111,23 @@ func TestGalleryPeopleCoverageMobile(t *testing.T) {
 		require.NoError(t, err)
 		return string(b)
 	}
+	assign := galleryreview.AssignNoFaces{ConfirmNone: input, PersonIDs: []string{uuid.NewString(), uuid.NewString()}}
+	encode := func() string {
+		b, err := json.Marshal(assign)
+		require.NoError(t, err)
+		return string(b)
+	}
+	tagged := exchange{"POST", "assign-no-faces", encode(), 200, `{"count":128}`}
+	check(tagged, 200)
+	check(tagged, 200)
+	tagged.reply = `{"count":127}`
+	check(tagged, 503)
+	tagged.code = 409
+	check(tagged, 409)
+	for _, invalid := range [][]string{nil, {}, {"bad"}, {assign.PersonIDs[0], assign.PersonIDs[0]}, make([]string, 51)} {
+		assign.PersonIDs = invalid
+		check(exchange{method: "POST", path: "assign-no-faces", body: encode()}, 400)
+	}
 	post := exchange{"POST", "confirm-none", marshal(), 200, `{"count":128}`}
 	for _, e := range []exchange{get, post} {
 		res := mobileRequest(router, e.method, base+e.path, "", e.body)
