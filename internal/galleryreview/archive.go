@@ -47,6 +47,8 @@ func (s *AssignmentState) UnmarshalJSON(data []byte) error {
 }
 
 type Assignment struct {
+	HasConfirmedFaces *bool           `json:"has_confirmed_faces,omitempty"`
+	ConfirmedIDs      *[]string       `json:"confirmed_ids,omitempty"`
 	ConfirmedConflict bool            `json:"confirmed_conflict,omitempty"`
 	Revision          string          `json:"revision"`
 	State             AssignmentState `json:"state,omitempty"`
@@ -106,7 +108,19 @@ func (a Action) validAnswer() bool {
 	return validAssignment(values, a.IDs)
 }
 
+// Both fields are absent on older servers. Faces without a linked person
+// still require confirmation, so true with an empty list is meaningful.
+func (a Assignment) validFaceEvidence() bool {
+	if a.HasConfirmedFaces == nil || a.ConfirmedIDs == nil {
+		return a.HasConfirmedFaces == nil && a.ConfirmedIDs == nil
+	}
+	return len(*a.ConfirmedIDs) == 0 || *a.HasConfirmedFaces && distinctPersonIDs(*a.ConfirmedIDs)
+}
+
 func (p Photo) valid() bool {
+	if !p.People.validFaceEvidence() || p.Places.HasConfirmedFaces != nil || p.Places.ConfirmedIDs != nil {
+		return false
+	}
 	if !digest.MatchString(p.ID) || p.Tags == nil {
 		return false
 	}

@@ -3,6 +3,7 @@ package galleryreview
 import (
 	"context"
 	"encoding/json"
+	"slices"
 )
 
 // All counters are required. Missing data must not look like a completed
@@ -74,9 +75,10 @@ type AssignNoFaces struct {
 }
 
 func validPersonIDs(ids []string) bool {
-	if len(ids) == 0 || len(ids) > 50 {
-		return false
-	}
+	return len(ids) > 0 && len(ids) <= 50 && distinctPersonIDs(ids)
+}
+
+func distinctPersonIDs(ids []string) bool {
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		if !validKey(id) || seen[id] {
@@ -120,6 +122,43 @@ func (c *Client) RetagPhotos(ctx context.Context, req RetagPhotos) (ConfirmedPho
 		return ConfirmedPhotos{}, ErrInvalid
 	}
 	return c.confirmPhotos(ctx, "people/retag", req.ConfirmNone, req)
+}
+
+type ClearPhotos struct {
+	ConfirmNone
+	Action    string      `json:"action"`
+	SourceID  RetagSource `json:"source_id,omitempty"`
+	Confirmed *bool       `json:"confirmed"`
+	AddIDs    *[]string   `json:"add_ids,omitempty"`
+	RemoveIDs *[]string   `json:"remove_ids,omitempty"`
+}
+
+func (req ClearPhotos) validAction() bool {
+	switch req.Action {
+	case "none", "remove":
+		if req.AddIDs != nil || req.RemoveIDs != nil {
+			return false
+		}
+		return req.Action == "none" && req.SourceID == "" || validKey(string(req.SourceID))
+	case "update":
+		if req.SourceID != "" || req.AddIDs == nil || req.RemoveIDs == nil {
+			return false
+		}
+		add, remove := *req.AddIDs, *req.RemoveIDs
+		return len(add) <= 50 && len(remove) <= 50 && len(add)+len(remove) > 0 &&
+			distinctPersonIDs(slices.Concat(add, remove))
+	default:
+		return false
+	}
+}
+
+// Only Gallery can verify the face evidence and explicit confirmation under
+// the same lock as the photo revisions. Never infer confirmation here.
+func (c *Client) ClearPhotos(ctx context.Context, req ClearPhotos) (ConfirmedPhotos, error) {
+	if req.Confirmed == nil || !req.validAction() {
+		return ConfirmedPhotos{}, ErrInvalid
+	}
+	return c.confirmPhotos(ctx, "people/clear", req.ConfirmNone, req)
 }
 
 func (c *Client) confirmPhotos(ctx context.Context, path string, req ConfirmNone, payload any) (ConfirmedPhotos, error) {

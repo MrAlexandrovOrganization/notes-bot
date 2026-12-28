@@ -36,15 +36,17 @@ func coverageRouter(t *testing.T, handler http.HandlerFunc) (http.Handler, strin
 	return a.NewMobileRouter(), a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
 }
 
-func TestGalleryPeopleCoverageMobile(t *testing.T) {
-	const base = "/mobile/v1/review/gallery/people/"
-	const counts = `{"total":9,"assigned":2,"pending":3,"none":1,"unknown":1,"inapplicable":1,"skip":1,"memberships":11,"pending_faces":12,"suggested_none":2}`
-	type exchange struct {
-		method, path, body string
-		code               int
-		reply              string
-	}
-	steps := make(chan exchange, 1)
+type coverageExchange struct {
+	method, path, body string
+	code               int
+	reply              string
+}
+
+const galleryPeopleBase = "/mobile/v1/review/gallery/people/"
+
+func galleryPeopleExchanges(t *testing.T) (http.Handler, func(coverageExchange, int)) {
+	t.Helper()
+	steps := make(chan coverageExchange, 1)
 	router, token := coverageRouter(t, func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case e := <-steps:
@@ -61,12 +63,12 @@ func TestGalleryPeopleCoverageMobile(t *testing.T) {
 			w.WriteHeader(500)
 		}
 	})
-	check := func(e exchange, want int) {
+	check := func(e coverageExchange, want int) {
 		t.Helper()
 		if e.code != 0 {
 			steps <- e
 		}
-		res := mobileRequest(router, e.method, base+e.path, token, e.body)
+		res := mobileRequest(router, e.method, galleryPeopleBase+e.path, token, e.body)
 		require.Equal(t, want, res.Code)
 		require.Empty(t, steps)
 		require.Equal(t, "no-store", res.Header().Get("Cache-Control"))
@@ -76,6 +78,119 @@ func TestGalleryPeopleCoverageMobile(t *testing.T) {
 			require.JSONEq(t, fmt.Sprintf(`{"error":%d}`, want), res.Body.String())
 		}
 	}
+	return router, check
+}
+
+func TestGalleryPeopleClearMobile(t *testing.T) {
+	router, check := galleryPeopleExchanges(t)
+	input := galleryreview.ConfirmNone{RequestID: uuid.NewString()}
+	for i := 1; i <= 128; i++ {
+		input.Photos = append(input.Photos, galleryreview.PhotoRevision{ID: fmt.Sprintf("%064x", i), Revision: fmt.Sprintf("%064x", i+1)})
+	}
+	confirmed := false
+	clear := galleryreview.ClearPhotos{ConfirmNone: input, Action: "none", Confirmed: &confirmed}
+	payload := func() string {
+		data, err := json.Marshal(clear)
+		require.NoError(t, err)
+		return string(data)
+	}
+	none := coverageExchange{"POST", "clear", payload(), 200, `{"count":128}`}
+	require.Contains(t, none.body, `"confirmed":false`)
+	require.NotContains(t, none.body, "source_id")
+	require.Equal(t, 401, mobileRequest(router, "POST", galleryPeopleBase+"clear", "", none.body).Code)
+	check(none, 200)
+	check(none, 200)
+	check(coverageExchange{method: "POST", path: "clear?confirmed=true", body: none.body}, 400)
+	invalid := func(body string) { check(coverageExchange{method: "POST", path: "clear", body: body}, 400) }
+	invalid(strings.Repeat(" ", 32<<10) + none.body)
+	for _, change := range [][2]string{
+		{input.RequestID, uuid.Nil.String()},
+		{input.Photos[0].ID, input.Photos[1].ID},
+		{input.Photos[0].Revision, "bad"},
+		{`"revision":`, `"revision":"bad","revision":`},
+		{`"none"`, `"remove"`},
+		{`"none"`, `"delete"`},
+		{`"none"`, `"remove","action":"none"`},
+		{`"confirmed":false`, `"confirmed":false,"confirmed":true`},
+		{`"confirmed":false`, `"confirmed":null`},
+		{`"confirmed":false`, `"confirmed":"true"`},
+		{`,"confirmed":false`, ""},
+		{`"confirmed"`, `"Confirmed"`},
+		{`"action"`, `"extra":1,"action"`},
+	} {
+		invalid(strings.Replace(none.body, change[0], change[1], 1))
+	}
+	clear.Photos = append(input.Photos, galleryreview.PhotoRevision{ID: strings.Repeat("f", 64), Revision: strings.Repeat("e", 64)})
+	invalid(payload())
+	clear.Photos = []galleryreview.PhotoRevision{}
+	invalid(payload())
+	clear.Photos = input.Photos[:1]
+	clear.RequestID, clear.SourceID = uuid.NewString(), galleryreview.RetagSource(uuid.NewString())
+	confirmed = true
+	check(coverageExchange{"POST", "clear", payload(), 200, `{"count":1}`}, 200)
+	clear.Action, clear.RequestID = "remove", uuid.NewString()
+	remove := coverageExchange{"POST", "clear", payload(), 503, "private upstream failure"}
+	for _, bad := range []string{`null`, `""`, `"bad"`, `"` + uuid.Nil.String() + `"`} {
+		invalid(strings.Replace(remove.body, `"`+string(clear.SourceID)+`"`, bad, 1))
+	}
+	check(remove, 503)
+	remove.code, remove.reply = 200, `{"count":1}`
+	check(remove, 200)
+	check(remove, 200)
+	remove.reply = `{"count":0}`
+	check(remove, 503)
+	remove.code, remove.reply = 409, "private revision mismatch"
+	check(remove, 409)
+}
+
+func TestGalleryPeopleUpdateMobile(t *testing.T) {
+	_, check := galleryPeopleExchanges(t)
+	const sample = `{"request_id":"11111111-1111-4111-8111-111111111111","photos":[{"id":"%s","revision":"%s"}],"action":"update","confirmed":true,%s}`
+	payload := func(fields string) string {
+		return fmt.Sprintf(sample, strings.Repeat("a", 64), strings.Repeat("b", 64), fields)
+	}
+	ids := make([]string, 101)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	fields := func(add, remove []string) string {
+		a, err := json.Marshal(add)
+		require.NoError(t, err)
+		r, err := json.Marshal(remove)
+		require.NoError(t, err)
+		return fmt.Sprintf(`"add_ids":%s,"remove_ids":%s`, a, r)
+	}
+	for _, lists := range []string{
+		fields(ids[:50], ids[50:100]), fields(ids[:1], []string{}), fields([]string{}, ids[50:52]),
+	} {
+		body := strings.Replace(payload(lists), "11111111-1111-4111-8111-111111111111", uuid.NewString(), 1)
+		update := coverageExchange{"POST", "clear", body, 200, `{"count":1}`}
+		check(update, 200)
+		check(update, 200)
+	}
+	valid := fields(ids[:1], ids[1:2])
+	check(coverageExchange{"POST", "clear", payload(valid), 409, "private conflict"}, 409)
+	invalid := func(body string) { check(coverageExchange{method: "POST", path: "clear", body: body}, 400) }
+	for _, lists := range []string{
+		fields(nil, ids[:1]), fields(ids[:1], nil), fields([]string{}, []string{}),
+		fields(ids[:51], ids[51:]), fields(ids[:50], ids[50:]),
+		fields(ids[:2], ids[1:3]), fields([]string{ids[1], ids[1]}, []string{}),
+		fields([]string{}, []string{ids[1], ids[1]}), fields([]string{"bad"}, ids[:1]),
+		fields(ids[:1], []string{uuid.Nil.String()}),
+		`"add_ids":["` + ids[0] + `"]`, `"remove_ids":["` + ids[0] + `"]`,
+		valid + `,"source_id":"` + ids[2] + `"`, valid + `,"add_ids":[]`,
+	} {
+		invalid(payload(lists))
+	}
+	invalid(strings.Replace(payload(valid), `"update"`, `"none"`, 1))
+	invalid(strings.Replace(payload(valid), `"update"`, `"remove","source_id":"`+ids[2]+`"`, 1))
+}
+
+func TestGalleryPeopleCoverageMobile(t *testing.T) {
+	type exchange = coverageExchange
+	const base = galleryPeopleBase
+	const counts = `{"total":9,"assigned":2,"pending":3,"none":1,"unknown":1,"inapplicable":1,"skip":1,"memberships":11,"pending_faces":12,"suggested_none":2}`
+	router, check := galleryPeopleExchanges(t)
 	const inbox = `{"total":12,"resolved":3,"hidden":1,"remaining":8,"grouped":2,"extra_faces":1,"suggested_none":1,"scan_pending":1,"scan_failed":1,"unverified_empty":1,"manual":1,"additional":2}`
 	check(exchange{"GET", "inbox", "", 200, inbox}, 200)
 	check(exchange{method: "GET", path: "inbox?x=1"}, 400)

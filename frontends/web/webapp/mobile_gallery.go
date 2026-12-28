@@ -29,6 +29,7 @@ func (a *App) registerGalleryReview(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+path+"people/photo-albums", a.galleryHandler(a.galleryPhotoAlbums))
 	mux.HandleFunc("GET "+path+"people/photo-albums/{person}", a.galleryHandler(a.galleryPhotoAlbums))
 	mux.HandleFunc("GET "+path+"people/coverage", a.galleryHandler(a.galleryPeopleCoverage))
+	mux.HandleFunc("POST "+path+"people/clear", a.galleryHandler(a.galleryClearPhotos))
 	mux.HandleFunc("POST "+path+"people/retag", a.galleryHandler(a.galleryRetagPhotos))
 	mux.HandleFunc("POST "+path+"people/assign-no-faces", a.galleryHandler(a.galleryAssignNoFaces))
 	mux.HandleFunc("POST "+path+"people/confirm-none", a.galleryHandler(a.galleryConfirmNone))

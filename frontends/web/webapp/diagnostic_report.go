@@ -1,10 +1,7 @@
 package webapp
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
-	"io"
 	"regexp"
 	"slices"
 	"time"
@@ -90,37 +87,9 @@ func (d diagnosticDetail) valid(state string) bool {
 		}, *d.BlockedReason))
 }
 
-// encoding/json alone accepts duplicate and case-insensitive keys, and null
-// can silently turn into a zero value. Match every object member exactly once.
-func diagnosticObject(data []byte, fields map[string]any) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	if token, err := d.Token(); err != nil || token != json.Delim('{') {
-		return errDiagnostic
-	}
-	for d.More() {
-		token, err := d.Token()
-		key, ok := token.(string)
-		if err != nil || !ok || fields[key] == nil {
-			return errDiagnostic
-		}
-		var value json.RawMessage
-		if d.Decode(&value) != nil || string(value) == "null" || json.Unmarshal(value, fields[key]) != nil {
-			return errDiagnostic
-		}
-		delete(fields, key)
-	}
-	if token, err := d.Token(); err != nil || token != json.Delim('}') {
-		return errDiagnostic
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return errDiagnostic
-	}
-	return nil
-}
-
 func (e *diagnosticEvent) UnmarshalJSON(data []byte) error {
 	*e = diagnosticEvent{}
-	if diagnosticObject(data, map[string]any{
+	if decodeMobileObject(data, map[string]any{
 		"at": &e.At, "build": &e.Build, "endpoint": &e.Endpoint, "state": &e.State,
 		"operation_id": &e.Operation, "request_id": &e.Request, "status": &e.Status,
 		"duration_ms": &e.Duration, "retry": &e.Retry,
@@ -162,7 +131,7 @@ func (e *diagnosticEvent) UnmarshalJSON(data []byte) error {
 
 func parseDiagnostic(data []byte) (diagnosticReport, error) {
 	var r diagnosticReport
-	if diagnosticObject(data, map[string]any{"version": &r.Version, "incident_id": &r.Incident, "events": &r.Events}) != nil ||
+	if decodeMobileObject(data, map[string]any{"version": &r.Version, "incident_id": &r.Incident, "events": &r.Events}) != nil ||
 		r.Version != 1 || !diagnosticUUID.MatchString(r.Incident) || len(r.Events) < 1 || len(r.Events) > 160 {
 		return diagnosticReport{}, errDiagnostic
 	}

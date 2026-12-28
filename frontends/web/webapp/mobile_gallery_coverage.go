@@ -1,6 +1,7 @@
 package webapp
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"notes-bot/internal/galleryreview"
@@ -77,6 +78,46 @@ func (a *App) galleryRetagPhotos(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	result, err := a.Gallery.RetagPhotos(r.Context(), req)
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}
+
+// Reject duplicate fields, including a second action or confirmation bit,
+// before normalizing the payload for Gallery.
+type galleryClearRequest galleryreview.ClearPhotos
+
+func (req *galleryClearRequest) UnmarshalJSON(data []byte) error {
+	var photos []json.RawMessage
+	if err := decodeMobileObject(data, map[string]any{
+		"request_id": &req.RequestID, "photos": &photos, "action": &req.Action,
+		"source_id": &req.SourceID, "confirmed": &req.Confirmed,
+		"add_ids": &req.AddIDs, "remove_ids": &req.RemoveIDs,
+	}); err != nil {
+		return err
+	}
+	req.Photos = make([]galleryreview.PhotoRevision, len(photos))
+	for i, raw := range photos {
+		p := &req.Photos[i]
+		if err := decodeMobileObject(raw, map[string]any{"id": &p.ID, "revision": &p.Revision}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *App) galleryClearPhotos(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return galleryreview.ErrInvalid
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	var req galleryClearRequest
+	if !mobileDecode(w, r, &req) {
+		return nil
+	}
+	result, err := a.Gallery.ClearPhotos(r.Context(), galleryreview.ClearPhotos(req))
 	if err != nil {
 		return err
 	}

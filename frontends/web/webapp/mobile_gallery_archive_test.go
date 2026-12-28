@@ -35,7 +35,9 @@ func TestGalleryArchiveMobile(t *testing.T) {
 	geo := &webGeoRemindersClient{places: []*loc.Place{{Id: placeID, Name: "Парк", Latitude: 12.34, Longitude: 56.78}}}
 	a.GeoReminders = geo
 	id, revision := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	nobody := galleryreview.Assignment{Revision: revision, State: "none", Values: []string{}, IDs: []string{}}
+	noFaces := false
+	nobody := galleryreview.Assignment{Revision: revision, State: "none", Values: []string{}, IDs: []string{},
+		HasConfirmedFaces: &noFaces, ConfirmedIDs: &[]string{}}
 	photo := galleryreview.Photo{ID: id, Tags: []string{"Фото #1"}, People: nobody, Places: galleryreview.Assignment{Revision: revision, State: "selected", Values: []string{"Парк"}, IDs: []string{placeID}}}
 	secret := strings.Repeat("X", 48)
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

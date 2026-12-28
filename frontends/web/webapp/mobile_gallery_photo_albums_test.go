@@ -62,6 +62,23 @@ func TestGalleryPhotoAlbumsMobile(t *testing.T) {
 	const upstream = endpoint + "?limit=12&offset=0"
 	check(endpoint, upstream, detail, 200, 200)
 	check(endpoint, upstream, both, 200, 200)
+	withEvidence := func(raw, evidence string) string {
+		return strings.Replace(raw, `"people":{`, `"people":{`+evidence+",", 1)
+	}
+	noFaces := withEvidence(photo, `"has_confirmed_faces":false,"confirmed_ids":[]`)
+	check(endpoint, upstream, strings.Replace(detail, photo, noFaces, 1), 200, 200)
+	linked := withEvidence(strings.ReplaceAll(photo, pic, pic2), `"has_confirmed_faces":true,"confirmed_ids":["`+id+`","`+other+`"]`)
+	check(endpoint, upstream, strings.Replace(both, photo+","+strings.ReplaceAll(photo, pic, pic2), noFaces+","+linked, 1), 200, 200)
+	check(endpoint, upstream, withEvidence(detail, `"has_confirmed_faces":true,"confirmed_ids":[]`), 200, 200)
+	for _, bad := range []string{
+		`"confirmed_ids":[]`, `"has_confirmed_faces":false`,
+		`"has_confirmed_faces":true,"confirmed_ids":null`,
+		`"has_confirmed_faces":false,"confirmed_ids":["` + id + `"]`,
+		`"has_confirmed_faces":true,"confirmed_ids":["bad"]`,
+		`"has_confirmed_faces":true,"confirmed_ids":["` + id + `","` + id + `"]`,
+	} {
+		check(endpoint, upstream, withEvidence(detail, bad), 200, 503)
+	}
 	// A manual mark and a face may refer to the same photo.
 	withManual := func(body, ids string) string { return `{"manual_photo_ids":` + ids + "," + body[1:] }
 	check(endpoint, upstream, withManual(detail, `["`+pic+`"]`), 200, 200)

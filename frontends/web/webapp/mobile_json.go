@@ -56,3 +56,33 @@ func validMobileEscapes(data []byte) bool {
 	}
 	return !high
 }
+
+var errMobileObject = errors.New("invalid JSON object")
+
+// encoding/json alone accepts duplicate and case-insensitive keys, and null
+// can silently turn into a zero value. Match every object member exactly once.
+func decodeMobileObject(data []byte, fields map[string]any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	if token, err := d.Token(); err != nil || token != json.Delim('{') {
+		return errMobileObject
+	}
+	for d.More() {
+		token, err := d.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || fields[key] == nil {
+			return errMobileObject
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil || string(value) == "null" || json.Unmarshal(value, fields[key]) != nil {
+			return errMobileObject
+		}
+		delete(fields, key)
+	}
+	if token, err := d.Token(); err != nil || token != json.Delim('}') {
+		return errMobileObject
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return errMobileObject
+	}
+	return nil
+}
