@@ -137,7 +137,7 @@ func (e *diagnosticEvent) UnmarshalJSON(data []byte) error {
 	}
 	switch e.Endpoint {
 	case "detail":
-		if e.diagnosticGeneral != (diagnosticGeneral{}) || !e.diagnosticDetail.valid(e.State) {
+		if e.diagnosticGeneral != (diagnosticGeneral{}) || !e.valid(e.State) {
 			return errDiagnostic
 		}
 		return nil
