@@ -1,0 +1,7 @@
+[Unit]
+Description=Forward the annotation progress PostgreSQL socket to WSL loopback
+After=postgresql.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=6 --exit-idle-time=5min 127.0.0.1:5432
+NoNewPrivileges=yes

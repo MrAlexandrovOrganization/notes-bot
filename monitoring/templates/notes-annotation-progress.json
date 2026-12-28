@@ -1,0 +1,209 @@
+{
+  "uid": "notes-annotation-progress",
+  "title": "Прогресс разметки",
+  "schemaVersion": 41,
+  "tags": [
+    "notes",
+    "разметка"
+  ],
+  "editable": false,
+  "timezone": "Europe/Moscow",
+  "weekStart": "monday",
+  "refresh": "",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Состояние на конец периода",
+      "description": "Сбор выполняется раз в день. Пустая ячейка означает, что показатель или снимок пока отсутствует. Доля считается от указанного размера архива или числа дней. Назначения альбомов охватывают все сохранённые операции. Отклонения и восстановления показывают сохранённые операции с предложениями. Показатели дневника берутся из сохранённых Markdown-метаданных.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-annotation-progress"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notes-annotation-progress"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSqlFile": "current.sql",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 16
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Охват разметки",
+      "description": "Фактически собранные снимки за выбранный период. Люди назначены и места выбраны считаются от архива, дни с обоими решениями считаются от числа индексируемых дневных заметок за прошедшие дни.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-annotation-progress"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notes-annotation-progress"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSqlFile": "history.sql",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 10
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          },
+          "unit": "percent",
+          "max": 100,
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Количество по снимкам",
+      "description": "Показатели архива, лиц и дневника на момент сбора. История начинается с первого сохранённого снимка.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-annotation-progress"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notes-annotation-progress"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSqlFile": "history-counts.sql",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 10
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        },
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom",
+          "displayMode": "list"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "always",
+            "pointSize": 4,
+            "spanNulls": false,
+            "insertNulls": 129600000
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Изменение за день и неделю",
+      "description": "Сравнение с последним доступным снимком за предыдущий московский день или день неделю назад. Разница появляется при наличии обоих снимков.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "notes-annotation-progress"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "notes-annotation-progress"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSqlFile": "change.sql",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 15
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "—"
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "version": 1,
+  "description": "Галерея и дневник Notes показаны отдельно. Показатели Notes отражают сохранённые Markdown-метаданные в индексируемых дневных заметках за прошедшие дни. Ответы, которые есть только в журнале мобильного приложения, и ежедневные события здесь не представлены."
+}

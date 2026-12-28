@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DASHBOARDS = ("location", "location-zones", "location-context", "notes-english", "notes-journal", "notes-health")
+DASHBOARDS = ("location", "location-zones", "location-context", "notes-english", "notes-journal", "notes-health", "notes-annotation-progress")
 
 
 def build(name):
@@ -23,6 +23,8 @@ def build(name):
     fragments = {}
     if name == "notes-health":
         fragments = {f"__{key.upper()}__": sql(f"{key}.sql") for key in ("sleep", "samples", "stream")}
+    if name == "notes-annotation-progress":
+        fragments = {"__METRICS__": sql("metrics.sql")}
     panels_by_id = {panel["id"]: panel for panel in dashboard["panels"]}
     for variable in dashboard.get("templating", {}).get("list", []):
         filename = variable.pop("queryFile", None)
