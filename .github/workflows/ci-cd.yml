@@ -6,9 +6,23 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      self_hosted_only:
+        description: Run trusted main on the WSL runner without hosted compute
+        type: boolean
+        default: false
+      validation_only:
+        description: Check and build locally without registry publication or deployment
+        type: boolean
+        default: false
+      validation_base:
+        description: Optional comparison SHA for a manual validation
+        type: string
+
+run-name: ${{ inputs.validation_only && format('No-publish validation {0}', github.sha) || '' }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.validation_only && '-validation' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -17,9 +31,15 @@ permissions:
 jobs:
   test:
     name: Lint & Test
+    if: inputs.validation_only != true || (github.event.repository.private && github.ref == 'refs/heads/main')
     outputs:
       services: ${{ steps.plan.outputs.services }}
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(github.event.repository.private && github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      (inputs.validation_only || inputs.self_hosted_only || vars.CI_SELF_HOSTED_ONLY == 'true') &&
+      '{"group":"container-builders","labels":["self-hosted","linux","X64","container-build","build-amd64","route-wsl"]}' ||
+      '"ubuntu-24.04"') }}
 
     steps:
       - uses: actions/checkout@v7
@@ -29,21 +49,31 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: ${{ runner.environment == 'github-hosted' }}
           cache-dependency-path: go.sum
 
       # Cache prebuilt dev tools (buf, protoc-gen-*, templ) and buf's own
       # module cache so `make install` and `buf` don't recompile/download
       # from scratch on every run. Include both canonical version sources.
       - name: Cache installed tools
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |
             ~/go/bin
             ~/.cache/buf
-          key: tools-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', 'makefiles/versions.mk') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', 'makefiles/versions.mk') }}
           restore-keys: |
-            tools-${{ runner.os }}-
+            tools-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Validate explicit comparison revision
+        if: inputs.validation_base != ''
+        env:
+          BASE: ${{ inputs.validation_base }}
+        run: |
+          case "$BASE" in *[!0-9a-f]*|'') exit 1 ;; esac
+          test "${#BASE}" -eq 40
+          git merge-base --is-ancestor "$BASE" HEAD
 
       - name: Install tools
         run: make install
@@ -51,7 +81,7 @@ jobs:
       - name: Check generated contracts, formatting, code and tests
         run: make check
         env:
-          PROTO_BREAKING_AGAINST: .git#ref=${{ github.event.pull_request.base.sha || github.event.before }},subdir=proto
+          PROTO_BREAKING_AGAINST: .git#ref=${{ inputs.validation_base || github.event.pull_request.base.sha || github.event.before || 'HEAD^' }},subdir=proto
 
       - name: Install golangci-lint
         run: make install-golangci-lint
@@ -105,13 +135,18 @@ jobs:
       - name: Resolve Linux binary dependencies after generation
         id: plan
         env:
-          RELEASE_BASE: ${{ github.event.before || github.event.pull_request.base.sha }}
+          RELEASE_BASE: ${{ inputs.validation_base || github.event.before || github.event.pull_request.base.sha || 'HEAD^' }}
         run: make -s release-plan >> "$GITHUB_OUTPUT"
 
   images:
     name: Build and publish application images
     needs: [test]
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ fromJSON(github.event.repository.private && github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      (inputs.validation_only || inputs.self_hosted_only || vars.CI_SELF_HOSTED_ONLY == 'true') &&
+      '{"group":"container-builders","labels":["self-hosted","linux","X64","container-build","build-amd64","route-wsl"]}' ||
+      '"ubuntu-24.04"') }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -137,7 +172,7 @@ jobs:
           RELEASE_SELECTIVE: '1'
         run: make image-check image-build image-verify
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -145,10 +180,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the images built above
         id: publish
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: make image-publish
       - name: Save digest manifest
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: image-release
@@ -159,8 +194,13 @@ jobs:
   search_worker:
     name: Deploy search worker to WSL
     needs: images
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.images.outputs.search != 'false' && vars.SEARCH_WORKER_DEPLOY_ENABLED == 'true' && !contains(github.event.head_commit.message, '[resources-only]')
-    runs-on: ubuntu-24.04
+    if: inputs.validation_only != true && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.images.outputs.search != 'false' && vars.SEARCH_WORKER_DEPLOY_ENABLED == 'true' && !contains(github.event.head_commit.message, '[resources-only]')
+    runs-on: >-
+      ${{ fromJSON(github.event.repository.private && github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      (inputs.validation_only || inputs.self_hosted_only || vars.CI_SELF_HOSTED_ONLY == 'true') &&
+      '{"group":"container-builders","labels":["self-hosted","linux","X64","container-build","build-amd64","route-wsl"]}' ||
+      '"ubuntu-24.04"') }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -185,8 +225,13 @@ jobs:
   deploy:
     name: Deploy published digests to VM
     needs: [images, search_worker]
-    if: always() && needs.images.result == 'success' && (needs.search_worker.result == 'success' || needs.search_worker.result == 'skipped') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[resources-only]')
-    runs-on: ubuntu-24.04
+    if: always() && !inputs.validation_only && needs.images.result == 'success' && (needs.search_worker.result == 'success' || needs.search_worker.result == 'skipped') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[resources-only]')
+    runs-on: >-
+      ${{ fromJSON(github.event.repository.private && github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      (inputs.validation_only || inputs.self_hosted_only || vars.CI_SELF_HOSTED_ONLY == 'true') &&
+      '{"group":"container-builders","labels":["self-hosted","linux","X64","container-build","build-amd64","route-wsl"]}' ||
+      '"ubuntu-24.04"') }}
     timeout-minutes: 40
     permissions:
       contents: read
