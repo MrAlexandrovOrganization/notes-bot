@@ -198,6 +198,7 @@ func main() {
 			app.RunPeople(peopleCtx)
 		}()
 		defer func() { stopPeople(); <-peopleDone }()
+		go app.RunPhotoMap(ctx)
 		router = app.NewMobileRouter()
 	} else {
 		app.Finance = finance.New("/var/lib/notes-finance")
@@ -206,7 +207,7 @@ func main() {
 	srv := &http.Server{
 		Addr: cfg.WebListenAddr,
 		Handler: otelhttp.NewHandler(router, "web", otelhttp.WithFilter(func(r *http.Request) bool {
-			return r.URL.Path != webapp.PlaceTilePath && !webapp.IsStashRequest(r)
+			return r.URL.Path != webapp.PlaceTilePath && !webapp.IsStashRequest(r) && !webapp.IsPhotoMapRequest(r)
 		})),
 		ReadHeaderTimeout: 15 * time.Second,
 		ReadTimeout:       readTimeout,
