@@ -55,7 +55,9 @@ func (p Photo) matchesArchiveFilter(filter string) bool {
 	if !inbox {
 		return p.InboxReason == "" && p.PendingAlbumIDs == nil && matchesPeopleFilter(filter, p.People)
 	}
-	if p.PendingAlbumIDs == nil || reason != p.InboxReason && (reason != "outside" || p.InboxReason == "grouped") {
+	matches := reason == p.InboxReason || (reason == "outside" && p.InboxReason != "grouped") ||
+		(reason == "no_faces" && (p.InboxReason == "suggested_none" || p.InboxReason == "unverified_empty"))
+	if p.PendingAlbumIDs == nil || !matches {
 		return false
 	}
 	last := ""

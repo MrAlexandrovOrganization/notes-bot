@@ -160,6 +160,8 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 				p.People.State, p.People.Values, p.People.IDs = "selected", []string{"Existing"}, []string{uuid.NewString()}
 			case "manual":
 				p.People.State = "later"
+			case "no_faces":
+				p.InboxReason = "unverified_empty"
 			case "outside":
 				p.InboxReason = "scan_pending"
 			}
@@ -194,7 +196,7 @@ func TestGalleryPeopleArchiveFiltersMobile(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(galleryreview.ArchivePage{Photos: []galleryreview.Photo{p}, NextCursor: "another"})
 	})
-	for _, filter := range []string{"inbox_grouped", "inbox_extra_faces", "inbox_manual", "inbox_scan_pending", "inbox_scan_failed", "inbox_suggested_none", "inbox_unverified_empty", "inbox_outside", "assigned", "pending", "none", "unknown", "inapplicable", "skip", "suggested_none", "unverified_empty", "scan_failed", "unmarked", "unanswered"} {
+	for _, filter := range []string{"inbox_grouped", "inbox_extra_faces", "inbox_manual", "inbox_scan_pending", "inbox_scan_failed", "inbox_suggested_none", "inbox_unverified_empty", "inbox_no_faces", "inbox_outside", "assigned", "pending", "none", "unknown", "inapplicable", "skip", "suggested_none", "unverified_empty", "scan_failed", "unmarked", "unanswered"} {
 		path := "/mobile/v1/review/gallery/archive?limit=1&cursor=next&people=" + filter
 		res := mobileRequest(router, "GET", path, token, "")
 		require.Equal(t, 200, res.Code, filter)

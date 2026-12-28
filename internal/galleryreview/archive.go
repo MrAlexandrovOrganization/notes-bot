@@ -138,7 +138,7 @@ func (c *Client) Archive(ctx context.Context, cursor, period, tag, people string
 	q := url.Values{"limit": {strconv.Itoa(limit)}, "cursor": {cursor}, "period": {period}, "tag": {tag}}
 	if people != "" {
 		switch people {
-		case "inbox_outside", "inbox_grouped", "inbox_extra_faces", "inbox_suggested_none", "inbox_scan_pending", "inbox_scan_failed", "inbox_unverified_empty", "inbox_manual":
+		case "inbox_outside", "inbox_grouped", "inbox_extra_faces", "inbox_suggested_none", "inbox_scan_pending", "inbox_scan_failed", "inbox_unverified_empty", "inbox_no_faces", "inbox_manual":
 		case "unmarked", "unanswered", "pending", "assigned", "none", "unknown", "inapplicable", "skip", "suggested_none", "unverified_empty", "scan_failed":
 		default:
 			return ArchivePage{}, ErrInvalid
