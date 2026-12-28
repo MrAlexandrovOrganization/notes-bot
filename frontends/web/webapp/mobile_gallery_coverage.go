@@ -65,3 +65,21 @@ func (a *App) galleryAssignNoFaces(w http.ResponseWriter, r *http.Request) error
 	mobileJSON(w, http.StatusOK, result)
 	return nil
 }
+
+func (a *App) galleryRetagPhotos(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return galleryreview.ErrInvalid
+	}
+	// 128 photo revisions and up to 50 Notes UUIDs.
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	var req galleryreview.RetagPhotos
+	if !mobileDecode(w, r, &req) {
+		return nil
+	}
+	result, err := a.Gallery.RetagPhotos(r.Context(), req)
+	if err != nil {
+		return err
+	}
+	mobileJSON(w, http.StatusOK, result)
+	return nil
+}

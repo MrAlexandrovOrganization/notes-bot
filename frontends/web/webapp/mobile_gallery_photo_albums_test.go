@@ -62,8 +62,17 @@ func TestGalleryPhotoAlbumsMobile(t *testing.T) {
 	const upstream = endpoint + "?limit=12&offset=0"
 	check(endpoint, upstream, detail, 200, 200)
 	check(endpoint, upstream, both, 200, 200)
+	// A manual mark and a face may refer to the same photo.
+	withManual := func(body, ids string) string { return `{"manual_photo_ids":` + ids + "," + body[1:] }
+	check(endpoint, upstream, withManual(detail, `["`+pic+`"]`), 200, 200)
+	check(endpoint, upstream, withManual(both, `["`+pic+`","`+pic2+`"]`), 200, 200)
+	for _, ids := range []string{`["` + pic2 + `"]`, `["` + pic + `","` + pic + `"]`, `["bad"]`} {
+		check(endpoint, upstream, withManual(detail, ids), 200, 503)
+	}
 	last := strings.NewReplacer(photo+",", "", `"offset":0`, `"offset":1`).Replace(both)
 	check(endpoint+"?offset=1&limit=1&revision="+rev, endpoint+"?limit=1&offset=1&revision="+rev, last, 200, 200)
+	check(endpoint+"?offset=1&limit=1&revision="+rev, endpoint+"?limit=1&offset=1&revision="+rev, withManual(last, "[]"), 200, 200)
+	check(endpoint+"?offset=1&limit=1&revision="+rev, endpoint+"?limit=1&offset=1&revision="+rev, withManual(last, `["`+pic+`"]`), 200, 503)
 	for _, bad := range []string{strings.Replace(detail, id, other, 1), strings.Replace(detail, cover, face, 1), strings.Replace(both, face+"]", face+","+face+"]", 1), strings.ReplaceAll(both, photo, strings.ReplaceAll(photo, pic, pic2)), strings.Replace(both, face+"]", strings.ReplaceAll(face, pic2, alias)+"]", 1), strings.Replace(detail, rev, pic2, 1)} {
 		check(endpoint, upstream, bad, 200, 503)
 	}

@@ -31,12 +31,14 @@ type PhotoAlbumsPage struct {
 }
 
 type PhotoAlbumPage struct {
-	Album    PhotoAlbum `json:"album"`
-	Photos   []Photo    `json:"photos"`
-	Faces    []Cover    `json:"faces"`
-	Offset   int        `json:"offset"`
-	More     bool       `json:"more"`
-	Revision string     `json:"revision"`
+	// Nil means the older Gallery did not report manual membership.
+	ManualPhotoIDs *[]string  `json:"manual_photo_ids,omitempty"`
+	Album          PhotoAlbum `json:"album"`
+	Photos         []Photo    `json:"photos"`
+	Faces          []Cover    `json:"faces"`
+	Offset         int        `json:"offset"`
+	More           bool       `json:"more"`
+	Revision       string     `json:"revision"`
 }
 
 func (a PhotoAlbum) valid() bool {
@@ -133,6 +135,15 @@ func (p PhotoAlbumPage) valid(id string, q PhotoAlbumQuery) bool {
 			return false
 		}
 		photos[ph.ID] = true
+	}
+	if p.ManualPhotoIDs != nil {
+		manual := map[string]bool{}
+		for _, id := range *p.ManualPhotoIDs {
+			if !photos[id] || manual[id] {
+				return false
+			}
+			manual[id] = true
+		}
 	}
 	for _, face := range p.Faces {
 		if !face.valid() || !photos[face.PhotoID] {

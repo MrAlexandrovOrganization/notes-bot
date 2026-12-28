@@ -117,6 +117,50 @@ func TestGalleryPeopleCoverageMobile(t *testing.T) {
 		require.NoError(t, err)
 		return string(b)
 	}
+	// The mobile route must preserve the order of both arrays on a retry.
+	targets := make([]string, 50)
+	for i := range targets {
+		targets[i] = uuid.NewString()
+	}
+	retag := galleryreview.RetagPhotos{ConfirmNone: input, PersonIDs: targets}
+	encodeRetag := func() string {
+		data, err := json.Marshal(retag)
+		require.NoError(t, err)
+		return string(data)
+	}
+	add := exchange{"POST", "retag", encodeRetag(), 200, `{"count":128}`}
+	require.NotContains(t, add.body, "source_id")
+	check(add, 200)
+	check(add, 200)
+	require.Equal(t, 401, mobileRequest(router, "POST", base+"retag", "", add.body).Code)
+	check(exchange{method: "POST", path: "retag?source_id=bad", body: add.body}, 400)
+	invalidRetag := func(body string) { check(exchange{method: "POST", path: "retag", body: body}, 400) }
+	invalidRetag(strings.Repeat(" ", 32<<10) + add.body)
+	invalidRetag(strings.Replace(add.body, targets[0], targets[1], 1))
+	invalidRetag(strings.Replace(add.body, targets[0], uuid.Nil.String(), 1))
+	invalidRetag(strings.Replace(add.body, input.Photos[0].ID, input.Photos[1].ID, 1))
+	invalidRetag(strings.Replace(add.body, input.Photos[0].Revision, "bad", 1))
+	retag.PersonIDs = append(targets, uuid.NewString())
+	invalidRetag(encodeRetag())
+	retag.SourceID = galleryreview.RetagSource(targets[0])
+	retag.PersonIDs = targets[1:3]
+	invalidRetag(encodeRetag())
+	retag.PersonIDs = targets[:1]
+	invalidRetag(encodeRetag())
+	retag.RequestID = uuid.NewString()
+	retag.PersonIDs = targets[1:2]
+	replace := exchange{"POST", "retag", encodeRetag(), 503, ""}
+	for _, badSource := range []string{`null`, `""`, `"bad"`, `"` + uuid.Nil.String() + `"`, `"` + targets[2] + `","source_id":"` + targets[3] + `"`} {
+		invalidRetag(strings.Replace(replace.body, `"`+targets[0]+`"`, badSource, 1))
+	}
+	check(replace, 503)
+	replace.code, replace.reply = 200, `{"count":128}`
+	check(replace, 200)
+	check(replace, 200)
+	replace.reply = `{"count":127}`
+	check(replace, 503)
+	replace.code, replace.reply = 409, "private conflict"
+	check(replace, 409)
 	tagged := exchange{"POST", "assign-no-faces", encode(), 200, `{"count":128}`}
 	check(tagged, 200)
 	check(tagged, 200)

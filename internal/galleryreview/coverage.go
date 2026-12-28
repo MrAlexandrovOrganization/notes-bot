@@ -73,18 +73,53 @@ type AssignNoFaces struct {
 	PersonIDs []string `json:"person_ids"`
 }
 
-func (c *Client) AssignNoFaces(ctx context.Context, req AssignNoFaces) (ConfirmedPhotos, error) {
-	if len(req.PersonIDs) == 0 || len(req.PersonIDs) > 50 {
-		return ConfirmedPhotos{}, ErrInvalid
+func validPersonIDs(ids []string) bool {
+	if len(ids) == 0 || len(ids) > 50 {
+		return false
 	}
-	seen := make(map[string]bool, len(req.PersonIDs))
-	for _, id := range req.PersonIDs {
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
 		if !validKey(id) || seen[id] {
-			return ConfirmedPhotos{}, ErrInvalid
+			return false
 		}
 		seen[id] = true
 	}
+	return true
+}
+
+func (c *Client) AssignNoFaces(ctx context.Context, req AssignNoFaces) (ConfirmedPhotos, error) {
+	if !validPersonIDs(req.PersonIDs) {
+		return ConfirmedPhotos{}, ErrInvalid
+	}
 	return c.confirmPhotos(ctx, "people/assign-no-faces", req.ConfirmNone, req)
+}
+
+// An omitted source means add. Never turn a malformed replacement into an addition.
+type RetagSource string
+
+func (s *RetagSource) UnmarshalJSON(data []byte) error {
+	var id string
+	if *s != "" || json.Unmarshal(data, &id) != nil || !validKey(id) {
+		return ErrInvalid
+	}
+	*s = RetagSource(id)
+	return nil
+}
+
+type RetagPhotos struct {
+	ConfirmNone
+	SourceID  RetagSource `json:"source_id,omitempty"`
+	PersonIDs []string    `json:"person_ids"`
+}
+
+func (c *Client) RetagPhotos(ctx context.Context, req RetagPhotos) (ConfirmedPhotos, error) {
+	if !validPersonIDs(req.PersonIDs) {
+		return ConfirmedPhotos{}, ErrInvalid
+	}
+	if src := string(req.SourceID); src != "" && (!validKey(src) || len(req.PersonIDs) != 1 || req.PersonIDs[0] == src) {
+		return ConfirmedPhotos{}, ErrInvalid
+	}
+	return c.confirmPhotos(ctx, "people/retag", req.ConfirmNone, req)
 }
 
 func (c *Client) confirmPhotos(ctx context.Context, path string, req ConfirmNone, payload any) (ConfirmedPhotos, error) {
