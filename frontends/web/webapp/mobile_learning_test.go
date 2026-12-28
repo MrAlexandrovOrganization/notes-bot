@@ -76,12 +76,52 @@ func TestLearningAnkiImport(t *testing.T) {
 	var cards []learning.Entry
 	require.NoError(t, json.Unmarshal([]byte(before), &cards))
 	require.Len(t, cards, 4)
-	for _, card := range cards {
-		if card.ID == "notesQC000" {
-			require.Equal(t, "Обновлённое объяснение", card.Back)
-			require.Equal(t, receipt.Progress, card.Progress)
-			return
+	index := func(cards []learning.Entry) map[string]learning.Entry {
+		out := map[string]learning.Entry{}
+		for _, card := range cards {
+			out[card.ID] = card
 		}
+		return out
 	}
-	t.Fatal("missing updated card")
+	original := index(cards)
+	require.Equal(t, "Обновлённое объяснение", original["notesQC000"].Back)
+	require.Equal(t, receipt.Progress, original["notesQC000"].Progress)
+	require.JSONEq(t, `{"total":8,"changed":8}`, upload("mixed"))
+	const reverse = `{"key":"00000000-0000-4000-8000-000000000002","id":"anki 1 notesRev01","grade":"again","revision":0}`
+	reverseReceipt := request("/rate", reverse, 200)
+	require.JSONEq(t, `{"total":8,"changed":0}`, upload("mixed-legacy"))
+	require.JSONEq(t, reverseReceipt, request("/rate", reverse, 200))
+	for _, name := range []string{"image", "audio"} {
+		require.JSONEq(t, `{"total":1,"changed":1}`, upload(name))
+		require.JSONEq(t, `{"total":1,"changed":0}`, upload(name+"-legacy"))
+	}
+	data := request("", "", 200)
+	require.NoError(t, json.Unmarshal([]byte(data), &cards))
+	require.Len(t, cards, 14)
+	stored := index(cards)
+	for id, card := range original {
+		require.Equal(t, card, stored[id])
+	}
+	require.Equal(t, 1, stored["anki 1 notesRev01"].Revision)
+	require.Zero(t, stored["notesRev01"].Revision)
+	for id, mime := range map[string]string{"notesImg01": "image/png", "notesAud01": "audio/wav"} {
+		require.Len(t, stored[id].Media, 1)
+		item := stored[id].Media[0]
+		require.Equal(t, "front", item.Side)
+		require.Equal(t, mime, item.MIME)
+		require.NotEmpty(t, item.Data)
+	}
+	var legacy []struct {
+		ID       string
+		Front    string
+		Back     string
+		Revision int
+	}
+	require.NoError(t, json.Unmarshal([]byte(data), &legacy))
+	for _, c := range legacy {
+		require.NotEmpty(t, c.Front)
+		require.NotEmpty(t, c.Back)
+	}
+	a.Learning = learning.New(pool, time.Now().UnixNano())
+	require.JSONEq(t, "[]", request("", "", 200))
 }

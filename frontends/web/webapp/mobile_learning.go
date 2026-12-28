@@ -46,11 +46,7 @@ func (a *App) mobileLearningImport(w http.ResponseWriter, r *http.Request) {
 		mobileJSON(w, 422, map[string]string{"message": err.Error()})
 		return
 	}
-	cards := make([]learning.Card, len(parsed))
-	for i, c := range parsed {
-		cards[i] = learning.Card{ID: c.ID, Deck: c.Deck, Front: c.Front, Back: c.Back, Source: c.Source, Tags: c.Tags}
-	}
-	changed, err := a.Learning.Import(r.Context(), cards)
+	changed, err := a.Learning.Import(r.Context(), parsed)
 	if errors.Is(err, learning.ErrLimit) {
 		mobileJSON(w, 422, map[string]string{"message": "Библиотека превысит лимит в 10 000 карточек или 8 МиБ."})
 		return
@@ -59,7 +55,7 @@ func (a *App) mobileLearningImport(w http.ResponseWriter, r *http.Request) {
 		mobileError(w, 503)
 		return
 	}
-	mobileJSON(w, 200, map[string]int64{"total": int64(len(cards)), "changed": changed})
+	mobileJSON(w, 200, map[string]int64{"total": int64(len(parsed)), "changed": changed})
 }
 
 func (a *App) mobileLearningRate(w http.ResponseWriter, r *http.Request) {

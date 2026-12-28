@@ -14,14 +14,13 @@ import (
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/util/ioutil"
 	"github.com/ncruces/go-sqlite3/vfs/readervfs"
-	"golang.org/x/net/html"
 	"golang.org/x/text/unicode/norm"
 )
 
 //go:embed sql/*.sql
 var queries embed.FS
 
-func parseCollection(data []byte, modern bool) ([]Card, error) {
+func parseCollection(data []byte, modern bool, media map[string]Attachment) ([]Card, error) {
 	// Each import sees one immutable snapshot through a private VFS handle.
 	// Neither an archive path nor SQL from a card ever reaches the filesystem.
 	name := uuid.NewString()
@@ -61,7 +60,7 @@ func parseCollection(data []byte, modern bool) ([]Card, error) {
 	if err := c.metadata(modern); err != nil {
 		return nil, err
 	}
-	return c.readCards()
+	return c.readCards(media)
 }
 
 type collection struct {
@@ -105,7 +104,7 @@ type note struct {
 	seen         bool
 }
 
-func (c *collection) readCards() ([]Card, error) {
+func (c *collection) readCards(media map[string]Attachment) ([]Card, error) {
 	notes := map[int64]*note{}
 	guids := map[string]bool{}
 	total := 0
@@ -147,7 +146,7 @@ func (c *collection) readCards() ([]Card, error) {
 			return errBasic
 		}
 		for _, part := range parts {
-			if hasMedia(part) {
+			if _, _, err := prepareField(part, "", media); err != nil {
 				return errMedia
 			}
 		}
@@ -164,6 +163,7 @@ func (c *collection) readCards() ([]Card, error) {
 	// A note may supply multiple cards. Bound the rendered output separately
 	// from the source so repeated fields and sibling cards count in full.
 	total = 0
+	mediaBytes := 0
 	seen := map[string]bool{}
 	cards := make([]Card, 0, len(notes))
 	err = c.query("cards", maxCards, func(s *sqlite3.Stmt) error {
@@ -197,6 +197,25 @@ func (c *collection) readCards() ([]Card, error) {
 		seen[card.ID] = true
 		n.seen = true
 		card.Deck = d.Name
+		for _, field := range []struct {
+			side  string
+			value *string
+		}{
+			{"front", &card.Front}, {"back", &card.Back}, {"source", &card.Source},
+		} {
+			value, items, err := prepareField(*field.value, field.side, media)
+			if err != nil {
+				return err
+			}
+			*field.value = value
+			for _, item := range items {
+				mediaBytes += len(item.Data) + len(item.Alt)
+				if mediaBytes > maxMediaBytes {
+					return errSize
+				}
+			}
+			card.Media = append(card.Media, items...)
+		}
 		size := len(card.ID) + len(card.Front) + len(card.Back) + len(card.Source) + n.tagBytes
 		total += size + len(card.Deck)
 		if size > maxCardBytes || total > maxContent {
@@ -253,37 +272,10 @@ func (n *note) render(ord int) (Card, error) {
 	if m.Kind == 0 && arefs&^qrefs == 0 {
 		return Card{}, errBasic
 	}
-	if hasMedia(front) || hasMedia(back) {
-		return Card{}, errMedia
-	}
 	card.Front, card.Back = front, back
 	return card, nil
 }
 
 func validName(s string, limit int) bool {
 	return len(s) <= limit && strings.TrimSpace(s) != "" && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) == -1
-}
-
-// Detect missing media even if the deck was exported without the attachments.
-// This is not a sanitizer. Rendering clients must use their own allowlist.
-func hasMedia(s string) bool {
-	if strings.Contains(strings.ToLower(s), "[sound:") || (strings.Contains(s, "![") && strings.Contains(s, "](")) {
-		return true
-	}
-	if !strings.Contains(s, "<") {
-		return false
-	}
-	tokens := html.NewTokenizer(strings.NewReader(s))
-	for {
-		switch tokens.Next() {
-		case html.ErrorToken:
-			return false
-		case html.StartTagToken, html.SelfClosingTagToken:
-			tag, _ := tokens.TagName()
-			switch string(tag) {
-			case "img", "audio", "video", "object", "iframe", "embed", "svg", "source", "script", "picture":
-				return true
-			}
-		}
-	}
 }

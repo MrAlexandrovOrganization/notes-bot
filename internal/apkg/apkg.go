@@ -4,7 +4,6 @@ package apkg
 import (
 	"archive/zip"
 	"bytes"
-	"encoding/json"
 	"io"
 	"strings"
 
@@ -19,12 +18,13 @@ const (
 )
 
 type Card struct {
-	ID     string   `json:"id"`
-	Deck   string   `json:"deck"`
-	Front  string   `json:"front"`
-	Back   string   `json:"back"`
-	Source string   `json:"source"`
-	Tags   []string `json:"tags"`
+	ID     string       `json:"id"`
+	Deck   string       `json:"deck"`
+	Front  string       `json:"front"`
+	Back   string       `json:"back"`
+	Source string       `json:"source"`
+	Tags   []string     `json:"tags"`
+	Media  []Attachment `json:"media,omitempty"`
 }
 
 // Parse validates the entire deck before returning any cards. Errors are safe
@@ -34,7 +34,7 @@ func Parse(data []byte) ([]Card, error) {
 		return nil, errSize
 	}
 	// Bound allocations in archive/zip before it materializes the directory.
-	if bytes.Count(data, []byte("PK\x01\x02")) > 16 {
+	if bytes.Count(data, []byte("PK\x01\x02")) > maxMediaFiles+5 {
 		return nil, errMedia
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -52,7 +52,9 @@ func Parse(data []byte) ([]Card, error) {
 			if strings.ContainsAny(f.Name, "/\\") {
 				return nil, errArchive
 			}
-			return nil, errMedia
+			if !mediaIndex(f.Name) {
+				return nil, errMedia
+			}
 		}
 		if f.UncompressedSize64 > MaxBytes {
 			return nil, errSize
@@ -79,16 +81,9 @@ func Parse(data []byte) ([]Card, error) {
 		}
 	}
 	modern := version == 3
-	if media := entries["media"]; media != nil {
-		payload, err := readEntry(media, 1024, modern)
-		if err != nil {
-			return nil, errMedia
-		}
-		// Legacy JSON object or modern empty MediaEntries protobuf.
-		var names map[string]string
-		if modern && len(payload) != 0 || !modern && (json.Unmarshal(payload, &names) != nil || names == nil || len(names) > 0) {
-			return nil, errMedia
-		}
+	media, err := readMedia(entries, modern)
+	if err != nil {
+		return nil, err
 	}
 	if entries[name] == nil {
 		return nil, errArchive
@@ -100,7 +95,7 @@ func Parse(data []byte) ([]Card, error) {
 	if !bytes.HasPrefix(db, []byte("SQLite format 3\x00")) {
 		return nil, errArchive
 	}
-	return parseCollection(db, modern)
+	return parseCollection(db, modern, media)
 }
 
 func readEntry(f *zip.File, limit int, compressed bool) ([]byte, error) {

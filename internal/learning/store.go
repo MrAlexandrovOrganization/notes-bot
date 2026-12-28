@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"notes-bot/internal/apkg"
 )
 
 var (
@@ -81,14 +83,8 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	return nil
 }
 
-type Card struct {
-	ID     string   `json:"id"`
-	Deck   string   `json:"deck"`
-	Front  string   `json:"front"`
-	Back   string   `json:"back"`
-	Source string   `json:"source"`
-	Tags   []string `json:"tags"`
-}
+// Keep the JSONB content identical to the validated import and mobile snapshot.
+type Card = apkg.Card
 
 type Progress struct {
 	Revision int   `json:"revision"`
