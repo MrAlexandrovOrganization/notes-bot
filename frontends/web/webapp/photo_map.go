@@ -78,7 +78,7 @@ func (a *App) photoMapLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	expiry := time.Now().Add(30 * time.Minute)
 	http.SetCookie(w, &http.Cookie{Name: mapCookie, Value: a.signSession(mapSessionPrefix+newSessionID(), expiry), Path: photoMapPath, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: expiry})
-	http.Redirect(w, r, photoMapPath, 303)
+	http.Redirect(w, r, photoMapPath, http.StatusSeeOther)
 }
 
 func writeMapText(w http.ResponseWriter, kind string, code int, s string) {
@@ -107,7 +107,7 @@ func (a *App) photoMapView(w http.ResponseWriter, r *http.Request) {
 	case "/logout":
 		a.revokeToken(tok)
 		http.SetCookie(w, &http.Cookie{Name: mapCookie, Path: photoMapPath, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
-		http.Redirect(w, r, photoMapPath, 303)
+		http.Redirect(w, r, photoMapPath, http.StatusSeeOther)
 	case "":
 		writeMapText(w, "text/html", 200, mapHTML)
 	case "/view.js":
