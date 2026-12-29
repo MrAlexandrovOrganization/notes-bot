@@ -57,6 +57,8 @@ class Monthly(unittest.TestCase):
           ('2024-01-04','А','Перевод','uncertain',700,1),
           ('2024-01-04','Б','Зарплата','income',3000,1),
           ('2024-02-02','А','Новая категория','expense',5700,1),
+          ('2024-02-02','А','Подписки · ChatGPT (вероятно)','expense',500,1),
+          ('2024-02-03','А','Подписки · ChatGPT (вероятно)','refund',300,1),
           ('2024-02-02','А','Банк','fee',300,1),
           ('2024-03-02','А','Продукты','refund',3000,1),
           ('2024-04-04','А','Без категории','expense',9900,1),
@@ -93,7 +95,7 @@ class Monthly(unittest.TestCase):
         sql += f"SELECT to_jsonb(t) FROM ({quality}) t;"
         inc, out, clipped, stats = map(json.loads, _postgres(sql).splitlines())
         self.assertEqual(stats["Без детализации"], 1)
-        self.assertAlmostEqual(stats["Доля трат"], 9900 * 100 / 33400)
+        self.assertAlmostEqual(stats["Доля трат"], 9900 * 100 / 33900)
         self.assertEqual(stats["Не разобрано"], 1)
         self.assertEqual(stats["Их оборот"], 7)
         self.assertEqual(inc[0]["Доход без возвратов"], 110)
@@ -101,11 +103,16 @@ class Monthly(unittest.TestCase):
             inc[0]["Зарплата"] + inc[0]["Проценты"] + inc[0][d.monthly.REFUND], 130
         )
         self.assertEqual(inc[0][d.monthly.UNKNOWN], 7)
-        self.assertEqual([x["Чистые расходы"] for x in out], [30, 60, -30, 99, 125])
+        self.assertEqual([x["Чистые расходы"] for x in out], [30, 62, -30, 99, 125])
         self.assertEqual(out[0]["Продукты"], 30)
         self.assertEqual(out[1]["Прочее"], 57)
+        self.assertEqual(out[1]["Подписки"], 2)
+        self.assertAlmostEqual(out[0][d.monthly.AVERAGE], 62 / 3, places=2)
         self.assertEqual(out[1]["Комиссии"], 3)
-        self.assertEqual([x[d.monthly.AVERAGE] for x in out], [20, 20, 20, None, None])
+        self.assertEqual(
+            [x[d.monthly.AVERAGE] for x in out],
+            [out[0][d.monthly.AVERAGE]] * 3 + [None, None],
+        )
         self.assertTrue(all(x[d.monthly.AVERAGE] is None for x in clipped))
         for x in out:
             self.assertEqual(

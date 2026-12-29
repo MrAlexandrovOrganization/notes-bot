@@ -25,6 +25,11 @@ INCOME = [
     ("Авансовые отчёты", "#C27BA0", ("Авансовые отчёты",)),
     ("Премии", "#9E83E8", ("Премия", "Премии")),
     ("Проценты", "#29B99D", ("Проценты", "Проценты · личная доля (оценка)")),
+    (
+        "Подписки",
+        "#3FB8AB",
+        ("Подписки", "Подписки · ChatGPT", "Подписки · ChatGPT (вероятно)"),
+    ),
     ("Подарки", "#E6AE50", ("Подарки полученные",)),
     ("Прочие доходы", "#76BDD2", ()),
 ]
@@ -73,6 +78,11 @@ EXPENSE = [
             "Различные товары",
         ),
     ),
+    (
+        "Подписки",
+        "#3FB8AB",
+        ("Подписки", "Подписки · ChatGPT", "Подписки · ChatGPT (вероятно)"),
+    ),
     ("Подарки", "#E07957", ("Подарки близким",)),
     ("Комиссии", "#B59266", ("Комиссии",)),
     ("Без детализации", "#88929F", ("", "Без категории", "Неизвестно", "Прочее")),
@@ -89,7 +99,9 @@ def statement(d, income, filtered, intervals):
     for label, _, names in groups:
         if names:
             literals = ", ".join(f"'{name}'" for name in names)
-            branches.append(f"WHEN category IN ({literals}) THEN '{label}'")
+            branches.append(
+                f"WHEN coalesce(category,'') IN ({literals}) THEN '{label}'"
+            )
     fallback = groups[-1][0]
     amounts = (
         "amount" if income else "CASE WHEN kind='refund' THEN -amount ELSE amount END"
