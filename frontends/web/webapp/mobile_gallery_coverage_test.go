@@ -46,13 +46,22 @@ const galleryPeopleBase = "/mobile/v1/review/gallery/people/"
 
 func galleryPeopleExchanges(t *testing.T) (http.Handler, func(coverageExchange, int)) {
 	t.Helper()
+	router, check := galleryExchanges(t, "people/")
+	return router, func(e coverageExchange, want int) {
+		t.Helper()
+		check(e.path, e.body, e, want)
+	}
+}
+
+func galleryExchanges(t *testing.T, prefix string) (http.Handler, func(string, string, coverageExchange, int)) {
+	t.Helper()
 	steps := make(chan coverageExchange, 1)
 	router, token := coverageRouter(t, func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case e := <-steps:
 			body, err := io.ReadAll(r.Body)
-			if err != nil || r.Method != e.method || r.RequestURI != "/api/notes/people/"+e.path || string(body) != e.body {
-				t.Error("unexpected private request")
+			if err != nil || r.Method != e.method || r.RequestURI != "/api/notes/"+prefix+e.path || string(body) != e.body {
+				t.Errorf("unexpected request %s %s", r.Method, r.RequestURI)
 				w.WriteHeader(500)
 				return
 			}
@@ -63,12 +72,12 @@ func galleryPeopleExchanges(t *testing.T) (http.Handler, func(coverageExchange, 
 			w.WriteHeader(500)
 		}
 	})
-	check := func(e coverageExchange, want int) {
+	check := func(path, body string, e coverageExchange, want int) {
 		t.Helper()
 		if e.code != 0 {
 			steps <- e
 		}
-		res := mobileRequest(router, e.method, galleryPeopleBase+e.path, token, e.body)
+		res := mobileRequest(router, e.method, "/mobile/v1/review/gallery/"+prefix+path, token, body)
 		require.Equal(t, want, res.Code)
 		require.Empty(t, steps)
 		require.Equal(t, "no-store", res.Header().Get("Cache-Control"))

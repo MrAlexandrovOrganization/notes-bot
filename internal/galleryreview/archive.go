@@ -58,6 +58,8 @@ type Assignment struct {
 }
 
 type Photo struct {
+	TopicTags       *[]string  `json:"topic_tags,omitempty"`
+	TagRevision     string     `json:"tag_revision,omitempty"`
 	InboxReason     string     `json:"inbox_reason,omitempty"`
 	PendingAlbumIDs *[]string  `json:"pending_album_ids,omitempty"`
 	ID              string     `json:"id"`
@@ -118,6 +120,12 @@ func (a Assignment) validFaceEvidence() bool {
 }
 
 func (p Photo) valid() bool {
+	// Older Gallery releases omit both fields. An explicit [] is editable.
+	if p.TopicTags != nil || p.TagRevision != "" {
+		if p.TopicTags == nil || !digest.MatchString(p.TagRevision) || !validTopicTags(*p.TopicTags) {
+			return false
+		}
+	}
 	if !p.People.validFaceEvidence() || p.Places.HasConfirmedFaces != nil || p.Places.ConfirmedIDs != nil {
 		return false
 	}

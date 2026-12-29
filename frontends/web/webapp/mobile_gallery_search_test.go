@@ -34,6 +34,12 @@ func TestGallerySearchMobile(t *testing.T) {
 		}
 		reply := galleryreview.SearchPage{Photos: []galleryreview.Photo{photo}}
 		switch q.Query {
+		case "people", "places", "tags":
+			if q.Category != q.Query {
+				t.Error("lost category")
+			}
+			reply.Photos[0].TopicTags = &[]string{}
+			reply.Photos[0].TagRevision = id
 		case "Маяк":
 			if q.Limit != 36 || q.SimilarID != "" {
 				t.Error("wrong defaults")
@@ -85,7 +91,19 @@ func TestGallerySearchMobile(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"unknown":"q"}`, `{"query":"  "}`, `{"query":"q","similar_id":"` + id + `"}`, `{"query":"a\nb"}`, `{"query":"q","limit":61}`, `{"similar_id":"../photos"}`, `{"query":"` + strings.Repeat("ё", 301) + `"}`, `{}{}`} {
 		post(raw, 400)
 	}
+	for _, raw := range []string{
+		`{"query":"x","category":"other"}`, `{"query":"x","category":""}`,
+		`{"query":"x","category":null}`, `{"query":"x","category":"tags","category":"places"}`,
+		`{"similar_id":"` + id + `","category":"people"}`,
+	} {
+		post(raw, 400)
+	}
 	require.Zero(t, calls.Load())
+	for _, category := range []string{"people", "places", "tags"} {
+		body := post(`{"query":"`+category+`","category":"`+category+`"}`, 200)
+		require.Contains(t, body, `"topic_tags":[]`)
+		require.Contains(t, body, `"tag_revision":"`+id+`"`)
+	}
 	result := post(`{"query":" Маяк "}`, 200)
 	require.Contains(t, result, `"semantic_available":false`)
 	require.Contains(t, result, `"state":"later"`)

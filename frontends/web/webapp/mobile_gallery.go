@@ -23,6 +23,8 @@ func (a *App) registerGalleryReview(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+path+"albums/assign", a.albumHandler("assign", a.galleryAssign))
 	mux.HandleFunc("POST "+path+"albums/marks", a.albumHandler("marks", a.galleryMarks))
 	mux.HandleFunc("POST "+path+"albums/move", a.albumHandler("move", a.galleryMove))
+	mux.HandleFunc("GET "+path+"tags", a.galleryHandler(a.galleryTags))
+	mux.HandleFunc("POST "+path+"tags/update", a.galleryHandler(a.galleryUpdateTags))
 	mux.HandleFunc("POST "+path+"search", a.galleryHandler(a.gallerySearch))
 	mux.HandleFunc("GET "+path+"archive", a.galleryHandler(a.galleryArchive))
 	mux.HandleFunc("GET "+path+"people/inbox", a.galleryHandler(a.galleryPeopleInbox))
@@ -143,12 +145,25 @@ func (a *App) galleryAction(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+type gallerySearchRequest galleryreview.SearchRequest
+
+func (req *gallerySearchRequest) UnmarshalJSON(data []byte) error {
+	fields := map[string]any{"query": &req.Query, "similar_id": &req.SimilarID, "limit": &req.Limit, "category": &req.Category}
+	if err := decodeMobileObject(data, fields); err != nil {
+		return err
+	}
+	if fields["category"] == nil && req.Category == "" {
+		return errMobileObject
+	}
+	return nil
+}
+
 func (a *App) gallerySearch(w http.ResponseWriter, r *http.Request) error {
-	var request galleryreview.SearchRequest
+	var request gallerySearchRequest
 	if !mobileDecode(w, r, &request) {
 		return nil
 	}
-	page, err := a.Gallery.Search(r.Context(), request)
+	page, err := a.Gallery.Search(r.Context(), galleryreview.SearchRequest(request))
 	if err != nil {
 		return err
 	}

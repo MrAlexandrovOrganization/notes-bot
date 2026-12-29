@@ -38,7 +38,8 @@ func TestGalleryArchiveMobile(t *testing.T) {
 	noFaces := false
 	nobody := galleryreview.Assignment{Revision: revision, State: "none", Values: []string{}, IDs: []string{},
 		HasConfirmedFaces: &noFaces, ConfirmedIDs: &[]string{}}
-	photo := galleryreview.Photo{ID: id, Tags: []string{"Фото #1"}, People: nobody, Places: galleryreview.Assignment{Revision: revision, State: "selected", Values: []string{"Парк"}, IDs: []string{placeID}}}
+	photo := galleryreview.Photo{ID: id, TopicTags: &[]string{"Тема"}, TagRevision: strings.Repeat("c", 64),
+		Tags: []string{"Фото #1"}, People: nobody, Places: galleryreview.Assignment{Revision: revision, State: "selected", Values: []string{"Парк"}, IDs: []string{placeID}}}
 	secret := strings.Repeat("X", 48)
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "photos.test" || r.Header.Get("Authorization") != "Bearer "+secret || r.Header.Get("Cookie") != "" {

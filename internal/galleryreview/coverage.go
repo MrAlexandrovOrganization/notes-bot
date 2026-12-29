@@ -161,16 +161,23 @@ func (c *Client) ClearPhotos(ctx context.Context, req ClearPhotos) (ConfirmedPho
 	return c.confirmPhotos(ctx, "people/clear", req.ConfirmNone, req)
 }
 
-func (c *Client) confirmPhotos(ctx context.Context, path string, req ConfirmNone, payload any) (ConfirmedPhotos, error) {
-	if !validKey(req.RequestID) || len(req.Photos) == 0 || len(req.Photos) > 128 {
-		return ConfirmedPhotos{}, ErrInvalid
+func photoBatchIDs(requestID string, photos []PhotoRevision) map[string]bool {
+	if !validKey(requestID) || len(photos) == 0 || len(photos) > 128 {
+		return nil
 	}
-	seen := make(map[string]bool, len(req.Photos))
-	for _, p := range req.Photos {
+	seen := make(map[string]bool, len(photos))
+	for _, p := range photos {
 		if !digest.MatchString(p.ID) || !digest.MatchString(p.Revision) || seen[p.ID] {
-			return ConfirmedPhotos{}, ErrInvalid
+			return nil
 		}
 		seen[p.ID] = true
+	}
+	return seen
+}
+
+func (c *Client) confirmPhotos(ctx context.Context, path string, req ConfirmNone, payload any) (ConfirmedPhotos, error) {
+	if photoBatchIDs(req.RequestID, req.Photos) == nil {
+		return ConfirmedPhotos{}, ErrInvalid
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
