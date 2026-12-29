@@ -657,7 +657,7 @@ def _board(org_id, mobile):
         ["На начало", "Изменение", "На конец", "Уплачено процентов"],
         "Дата",
     )
-    bottom = d.monthly.add(d, dash, 13, (26, 27), mobile=mobile)
+    bottom = d.monthly.add(d, dash, 13, (26, 27, 28), mobile=mobile)
     for item in dash["panels"]:
         if item["id"] < 26 and item["gridPos"]["y"] >= 13:
             item["gridPos"]["y"] += bottom - 13
@@ -682,6 +682,7 @@ def _board(org_id, mobile):
             5,
             26,
             27,
+            28,
             22,
             23,
             24,

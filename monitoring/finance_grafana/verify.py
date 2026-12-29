@@ -139,8 +139,8 @@ def verify_monthly(uid):
         FROM finance.flows WHERE {dashboard.PERIOD} AND kind <> 'own' GROUP BY 1
       ), check_months AS (
         SELECT i.time, e."{groups.AVERAGE}" AS actual,
-          round(avg(e."Чистые расходы") FILTER (WHERE e."Неполные данные" IS NULL) OVER (),2) AS mean,
-          e."Неполные данные" IS NULL AS complete,
+          round(avg(e."Чистые расходы") FILTER (WHERE e."Неполный период" IS NULL) OVER (),2) AS mean,
+          e."Неполный период" IS NULL AS complete,
           i.time IS NOT NULL AND e.time IS NOT NULL
           AND ({income_sum})=i."Доход без возвратов"
           AND ({expense_sum})=e."Чистые расходы"

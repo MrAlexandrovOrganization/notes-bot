@@ -22,6 +22,7 @@ def coverage():
 # First match wins. Only these static labels are interpolated as SQL.
 INCOME = [
     ("Зарплата", "#488CE7", ("Зарплата",)),
+    ("Авансовые отчёты", "#C27BA0", ("Авансовые отчёты",)),
     ("Премии", "#9E83E8", ("Премия", "Премии")),
     ("Проценты", "#29B99D", ("Проценты", "Проценты · личная доля (оценка)")),
     ("Подарки", "#E6AE50", ("Подарки полученные",)),
@@ -74,7 +75,7 @@ EXPENSE = [
     ),
     ("Подарки", "#E07957", ("Подарки близким",)),
     ("Комиссии", "#B59266", ("Комиссии",)),
-    ("Без категории", "#88929F", ("", "Без категории", "Неизвестно")),
+    ("Без детализации", "#88929F", ("", "Без категории", "Неизвестно", "Прочее")),
     ("Прочее", "#6F9C98", ()),
 ]
 REFUND = "Возврат, не доход"
@@ -132,7 +133,7 @@ def statement(d, income, filtered, intervals):
       SELECT date_trunc('month',day)::date AS month,
         CASE WHEN kind='fee' THEN 'Комиссии'
              WHEN kind='refund' AND category IN ('Возврат','Возвраты','Покрытие общих расходов','Компенсация общих расходов')
-               THEN 'Без категории'
+               THEN 'Без детализации'
              {" ".join(branches)} ELSE '{fallback}' END AS bucket,
         CASE WHEN kind IN ({kinds}) THEN {amounts} ELSE 0 END AS net,
         CASE WHEN kind='refund' THEN amount ELSE 0 END AS refund,
@@ -148,7 +149,7 @@ def statement(d, income, filtered, intervals):
     )
     SELECT (lo::timestamp + (hi-lo+1)*interval '12 hours') AT TIME ZONE 'Europe/Moscow' AS "time",
            {", ".join(f'"{name}"' for name, _, _ in groups)}{', "' + REFUND + '"' if income else ""},
-           total AS "{total}", CASE WHEN NOT complete THEN total END AS "Неполные данные",
+           total AS "{total}", CASE WHEN NOT complete THEN total END AS "Неполный период",
            unclear AS "{UNKNOWN}"{avg}
     FROM totals ORDER BY m
     """
@@ -166,7 +167,7 @@ def add(d, dash, y, ids, *, filtered=False, mobile=False):
             "Точка показывает доход без возвратов. Серый сегмент сверху показывает возвраты отдельно от дохода."
             if income
             else "Точка показывает расходы с комиссиями за вычетом возвратов. Возврат уменьшает свою категорию в день поступления. "
-            "Возвраты без назначения относятся к «Без категории». Отрицательный сегмент означает превышение возвратов. "
+            "Возвраты без назначения относятся к «Без детализации». Отрицательный сегмент означает превышение возвратов. "
             "Пунктир показывает среднее за целые месяцы выписок в выбранном периоде."
         )
         height = (12 if mobile else 11) + offset * 2
@@ -177,7 +178,8 @@ def add(d, dash, y, ids, *, filtered=False, mobile=False):
             "timeseries",
             statement(d, income, filtered, intervals),
             description
-            + " Оранжевые точки отмечают неполные периоды или неподтверждённое покрытие. "
+            + " Оранжевые точки отмечают границу выбора, текущий месяц или месяц без полного периода выписок. "
+            "Они не зависят от заполнения категорий или сверки переводов. "
             "Оборот на уточнении виден в подсказке и исключён из итогов. Переводы себе исключены.",
             colors=colors,
             defaults={
@@ -210,7 +212,7 @@ def add(d, dash, y, ids, *, filtered=False, mobile=False):
         override = panel["fieldConfig"]["overrides"].append
         for label, color, size in [
             ("Доход без возвратов" if income else "Чистые расходы", "#61D6BD", 5),
-            ("Неполные данные", "#FF9830", 6),
+            ("Неполный период", "#FF9830", 6),
         ]:
             override(
                 d._override(
@@ -249,4 +251,49 @@ def add(d, dash, y, ids, *, filtered=False, mobile=False):
                 )
             )
         y += height
-    return y
+    height = 7 if mobile else 4
+    d._panel(
+        dash,
+        (0, y, 24, height),
+        "Что требует уточнения",
+        "stat",
+        quality(d, filtered),
+        "Слева — число строк расходов без детализации и их доля в сумме расходов до возвратов, включая комиссии. "
+        "Справа — число и оборот неразмеченных операций. Они не входят в доходы и расходы. "
+        "Это отдельные показатели от наличия выписок и сверки остатков.",
+        defaults={"decimals": 0, "color": {"mode": "fixed", "fixedColor": d.ORANGE}},
+        options={
+            "reduceOptions": {"values": False, "calcs": ["last"], "fields": ""},
+            "orientation": "auto",
+            "textMode": "value_and_name",
+            "wideLayout": False,
+            "justifyMode": "center",
+            "colorMode": "value",
+            "graphMode": "none",
+        },
+    )
+    panel = dash["panels"][-1]
+    panel["id"] = ids[2]
+    panel["fieldConfig"]["overrides"].extend(
+        [
+            d._override("Доля трат", unit="percent", decimals=1),
+            d._override("Их оборот", unit=d.RUB, decimals=2),
+        ]
+    )
+    return y + height
+
+
+def quality(d, filtered):
+    return f"""
+      WITH items AS (
+        SELECT n,amount,kind,kind='expense' AND
+          coalesce(category,'') IN ('','Без категории','Неизвестно','Прочее') AS vague
+        FROM finance.flows WHERE {d.PERIOD} {"AND " + d.BANK if filtered else ""}
+      )
+      SELECT coalesce(sum(n) FILTER (WHERE vague),0) AS "Без детализации",
+        100.0 * coalesce(sum(amount) FILTER (WHERE vague),0)
+          / nullif(sum(amount) FILTER (WHERE kind IN ('expense','fee')),0) AS "Доля трат",
+        coalesce(sum(n) FILTER (WHERE kind='uncertain'),0) AS "Не разобрано",
+        coalesce(sum(amount) FILTER (WHERE kind='uncertain'),0)/100.0 AS "Их оборот"
+      FROM items
+    """

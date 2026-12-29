@@ -33,7 +33,7 @@ class Monthly(unittest.TestCase):
                 sql = panel["targets"][0]["rawSql"]
                 self.assertEqual("${bank:sqlstring}" in sql, board["uid"] == d.YEAR)
                 self.assertIn("Уточнить · оборот", sql)
-                self.assertIn("Неполные данные", sql)
+                self.assertIn("Неполный период", sql)
                 self.assertIn("false", sql)
             self.assertIn("Возврат, не доход", bars[0]["targets"][0]["rawSql"])
 
@@ -84,7 +84,18 @@ class Monthly(unittest.TestCase):
                 stmt = stmt.replace("${__" + key + "}", str(stamp))
             stmt = stmt.replace("${bank:sqlstring}", "'А'")
             sql += f"SELECT jsonb_agg(t) FROM ({stmt}) t;"
-        inc, out, clipped = map(json.loads, _postgres(sql).splitlines())
+        quality = (
+            d.monthly.quality(d, True)
+            .replace("${bank:sqlstring}", "'А'")
+            .replace("${__from}", "1704056400000")
+            .replace("${__to}", "1717189199000")
+        )
+        sql += f"SELECT to_jsonb(t) FROM ({quality}) t;"
+        inc, out, clipped, stats = map(json.loads, _postgres(sql).splitlines())
+        self.assertEqual(stats["Без детализации"], 1)
+        self.assertAlmostEqual(stats["Доля трат"], 9900 * 100 / 33400)
+        self.assertEqual(stats["Не разобрано"], 1)
+        self.assertEqual(stats["Их оборот"], 7)
         self.assertEqual(inc[0]["Доход без возвратов"], 110)
         self.assertEqual(
             inc[0]["Зарплата"] + inc[0]["Проценты"] + inc[0][d.monthly.REFUND], 130

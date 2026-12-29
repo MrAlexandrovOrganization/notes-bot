@@ -546,8 +546,8 @@ def _annual(org_id):
     for item in dash["panels"]:
         if item["id"] >= 15:
             item["id"] += 1
-            item["gridPos"]["y"] += 24
-    monthly.add(sys.modules[__name__], dash, 28, (15, 30), filtered=True)
+            item["gridPos"]["y"] += 28
+    monthly.add(sys.modules[__name__], dash, 28, (15, 30, 31), filtered=True)
     dash["panels"].sort(key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
     return dash
 
