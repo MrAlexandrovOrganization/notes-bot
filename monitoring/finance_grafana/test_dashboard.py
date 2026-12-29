@@ -159,6 +159,9 @@ class Dashboards(unittest.TestCase):
                 self.assertIsNone(check["Остаток на экране"])
                 self.assertEqual(check["Расчёт на конец дня"], 120)
                 self.assertEqual(check["Льготный платёж"], 100)
+                assets = get("Остатки по счетам", account="А1")[0]
+                self.assertEqual(assets["В том числе проценты"], 1.25)
+                self.assertEqual(assets["Остаток"], 80000)
                 chart = get("Капитал и доступные")
                 self.assertEqual(len(chart), 4)
                 for day, expected in zip(
@@ -255,6 +258,7 @@ INSERT INTO finance.balances VALUES
 ('2026-01-03','Б','Б1','Кредитка',-100000,90000,10000,'snapshot','2026-01-03'),
 ('2026-01-04','Б','Б1','Кредитка',-400000,NULL,NULL,'estimated','2026-01-03'),
 ('2026-01-04','Б','Б2','Счёт',0,NULL,NULL,'closed',NULL);
+UPDATE finance.balances SET interest=125 WHERE account='А1' AND day='2026-01-04';
 INSERT INTO finance.edges VALUES
 ('2025-12-31','Я','П2','external',90000,1),
 ('2026-01-01','А1','Б1','own',2000000,1),
