@@ -15,8 +15,20 @@ permissions:
   contents: read
 
 jobs:
+  private_web_handoff:
+    # The controller checks for this skipped job alongside the ordinary release jobs.
+    # A handoff needs no GitHub-hosted compute, even when the hosted budget is zero.
+    name: Private Notes web handoff
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: exit 1
+
   test:
     name: Lint & Test
+    if: >-
+      !(github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      contains(github.event.head_commit.message, '[private-web-build]'))
     outputs:
       services: ${{ steps.plan.outputs.services }}
     runs-on: ubuntu-24.04
