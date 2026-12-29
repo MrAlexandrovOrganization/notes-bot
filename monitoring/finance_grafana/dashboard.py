@@ -630,3 +630,21 @@ def build(org_id=1):
     if type(org_id) is not int or org_id < 1:
         raise ValueError("Expected a positive Grafana organization ID")
     return [_annual(org_id), _movements(org_id)]
+
+
+def all_boards(org_id):
+    """Keep both detailed dashboards available alongside the overview."""
+    import overview
+
+    detailed = build(org_id)
+    summaries = overview.build(org_id)
+    for board in detailed:
+        for summary, label in zip(summaries, ["Обзор", "Для телефона"]):
+            board["links"].append(
+                {
+                    **board["links"][0],
+                    "title": label,
+                    "url": f"/d/{summary['uid']}?orgId={org_id}&from=${{__from}}&to=${{__to}}",
+                }
+            )
+    return detailed + summaries

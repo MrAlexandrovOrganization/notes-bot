@@ -1,19 +1,19 @@
 """Private host only. Receive aggregate JSON on stdin, never log query contents."""
 
+import base64
 import csv
 import functools
 import io
+import json
 import os
-from pathlib import Path
 import secrets
+import subprocess
 import sys
+import urllib.error as err
+import urllib.request as u
+from pathlib import Path
 
 import dashboard
-import subprocess
-import json
-import base64
-import urllib.request as u
-import urllib.error as err
 
 
 @functools.lru_cache(maxsize=1)
@@ -68,6 +68,7 @@ TABLES = {
     "edges": "day src dst kind amount n",
     "coverage": "bank account start_day end_day state n",
     "quality": "day state n",
+    "candidates": "alias suggestion n first_day last_day",
     "broker": "as_of currency balance available history_from history_through",
     "status": "as_of entries pairs groups snapshots",
 }
@@ -206,10 +207,22 @@ def configure(org):
     else:
         api(path, model, org, "PUT")
     require(api(path + "/health", org=org)["status"] == "OK", "datasource")
-    for board in dashboard.build(org):
+    install_boards(org)
+
+
+def install_boards(org):
+    for board in dashboard.all_boards(org):
+        current = api("dashboards/uid/" + board["uid"], org=org, expect=(200, 404))
+        if current != 404:
+            require(current["meta"]["folderUid"] == FOLDER, "folder")
+            if all(current["dashboard"].get(k) == v for k, v in board.items()):
+                continue
+            board.update(
+                id=current["dashboard"]["id"], version=current["dashboard"]["version"]
+            )
         api(
             "dashboards/db",
-            dict(dashboard=board, folderUid=FOLDER, overwrite=True),
+            dict(dashboard=board, folderUid=FOLDER, overwrite=False),
             org,
         )
 
@@ -249,5 +262,16 @@ if __name__ == "__main__":
     if setup:
         prepare()
         configure(org)
+    elif sys.argv[1:] == ["boards"]:
+        prepare()
+        install_boards(org)
+    elif not sys.argv[1:]:
+        data = json.load(sys.stdin)
+        sql(transaction(data))
+        for table in TABLES:
+            require(
+                sql(f"SELECT count(*) FROM finance.{table}") == str(len(data[table])),
+                "readback",
+            )
     else:
-        sql(transaction(json.load(sys.stdin)))
+        raise SystemExit("use setup, boards or stdin")

@@ -20,3 +20,8 @@ GRANT CONNECT ON DATABASE postgres TO finance_reader;
 GRANT USAGE ON SCHEMA finance TO finance_reader;
 GRANT SELECT ON finance.balances, finance.flows, finance.edges, finance.quality,
  finance.coverage, finance.broker, finance.status TO finance_reader;
+CREATE TABLE IF NOT EXISTS finance.candidates(
+ alias text NOT NULL, suggestion text NOT NULL, n integer CHECK(n>0),
+ first_day date NOT NULL, last_day date NOT NULL CHECK(last_day>=first_day)
+);
+GRANT SELECT ON finance.candidates TO finance_reader;
