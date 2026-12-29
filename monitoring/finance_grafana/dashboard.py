@@ -1,6 +1,12 @@
 """Private Grafana classic dashboard models over the redacted RUB projection."""
 
+import sys
 from textwrap import dedent
+
+if __package__:
+    from . import monthly
+else:
+    import monthly
 
 DATA = {"type": "grafana-postgresql-datasource", "uid": "notes-finance-ro"}
 YEAR = "notes-finance-year"
@@ -72,15 +78,6 @@ STATUS = """
 """
 PERIOD_FLOWS = f"FROM finance.flows WHERE {PERIOD} AND {BANK}"
 NET = "CASE WHEN kind IN ('income','refund') THEN amount WHEN kind IN ('expense','fee') THEN -amount END"
-MONTHLY = f"""
-    SELECT to_char(day, 'YYYY-MM') AS "Месяц",
-           sum(amount) FILTER (WHERE kind = 'income') / 100.0 AS "Доходы",
-           sum(amount) FILTER (WHERE kind = 'expense') / 100.0 AS "Расходы",
-           sum(amount) FILTER (WHERE kind = 'fee') / 100.0 AS "Комиссии",
-           sum(amount) FILTER (WHERE kind = 'refund') / 100.0 AS "Возвраты"
-    {PERIOD_FLOWS}
-    GROUP BY 1 ORDER BY 1
-"""
 MONTHLY_TABLE = f"""
     SELECT to_char(day, 'YYYY-MM') AS "Месяц",
            sum({NET}) / 100.0 AS "Чистый поток",
@@ -454,26 +451,10 @@ def _annual(org_id):
             color,
             hint,
         )
+    # Keep existing panel links and IDs, inserting the two charts after layout.
     _panel(
         dash,
-        (0, 28, 14, 9),
-        "Внешние операции по месяцам",
-        "barchart",
-        MONTHLY,
-        "Расходы здесь без комиссий и возвратов. Первый и последний месяцы могут быть неполными.",
-        colors={"Доходы": GREEN, "Расходы": RED, "Комиссии": ORANGE, "Возвраты": BLUE},
-        defaults={"unit": RUB, "decimals": 2},
-        options={
-            "orientation": "vertical",
-            "stacking": "none",
-            "xField": "Месяц",
-            "tooltip": {"mode": "multi"},
-            "legend": {"showLegend": True},
-        },
-    )
-    _panel(
-        dash,
-        (14, 28, 10, 9),
+        (0, 28, 24, 9),
         "Поток, переводы и неразмеченные суммы",
         "table",
         MONTHLY_TABLE,
@@ -562,6 +543,12 @@ def _annual(org_id):
         "В рублях. Долг показан положительным числом. Льготный платёж относится к расчётному периоду. Оценки по датам операций показаны отдельно от капитала. Пропуски не заполняются.",
         defaults={"decimals": 2},
     )
+    for item in dash["panels"]:
+        if item["id"] >= 15:
+            item["id"] += 1
+            item["gridPos"]["y"] += 24
+    monthly.add(sys.modules[__name__], dash, 28, (15, 30), filtered=True)
+    dash["panels"].sort(key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
     return dash
 
 

@@ -657,6 +657,11 @@ def _board(org_id, mobile):
         ["На начало", "Изменение", "На конец", "Уплачено процентов"],
         "Дата",
     )
+    bottom = d.monthly.add(d, dash, 13, (26, 27), mobile=mobile)
+    for item in dash["panels"]:
+        if item["id"] < 26 and item["gridPos"]["y"] >= 13:
+            item["gridPos"]["y"] += bottom - 13
+    dash["panels"].sort(key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
     if mobile:
         titles = {
             5: "Капитал · известные счета",
@@ -675,6 +680,8 @@ def _board(org_id, mobile):
         for key in [
             1,
             5,
+            26,
+            27,
             22,
             23,
             24,

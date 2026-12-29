@@ -115,3 +115,52 @@ require(len(set(trend[0])) == len(trend[0]), "duplicate dates")
 require(
     all(sum(v is not None for v in day) <= 1 for day in zip(*trend[1:])), "coverage"
 )
+
+
+def verify_monthly(uid):
+    """Read the installed queries, checking every month against unsplit flows."""
+    board = api("dashboards/uid/" + uid, org=org)["dashboard"]
+    panels = {p["title"]: p for p in board["panels"]}
+    income, expense = [
+        panels[name]["targets"][0]["rawSql"]
+        for name in ("Доходы по месяцам", "Расходы по месяцам")
+    ]
+    groups = dashboard.monthly
+    income_sum = " + ".join(f'i."{name}"' for name, _, _ in groups.INCOME)
+    expense_sum = " + ".join(f'e."{name}"' for name, _, _ in groups.EXPENSE)
+    comparison = f"""
+      WITH i AS ({income}), e AS ({expense}), raw AS (
+        SELECT to_char(day,'YYYY-MM') AS m,
+          sum(CASE WHEN kind='income' THEN amount ELSE 0 END) AS earned,
+          sum(CASE WHEN kind='refund' THEN amount ELSE 0 END) AS refunds,
+          sum(CASE WHEN kind IN ('expense','fee') THEN amount ELSE 0 END) AS spent,
+          sum(CASE WHEN kind='uncertain' THEN amount ELSE 0 END) AS unclear,
+          sum({dashboard.NET}) AS net
+        FROM finance.flows WHERE {dashboard.PERIOD} AND kind <> 'own' GROUP BY 1
+      ), check_months AS (
+        SELECT i.time, e."{groups.AVERAGE}" AS actual,
+          round(avg(e."Чистые расходы") FILTER (WHERE e."Неполные данные" IS NULL) OVER (),2) AS mean,
+          e."Неполные данные" IS NULL AS complete,
+          i.time IS NOT NULL AND e.time IS NOT NULL
+          AND ({income_sum})=i."Доход без возвратов"
+          AND ({expense_sum})=e."Чистые расходы"
+          AND 100*i."Доход без возвратов"=coalesce(earned,0)
+          AND 100*coalesce(i."{groups.REFUND}",0)=coalesce(refunds,0)
+          AND 100*e."Чистые расходы"=coalesce(spent-refunds,0)
+          AND 100*coalesce(e."{groups.UNKNOWN}",0)=coalesce(unclear,0)
+          AND 100*(i."Доход без возвратов"-e."Чистые расходы")=coalesce(net,0) AS ok
+        FROM i FULL JOIN e USING(time)
+        FULL JOIN raw ON raw.m=to_char(i.time AT TIME ZONE 'Europe/Moscow','YYYY-MM')
+      )
+      SELECT count(*) AS months, count(actual) AS complete_months,
+             count(*) FILTER (WHERE ok IS NOT TRUE OR
+               actual IS DISTINCT FROM CASE WHEN complete THEN mean END) AS errors
+      FROM check_months
+    """
+    months, complete, errors = one(comparison)
+    require(errors == [0], "monthly flow reconciliation")
+    print(uid, "months", months[0], "complete", complete[0])
+
+
+for board_id in (dashboard.YEAR, overview.DESKTOP, overview.MOBILE):
+    verify_monthly(board_id)
