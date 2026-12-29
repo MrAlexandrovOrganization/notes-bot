@@ -68,6 +68,7 @@ TABLES = {
     "edges": "day src dst kind amount n",
     "coverage": "bank account start_day end_day state n",
     "quality": "day state n",
+    "deposit_gaps": "contract_day returned_day n",
     "candidates": "alias suggestion n first_day last_day",
     "broker": "as_of currency balance available history_from history_through",
     "status": "as_of entries pairs groups snapshots",
@@ -211,7 +212,10 @@ def configure(org):
 
 
 def install_boards(org):
+    first = sql("SELECT to_char(min(day),'YYYY-MM-DD') FROM finance.balances")
     for board in dashboard.all_boards(org):
+        if first:
+            board["time"]["from"] = first + "T00:00:00+03:00"
         current = api("dashboards/uid/" + board["uid"], org=org, expect=(200, 404))
         if current != 404:
             require(current["meta"]["folderUid"] == FOLDER, "folder")
@@ -268,6 +272,7 @@ if __name__ == "__main__":
     elif not sys.argv[1:]:
         data = json.load(sys.stdin)
         sql(transaction(data))
+        install_boards(org)
         for table in TABLES:
             require(
                 sql(f"SELECT count(*) FROM finance.{table}") == str(len(data[table])),

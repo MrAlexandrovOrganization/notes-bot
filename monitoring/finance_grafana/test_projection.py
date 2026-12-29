@@ -103,13 +103,11 @@ class ProjectionTest(unittest.TestCase):
         result = project(
             [a], rows, checks=[check, {"account": "a", "day": END, "balance": 10_000}]
         )
-        self.assertEqual(len(result["balances"]), 366)
-        self.assertEqual(result["balances"][0]["day"], "2025-12-29")
-        self.assertIsNone(result["balances"][0]["amount"])
+        self.assertEqual(len(result["balances"]), 6)
+        self.assertEqual(result["balances"][0]["day"], "2026-12-24")
         self.assertEqual(
-            [r["coverage"] for r in result["balances"][-7:]],
+            [r["coverage"] for r in result["balances"]],
             [
-                "missing",
                 "verified",
                 "verified",
                 "estimated",
@@ -118,7 +116,7 @@ class ProjectionTest(unittest.TestCase):
                 "snapshot",
             ],
         )
-        self.assertEqual([r["n"] for r in result["coverage"]], [0, 2, 0, 0])
+        self.assertEqual([r["n"] for r in result["coverage"]], [2, 0, 0])
         self.assertEqual(result["balances"][-2]["as_of"], "2026-12-25")
         for key in ["count", "incoming", "outgoing", "balance"]:
             bad = project([a], rows, checks=[dict(check, **{key: check[key] + 1})])
@@ -250,9 +248,199 @@ class ProjectionTest(unittest.TestCase):
         result = project(
             [account("a", start=END - 490)], [entry("x", "a", 10, END - 450)]
         )
-        self.assertEqual(len(result["balances"]), 451)
+        self.assertEqual(len(result["balances"]), 491)
         self.assertEqual(len(result["flows"]), 1)
-        self.assertEqual(result["flows"][0]["day"], result["balances"][0]["day"])
+        self.assertEqual(result["flows"][0]["day"], result["balances"][40]["day"])
+
+    def test_backwards_only_with_complete_statement_and_within_bounds(self):
+        a = account("a", start=END, opening=1100)
+        rows = [
+            entry("old", "a", 900, END - 8),
+            entry("x", "a", 250, END - 5),
+            entry("ignored", "a", 200, END - 4, EXCLUDED),
+            entry("y", "a", -150, END - 3),
+        ]
+        check = {
+            "account": "a",
+            "from": END - 6,
+            "day": END - 2,
+            "balance": 1100,
+            "incoming": 250,
+            "outgoing": 150,
+            "count": 2,
+        }
+        result = project([a], rows, checks=[check])
+        self.assertEqual(
+            [r["amount"] for r in result["balances"]],
+            [None, None, 1000, 1250, 1250, 1100, 1100, None, 1100],
+        )
+        self.assertEqual(
+            [r["coverage"] for r in result["balances"]],
+            ["missing"] * 2 + ["verified"] * 5 + ["missing", "estimated"],
+        )
+        for key in ["count", "incoming", "outgoing"]:
+            for bad in [
+                {k: v for k, v in check.items() if k != key},
+                dict(check, **{key: check[key] + 1}),
+            ]:
+                with self.subTest(key=key):
+                    result = project([a], rows, checks=[bad])
+                    self.assertTrue(
+                        all(r["amount"] is None for r in result["balances"][:-3])
+                    )
+                    self.assertNotIn(
+                        "verified", {r["coverage"] for r in result["balances"]}
+                    )
+
+    def test_conflicting_snapshot_rejects_reconstruction(self):
+        a = account("a", start=None, opening=None)
+        check = {
+            "account": "a",
+            "from": END - 10,
+            "day": END,
+            "balance": 0,
+            "incoming": 0,
+            "outgoing": 1000,
+            "count": 1,
+        }
+        snapshot = {"account": "a", "day": END - 1, "balance": 999}
+        result = project([a], [entry("x", "a", -1000)], checks=[check, snapshot])
+        self.assertEqual(len(result["balances"]), 2)
+        self.assertNotIn("verified", {r["coverage"] for r in result["balances"]})
+
+    def test_closed_deposit_pays_principal_once_and_only_interest_increases_wealth(
+        self,
+    ):
+        card = account("a", start=END - 4)
+        deposit = account(
+            "b",
+            "alfa",
+            kind="Вклад",
+            opening=None,
+            start=None,
+            terms={"historyOnly": True, "closedDay": END - 1},
+        )
+        rows = [
+            entry("yield", "b", 5000, END - 1, "Проценты"),
+            entry("out", "b", -105000, END - 1, TRANSFER),
+            entry("in", "a", 105000, END - 1, TRANSFER),
+        ]
+        check = {
+            "account": "b",
+            "from": END - 3,
+            "day": END - 1,
+            "balance": 0,
+            "incoming": 5000,
+            "outgoing": 105000,
+            "count": 2,
+        }
+        hints = {"in": {"kind": "deposit_return", "flow": "own", "own_hint": True}}
+        result = project(
+            [card, deposit],
+            rows,
+            hints,
+            checks=[check],
+            links=[{"debit": "out", "credit": "in"}],
+        )
+        self.assertEqual(daily(result, "2026-12-25")[1]["coverage"], "missing")
+        self.assertEqual(daily(result, "2026-12-26")[1]["coverage"], "verified")
+        self.assertEqual(
+            [r["amount"] for r in daily(result, "2026-12-27")], [0, 100000]
+        )
+        self.assertEqual(
+            [r["amount"] for r in daily(result, "2026-12-28")], [105000, 0]
+        )
+        self.assertEqual(daily(result)[1]["coverage"], "closed")
+        self.assertEqual(sum(r["amount"] for r in daily(result)) - 100000, 5000)
+        self.assertEqual(
+            {r["kind"]: r["amount"] for r in result["flows"]},
+            {"own": 105000, "income": 5000},
+        )
+        self.assertIn("Между своими счетами", [r["category"] for r in result["flows"]])
+        self.assertEqual(
+            sum(r["amount"] for r in result["edges"] if r["kind"] == "external"), 5000
+        )
+
+    def test_archived_deposit_with_later_zero_opening_and_proof_of_close(self):
+        deposit = account(
+            "deposit",
+            kind="Вклад",
+            opening=0,
+            start=END,
+            terms={"historyOnly": True, "closedDay": END - 2},
+        )
+        check = {
+            "account": "deposit",
+            "from": END - 4,
+            "day": END - 2,
+            "balance": 0,
+            "incoming": 0,
+            "outgoing": 100000,
+            "count": 1,
+        }
+        rows = [entry("out", "deposit", -100000, END - 2, TRANSFER)]
+        result = project([deposit], rows, checks=[check])
+        self.assertEqual(
+            [r["amount"] for r in result["balances"]], [100000, 100000, 0, 0, 0]
+        )
+        self.assertEqual(
+            [r["coverage"] for r in result["balances"]],
+            ["verified"] * 3 + ["closed"] * 2,
+        )
+        self.assertEqual(project([deposit], rows)["balances"], [])
+
+    def test_unmatched_return_and_unknown_deposit_never_imply_income(self):
+        card = account("a", start=END - 2)
+        unknown = account("b", kind="Вклад", opening=None, start=None)
+        technical = account(
+            "c",
+            kind="Вклад",
+            opening=999,
+            start=END - 800,
+            terms={"historyOnly": True, "closedDay": END - 1},
+        )
+        hints = {
+            "x": {"kind": "deposit_return", "flow": "own", "own_hint": True},
+            "y": {"kind": "deposit_return", "flow": "uncertain", "own_hint": True},
+        }
+        result = project(
+            [card, unknown, technical],
+            [entry("x", "a", 100000, END - 1), entry("y", "a", 50)],
+            hints,
+        )
+        self.assertEqual(len(result["balances"]), 6)
+        self.assertEqual([r["amount"] for r in daily(result, "2026-12-27")], [0, None])
+        self.assertEqual(
+            [(r["kind"], r["amount"]) for r in result["flows"]],
+            [("own", 100000), ("uncertain", 50)],
+        )
+        self.assertEqual(result["flows"][0]["category"], "Возврат вклада без выписки")
+        self.assertEqual({r["kind"] for r in result["edges"]}, {"own", "unknown"})
+        self.assertEqual(
+            {r["state"] for r in result["quality"]},
+            {"Свой перевод без пары", "Нужна разметка"},
+        )
+
+    def test_full_statement_can_precede_every_operation(self):
+        a = account("a", start=None, opening=None)
+        check = {
+            "account": "a",
+            "from": END - 750,
+            "day": END,
+            "balance": 2000,
+            "incoming": 0,
+            "outgoing": 0,
+            "count": 0,
+        }
+        result = project([a], [], checks=[check])
+        self.assertEqual(len(result["balances"]), 751)
+        self.assertTrue(
+            all(
+                r["amount"] == 2000 and r["coverage"] == "verified"
+                for r in result["balances"]
+            )
+        )
+        self.assertEqual(result["flows"], [])
 
 
 if __name__ == "__main__":

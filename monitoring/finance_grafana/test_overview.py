@@ -171,6 +171,45 @@ class Overview(unittest.TestCase):
         "requires unprivileged PostgreSQL tools",
     )
     def test_overview_sql(self):
+        def read(query):
+            return f"SELECT jsonb_agg(t) FROM ({render(query)}) t;"
+
+        # A deposit returned without opening history must interrupt even a
+        # constant set of visible accounts. A completely covered transfer must not.
+        sql = (
+            SCHEMA
+            + """
+        INSERT INTO finance.balances
+        SELECT date '2025-12-31'+i,'А','Карта','Счёт',
+          CASE WHEN i<2 THEN 0 ELSE 105000 END,NULL,NULL,'verified',date '2025-12-31'+i
+        FROM generate_series(0,4)i;
+        INSERT INTO finance.deposit_gaps VALUES ('2026-01-01','2026-01-02',1);
+        INSERT INTO finance.flows VALUES ('2026-01-02','А','Возврат вклада без выписки','own',105000,1);
+        """
+            + read(o.CLOSINGS)
+            + read(o.TREND)
+            + read(o.FIXED)
+            + read(o.CHANGE)
+            + """
+        DELETE FROM finance.flows; DELETE FROM finance.deposit_gaps;
+        INSERT INTO finance.balances
+        SELECT date '2025-12-31'+i,'А','Вклад','Вклад',
+          CASE WHEN i<2 THEN 100000 ELSE 0 END,NULL,NULL,'verified',date '2025-12-31'+i
+        FROM generate_series(0,4)i;
+        """
+            + read(o.CLOSINGS)
+            + read(o.CHANGE)
+        )
+        days, trend, fixed, change, complete, full = [
+            json.loads(x) for x in _postgres(sql).splitlines()
+        ]
+        self.assertIsNone(days[2]["За день"])
+        self.assertIsNone(trend[1]["Сверка и снимки"])
+        self.assertEqual(trend[1]["Смена покрытия"], 1050)
+        self.assertIsNone(fixed[1]["Постоянный состав"])
+        self.assertIsNone(change[0]["Изменение"])
+        self.assertEqual(complete[2]["За день"], 50)
+        self.assertEqual(full[0]["Изменение"], 50)
         board = o.build()[0]
         queries = _queries(board)
 
@@ -195,11 +234,11 @@ class Overview(unittest.TestCase):
         self.assertEqual(empty[14][0]["Неполных дней"], 4)
         populated = dict(result[size : 2 * size])
         self.assertEqual(populated[1][0]["По данным"], 12000)
-        self.assertEqual(populated[2][0], {"Изменение": 2000, "Рост": 20})
+        self.assertEqual(populated[2][0], {"Изменение": None, "Рост": None})
         self.assertEqual(populated[3][0], {"Расходы": 40, "Возвраты": 2})
         self.assertEqual(populated[4][0], {"От меня": 98, "Мне": 5})
         self.assertEqual(len(populated[5]), 4)
-        self.assertEqual(populated[5][0]["Сверка и снимки"], 11000)
+        self.assertEqual(populated[5][0]["Смена покрытия"], 11000)
         self.assertIsNone(populated[5][1]["Сверка и снимки"])
         self.assertEqual(populated[5][2]["Частичная сумма"], 12000)
         self.assertEqual(populated[6][0]["Сумма"], 62)
@@ -220,15 +259,15 @@ class Overview(unittest.TestCase):
             },
         )
         self.assertEqual(populated[10][0]["Цель неизвестна"], 1)
-        self.assertEqual(populated[11][0]["Долг"], 1000)
+        self.assertIsNone(populated[11][0]["Долг"])
         self.assertEqual(populated[12][2]["Без остатка"], 1)
         self.assertIsNone(populated[13][0]["За день"])
-        self.assertEqual(populated[13][0]["С начала"], 2000)
+        self.assertIsNone(populated[13][0]["С начала"])
         self.assertEqual(len(populated[17]), 2)
         self.assertEqual(len(populated[18]), 1)
         self.assertEqual(populated[19][0]["Строк"], 100)
         for panel in board["panels"]:
-            if panel["type"] == "table":
+            if panel["type"] == "table" and populated[panel["id"]]:
                 fields = populated[panel["id"]][0].keys()
                 for sort in panel["options"]["sortBy"]:
                     self.assertIn(sort["displayName"], fields)
@@ -237,8 +276,8 @@ class Overview(unittest.TestCase):
         zero, negative, estimate, delta1, partial, delta2 = [
             rows[0] for _, rows in result[2 * size :]
         ]
-        self.assertEqual(zero, {"Изменение": 12000, "Рост": None})
-        self.assertEqual(negative, {"Изменение": 12030, "Рост": None})
+        self.assertEqual(zero, {"Изменение": None, "Рост": None})
+        self.assertEqual(negative, {"Изменение": None, "Рост": None})
         self.assertEqual(estimate["Расчёт"], 12000)
         self.assertEqual(partial["Частично"], 13000)
         self.assertTrue(

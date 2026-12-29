@@ -12,7 +12,8 @@ ds = api("datasources/uid/" + DS, org=org)
 require(ds["user"] == "finance_reader" and ds["url"] == "notes-finance-db:5432", "role")
 require(api("datasources/uid/" + DS, org=1, expect=(404,)) == 404, "tenant")
 end = int(datetime.datetime.now().timestamp() * 1000)
-start = end - 366 * 86400000
+first = api("dashboards/uid/" + overview.DESKTOP, org=org)["dashboard"]["time"]["from"]
+start = int(datetime.datetime.fromisoformat(first).timestamp() * 1000)
 
 
 def query(targets, begin=start):

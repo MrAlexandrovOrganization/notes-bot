@@ -159,8 +159,8 @@ class Dashboards(unittest.TestCase):
                     chart,
                     [
                         {"Сверено": 97000},
-                        {"Частичная сумма": 80000},
-                        {"Со снимками": 79000},
+                        {},
+                        {},
                         {"Оценка": 76000},
                     ],
                 ):
@@ -229,6 +229,7 @@ CREATE TABLE finance.quality(day date, state text, n int);
 CREATE TABLE finance.coverage(bank text, account text, start_day date, end_day date, state text, n int);
 CREATE TABLE finance.broker(as_of date, currency text, balance bigint, available bigint,
  history_from date, history_through date);
+CREATE TABLE finance.deposit_gaps(contract_day date,returned_day date,n int);
 CREATE TABLE finance.status(as_of date, refreshed_at timestamptz, entries int, pairs int, groups int, snapshots int);
 """
 ROWS = """

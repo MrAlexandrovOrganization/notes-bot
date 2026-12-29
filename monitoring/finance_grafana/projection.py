@@ -6,6 +6,7 @@ even if it participates in a transfer excluded from a particular account balance
 """
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -85,6 +86,8 @@ def _classification(row, hint):
         flow = hint.get("flow")
         if flow in {"excluded", "financing"}:
             return flow
+        if flow == "own" and hint.get("kind") in {"deposit_return", "own_documented"}:
+            return "own"
         if hint.get("own_hint") and not hint.get("group"):
             return "uncertain"
         if flow == "uncertain":
@@ -140,100 +143,181 @@ def _groups(links, rows, hints):
             yield batch, False
 
 
-def _positions(account, labels, rows, checks, dates, rates, result):
-    """Use end-of-day deltas and exact interval checks; never backfill a later snapshot."""
+@dataclass
+class _History:
+    daily: dict
+    start: int | None
+    base: int | None
+    snapshots: dict
+    invalid: set
+    intervals: list
+
+    def first_day(self, end):
+        starts = [first for first, _, _ in self.intervals]
+        if self.start is not None:
+            starts.append(self.start)
+        starts.extend(self.snapshots)
+        return min(starts, default=end)
+
+
+def _reconcile(account, rows, checks, end):
+    """Express each balance as cumulative posted movement plus a constant.
+
+    A complete statement independently proves that constant on its own
+    interval only. A later account opening may constrain it, never extend it.
+    """
+    daily = defaultdict(Counter)
+    for row in rows:
+        if row["kind"] != EXCLUDED:
+            change = daily[row["day"]]
+            change["count"] += 1
+            change["incoming"] += max(0, row["amount"])
+            change["outgoing"] += max(0, -row["amount"])
+
+    start, opening = account.get("start"), account.get("opening")
+    if opening is None or start is None or not 0 <= start <= end:
+        start = None
+    boundaries = {c["day"] for c in checks}
+    boundaries.update(c["from"] - 1 for c in checks if c.get("from") is not None)
+    if start is not None:
+        boundaries.add(start - 1)
+    totals, prefix = Counter(), {}
+    for day in sorted(boundaries | daily.keys()):
+        totals.update(daily.get(day, {}))
+        if day in boundaries:
+            prefix[day] = totals.copy()
+
+    def net(day):
+        return prefix[day]["incoming"] - prefix[day]["outgoing"]
+
+    base = opening - net(start - 1) if start is not None else None
+    snapshots, invalid, candidates = {}, set(), []
+    fields = ("incoming", "outgoing", "count")
+    for check in checks:
+        day, first = check["day"], check.get("from")
+        offset = check["balance"] - net(day)
+        if (start is not None and day >= start - 1 and base != offset) or (
+            day in snapshots and snapshots[day] != offset
+        ):
+            invalid.add(day)
+            continue
+        if first is not None:
+            if not 0 <= first <= day or any(
+                check.get(key) is not None
+                and check[key] != prefix[day][key] - prefix[first - 1][key]
+                for key in fields
+            ):
+                invalid.add(day)
+                continue
+            if all(check.get(key) is not None for key in fields):
+                candidates.append((first, day, offset))
+        snapshots[day] = offset
+
+    for day in invalid:
+        snapshots.pop(day, None)
+    if start is None and snapshots:
+        start = min(snapshots)
+        base = snapshots[start]
+
+    # The preceding day's closing balance is the opening of a statement.
+    # Contradictory points or failed turnover checks cannot certify a range.
+    intervals = []
+    for first, day, offset in sorted(candidates):
+        if any(first - 1 <= d <= day for d in invalid):
+            continue
+        if any(
+            first - 1 <= d <= day and other != offset for d, other in snapshots.items()
+        ):
+            continue
+        if intervals and first <= intervals[-1][1] + 1 and offset == intervals[-1][2]:
+            first = intervals[-1][0]
+            day = max(day, intervals[-1][1])
+            intervals.pop()
+        intervals.append((first, day, offset))
+    return _History(daily, start, base, snapshots, invalid, intervals)
+
+
+def _tracked(account, history, end):
+    terms = account.get("terms") or {}
+    if not terms.get("historyOnly"):
+        return True
+    closed = terms.get("closedDay")
+    if account.get("kind") != "Вклад" or closed is None or closed > end:
+        return False
+    if not history.daily.get(closed, {}).get("outgoing") or closed in history.invalid:
+        return False
+    # A technical bucket with zero opening and a matching zero closing is
+    # not proof of an asset. Require a reconciled closure or actual principal.
+    if any(day > closed for day in history.daily):
+        return False
+    known = (
+        history.start is not None
+        and history.start <= closed
+        and (account.get("opening") or 0) > 0
+    )
+    base = next(
+        (base for first, last, base in history.intervals if first <= closed <= last),
+        history.base if known else None,
+    )
+    if base is None:
+        return False
+    return (
+        base + sum(c["incoming"] - c["outgoing"] for c in history.daily.values()) == 0
+    )
+
+
+def _positions(account, labels, rows, history, dates, rates, result):
     bank, alias = labels
     product = account["kind"] if account.get("kind") in PRODUCTS else "Счёт"
     terms = account.get("terms") or {}
-    start, opening = account.get("start"), account.get("opening")
     closed = terms.get("closedDay")
     code = account["currency"]
     counts = Counter(r["day"] for r in rows)
-    daily = defaultdict(Counter)
-    for r in rows:
-        if r["kind"] != EXCLUDED:
-            delta = daily[r["day"]]
-            delta["count"] += 1
-            delta["incoming"] += max(0, r["amount"])
-            delta["outgoing"] += max(0, -r["amount"])
 
-    # One anchor is enough to start an estimate. A missing opening never becomes zero.
-    known = start is not None and opening is not None
-    if not known:
-        anchors = [c for c in checks if (start is None or c["day"] >= start)]
-        if anchors:
-            anchor = min(anchors, key=lambda x: x["day"])
-            start = anchor["day"]
-            opening = (
-                anchor["balance"] - daily[start]["incoming"] + daily[start]["outgoing"]
-            )
-            known = True
-
-    snapshots, invalid, verified = set(), set(), Counter()
-    if known:
-        needed = {c["day"] for c in checks}
-        needed.update(c["from"] - 1 for c in checks if c.get("from") is not None)
-        totals, prefix = Counter(), {}
-        for day in sorted(needed | daily.keys()):
-            if day >= start:
-                totals.update(daily.get(day, {}))
-            if day in needed:
-                prefix[day] = totals.copy()
-        for c in checks:
-            day, first = c["day"], c.get("from")
-            if day < start:
-                continue
-            end = prefix[day]
-            if opening + end["incoming"] - end["outgoing"] != c["balance"]:
-                invalid.add(day)
-                continue
-            if first is None or not start <= first <= day:
-                snapshots.add(day)
-                continue
-            begin = prefix[first - 1]
-            keys = ("incoming", "outgoing", "count")
-            if any(c.get(k) is not None and c[k] != end[k] - begin[k] for k in keys):
-                invalid.add(day)
-                continue
-            snapshots.add(day)
-            if all(c.get(k) is not None for k in keys):
-                verified[first] += 1
-                verified[day + 1] -= 1
-
-    first = min(dates)
-    active = sum(change for day, change in verified.items() if day < first)
-    balance = opening if known else None
-    as_of = start if known else None
-    interval = None
+    ranges = iter(history.intervals)
+    span = next(ranges, None)
+    movement = 0
+    as_of = interval = None
+    estimate = history.base
     for day, iso in dates.items():
-        active += verified[day]
+        while span is not None and day > span[1]:
+            span = next(ranges, None)
+        change = history.daily.get(day)
+        if change:
+            movement += change["incoming"] - change["outgoing"]
         amount = principal = interest = observed = None
         state = "missing"
-        if known and day >= start:
-            if day in daily:
-                balance += daily[day]["incoming"] - daily[day]["outgoing"]
+        offset = None
+        if history.start is not None and day >= history.start:
+            state, offset = "estimated", estimate
+            if change or day == history.start:
                 as_of = day
-            if day in snapshots and day not in invalid:
-                as_of = day
-            observed = (EPOCH + timedelta(days=as_of)).isoformat()
+        if day in history.snapshots:
+            state, offset, as_of = "snapshot", history.snapshots[day], day
+            if history.start is not None and day >= history.start:
+                estimate = offset
+        if span is not None and day >= span[0]:
+            state, offset, as_of = "verified", span[2], day
+        if terms.get("historyOnly") and day > closed:
+            state, amount, observed = "closed", 0, dates[closed]
+        elif offset is not None:
+            balance = movement + offset
+            observed = dates[as_of]
             if closed is not None and day > closed and balance == 0:
                 state, amount = "closed", 0
             else:
                 amount = _rub(rates, code, day, balance)
-                if amount is not None:
-                    state = (
-                        "verified"
-                        if active
-                        else "snapshot"
-                        if day in snapshots
-                        else "estimated"
-                    )
-                    if day in invalid or (code != "RUB" and rates[code]["day"] != day):
+                if amount is None:
+                    state = "missing"
+                else:
+                    if day in history.invalid or (
+                        code != "RUB" and rates[code]["day"] != day
+                    ):
                         state = "estimated"
                     p, i = terms.get("principal"), terms.get("interest")
                     if (
                         balance < 0
-                        and day not in invalid
+                        and day not in history.invalid
                         and terms.get("asOf") == as_of
                         and p is not None
                         and i is not None
@@ -266,6 +350,10 @@ def _positions(account, labels, rows, checks, dates, rates, result):
 
 def _category(row, hint, flow):
     if flow == "own":
+        if hint.get("kind") == "own_documented":
+            return "Свой перевод без встречной стороны"
+        if hint.get("kind") == "deposit_return":
+            return "Возврат вклада без выписки"
         return "Между своими счетами"
     if flow == "uncertain":
         return "Требует уточнения"
@@ -295,27 +383,27 @@ def build(ledger, hints, today):
         r["account"] not in accounts or not 0 <= r["day"] <= end for r in rows.values()
     ):
         raise ValueError("Проверьте счёт и дату операций")
-    start = min(end - 365, min((r["day"] for r in rows.values()), default=end))
-    dates = {d: (EPOCH + timedelta(days=d)).isoformat() for d in range(start, end + 1)}
     checks, postings = defaultdict(list), defaultdict(list)
     for check in ledger.get("checks", []):
-        if check["day"] <= end:
+        if 0 <= check["day"] <= end:
             checks[check["account"]].append(check)
     for row in rows.values():
         postings[row["account"]].append(row)
 
     rates = ledger.get("rates", {})
     result = {"balances": [], "coverage": []}
-    tracked = {
-        uid
-        for uid, a in accounts.items()
-        if not (a.get("terms") or {}).get("historyOnly")
-    }
+    tracked = {}
+    start = min((r["day"] for r in rows.values()), default=end)
     for uid, account in accounts.items():
-        if uid in tracked:
-            _positions(
-                account, labels[uid], postings[uid], checks[uid], dates, rates, result
-            )
+        history = _reconcile(account, postings[uid], checks[uid], end)
+        if _tracked(account, history, end):
+            tracked[uid] = history
+            start = min(start, history.first_day(end))
+    dates = {d: (EPOCH + timedelta(days=d)).isoformat() for d in range(start, end + 1)}
+    for uid, history in tracked.items():
+        _positions(
+            accounts[uid], labels[uid], postings[uid], history, dates, rates, result
+        )
 
     values = {
         uid: _rub(rates, accounts[r["account"]]["currency"], r["day"], abs(r["amount"]))

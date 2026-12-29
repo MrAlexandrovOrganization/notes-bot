@@ -25,3 +25,8 @@ CREATE TABLE IF NOT EXISTS finance.candidates(
  first_day date NOT NULL, last_day date NOT NULL CHECK(last_day>=first_day)
 );
 GRANT SELECT ON finance.candidates TO finance_reader;
+CREATE TABLE IF NOT EXISTS finance.deposit_gaps (
+  contract_day date NOT NULL, returned_day date NOT NULL CHECK(returned_day>=contract_day),
+  n integer NOT NULL CHECK(n>0), PRIMARY KEY(contract_day,returned_day)
+);
+GRANT SELECT ON finance.deposit_gaps TO finance_reader;

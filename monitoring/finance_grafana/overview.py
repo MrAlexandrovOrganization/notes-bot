@@ -20,11 +20,14 @@ DAILY = f"""
       SELECT {FIRST} - 1 + i AS day
       FROM generate_series(0, {LAST} - {FIRST} + 1) i
     ), balances AS (
-      SELECT day, coverage, CASE WHEN {d.KNOWN} THEN amount END AS value
+      SELECT day, account, coverage, CASE WHEN {d.KNOWN} THEN amount END AS value
       FROM finance.balances
       WHERE day BETWEEN {FIRST} - 1 AND {LAST} AND coverage <> 'closed'
     ), totals AS (
       SELECT day, count(coverage) AS active, count(value) AS known,
+             array_agg(account ORDER BY account) FILTER (WHERE value IS NOT NULL) AS members,
+             {d.PRIOR_GAP} AS prior_gap,
+             day IN ({d.BREAKS}) AS returned,
              count(value) FILTER (WHERE coverage = 'estimated') AS estimated,
              count(value) FILTER (WHERE coverage = 'snapshot') AS snapshots,
              sum(value) / 100.0 AS subtotal,
@@ -34,17 +37,21 @@ DAILY = f"""
       GROUP BY day
     ), daily AS (
       SELECT *,
-             CASE WHEN known = active AND estimated = 0 THEN subtotal END AS observed,
-             CASE WHEN known = active AND estimated > 0 THEN subtotal END AS calculated,
-             CASE WHEN known < active THEN subtotal END AS partial,
-             CASE WHEN known = 0 THEN 'Нет данных' WHEN known < active THEN 'Частично'
+             CASE WHEN known = active AND NOT prior_gap AND estimated = 0 THEN subtotal END AS observed,
+             CASE WHEN known = active AND NOT prior_gap AND estimated > 0 THEN subtotal END AS calculated,
+             CASE WHEN known < active OR prior_gap THEN subtotal END AS partial,
+             CASE WHEN known = 0 THEN 'Нет данных' WHEN returned THEN 'Свой перевод · разрыв' WHEN known < active OR prior_gap THEN 'Частично'
                   WHEN estimated > 0 THEN 'Расчёт' WHEN snapshots > 0 THEN 'Со снимками'
                   ELSE 'Сверено' END AS basis
       FROM totals
-    ), series AS (
-      SELECT *, lag(observed) OVER (ORDER BY day) AS previous,
-             first_value(observed) OVER (ORDER BY day) AS base
+    ), transitions AS (
+      SELECT *, returned OR coalesce(members <> lag(members) OVER (ORDER BY day),false) AS changed
       FROM daily
+    ), series AS (
+      SELECT *, CASE WHEN NOT changed THEN lag(observed) OVER w END AS previous,
+             CASE WHEN bool_and(observed IS NOT NULL AND NOT changed) OVER w
+                  THEN first_value(observed) OVER w END AS base
+      FROM transitions WINDOW w AS (ORDER BY day)
     )
 """
 CLOSE = (
@@ -65,17 +72,20 @@ CHANGE = (
 TREND = (
     DAILY
     + f"""
-    SELECT {TIME}, observed AS "Сверка и снимки", calculated AS "Расчёт", partial AS "Частичная сумма"
+    SELECT {TIME}, CASE WHEN NOT changed THEN observed END AS "Сверка и снимки",
+           CASE WHEN NOT changed THEN calculated END AS "Расчёт",
+           CASE WHEN NOT changed THEN partial END AS "Частичная сумма",
+           CASE WHEN changed THEN subtotal END AS "Смена покрытия"
     FROM series WHERE {PERIOD} ORDER BY day
 """
 )
 PARTS = (
     DAILY
     + f"""
-    SELECT {TIME}, CASE WHEN known = active THEN assets END AS "Активы",
-           CASE WHEN known = active THEN debt END AS "Долг",
-           CASE WHEN known < active AND assets > 0 THEN assets END AS "Часть активов",
-           CASE WHEN known < active AND debt > 0 THEN debt END AS "Часть долга"
+    SELECT {TIME}, CASE WHEN known = active AND NOT changed AND NOT prior_gap THEN assets END AS "Активы",
+           CASE WHEN known = active AND NOT changed AND NOT prior_gap THEN debt END AS "Долг",
+           CASE WHEN (known < active OR prior_gap) AND NOT changed AND assets > 0 THEN assets END AS "Часть активов",
+           CASE WHEN (known < active OR prior_gap) AND NOT changed AND debt > 0 THEN debt END AS "Часть долга"
     FROM series WHERE {PERIOD} ORDER BY day
 """
 )
@@ -102,7 +112,7 @@ CLOSINGS = (
 GAPS = (
     DAILY
     + f"""
-    SELECT count(*) FILTER (WHERE known < active OR known = 0) AS "Неполных дней",
+    SELECT count(*) FILTER (WHERE prior_gap OR known < active OR known = 0) AS "Неполных дней",
            count(*) FILTER (WHERE calculated IS NOT NULL) AS "Дней расчёта"
     FROM series WHERE {PERIOD}
 """
@@ -216,8 +226,34 @@ CANDIDATES = f"""
     ORDER BY n DESC, last_day DESC, alias
 """
 
+FIXED = f"""
+    WITH fixed AS (
+      SELECT account FROM finance.balances
+      WHERE {PERIOD} AND {d.KNOWN} AND product <> 'В пути'
+      GROUP BY account HAVING count(DISTINCT day) = {LAST} - {FIRST} + 1
+    ), daily AS (
+      SELECT day, sum(amount)/100.0 AS total FROM finance.balances JOIN fixed USING(account)
+      WHERE {PERIOD} GROUP BY day
+    )
+    SELECT {TIME}, CASE WHEN day NOT IN ({d.BREAKS}) THEN total END AS "Постоянный состав"
+    FROM daily ORDER BY day
+"""
+FIXED_LIST = f"""
+    SELECT account AS "Счёт", min(as_of) AS "С", max(as_of) AS "Последние данные",
+           count(*) FILTER(WHERE coverage='estimated') AS "Дней оценки"
+    FROM finance.balances WHERE {PERIOD} AND {d.KNOWN} AND product <> 'В пути'
+    GROUP BY account HAVING count(DISTINCT day) = {LAST} - {FIRST} + 1 ORDER BY account
+"""
+BREAK_LIST = f"""
+    SELECT to_char(day,'DD.MM.YYYY') AS "Дата", bank AS "Банк",sum(n) AS "Переводов",
+           CASE WHEN category='Возврат вклада без выписки' THEN
+           'Вероятный возврат вклада. Проценты учтены отдельно.'
+           ELSE 'Свой перевод без встречной операции.' END AS "Причина разрыва"
+    FROM finance.flows WHERE {PERIOD} AND category IN ('Возврат вклада без выписки','Свой перевод без встречной стороны') AND kind='own'
+    GROUP BY day,bank,category ORDER BY day DESC
+"""
 DELTA_NOTE = (
-    "База — закрытие перед началом периода. Нужны обе границы со сверкой или снимками. "
+    "База — закрытие перед началом периода. Нужны непрерывная сверка или снимки и одинаковый состав счетов. "
     "Процент показываем только от положительной базы. Изменение включает пополнения."
 )
 PEOPLE_NOTE = (
@@ -397,9 +433,20 @@ def _board(org_id, mobile):
         (0, 4, 16, 9),
         "Капитал по дням · сумма известных счетов",
         TREND,
-        {"Сверка и снимки": d.BLUE, "Расчёт": d.ORANGE, "Частичная сумма": PURPLE},
+        {
+            "Сверка и снимки": d.BLUE,
+            "Расчёт": d.ORANGE,
+            "Частичная сумма": PURPLE,
+            "Смена покрытия": d.RED,
+        },
         "Расчёт означает, что по части счетов остатки восстановлены. "
-        "При неполном наборе счетов реальное изменение капитала неизвестно.",
+        "Красная точка отмечает изменение покрытия или свой перевод без встречной операции. Это не прирост капитала.",
+    )
+    dash["panels"][-1]["fieldConfig"]["overrides"].append(
+        d._override(
+            "Смена покрытия",
+            **{"custom.lineWidth": 0, "custom.fillOpacity": 0, "custom.pointSize": 7},
+        )
     )
     table(
         6,
@@ -549,6 +596,28 @@ def _board(org_id, mobile):
         "Даты по Москве. Обновление проекции не гарантирует наличия свежих выписок.",
     )
 
+    line(
+        20,
+        (0, 69, 15, 9),
+        "Счета с данными каждый день",
+        FIXED,
+        {"Постоянный состав": d.BLUE},
+        "Только счета с известным остатком за каждый выбранный день, включая оценки. Переводы за пределы выборки меняют её сумму. Это не доход.",
+    )
+    table(
+        21,
+        (15, 69, 9, 9),
+        "Состав выборки",
+        FIXED_LIST,
+        "Без технических счетов и денег в пути.",
+    )
+    table(
+        22,
+        (0, 78, 24, 6),
+        "Разрывы · свои переводы",
+        BREAK_LIST,
+        "Разрыв означает неполную историю. Неизвестный остаток не приравнивается к нулю.",
+    )
     if mobile:
         titles = {
             5: "Капитал · известные счета",
@@ -564,7 +633,30 @@ def _board(org_id, mobile):
         by_id = {p["id"]: p for p in dash["panels"]}
         dash["panels"] = []
         y = 0
-        for key in [1, 5, 2, 7, 8, 3, 4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]:
+        for key in [
+            1,
+            5,
+            22,
+            20,
+            21,
+            2,
+            7,
+            8,
+            3,
+            4,
+            6,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+        ]:
             item = by_id[key]
             h = item["gridPos"]["h"]
             item["gridPos"] = {"x": 0, "y": y, "w": 24, "h": h}

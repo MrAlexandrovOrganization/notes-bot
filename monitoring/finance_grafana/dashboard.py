@@ -18,9 +18,14 @@ SCOPE = (
 LATEST = f"SELECT max(day) FROM finance.balances WHERE {PERIOD}"
 KNOWN = "coverage IN ('verified','snapshot','estimated') AND amount IS NOT NULL"
 
+BREAKS = """SELECT DISTINCT day FROM finance.flows
+ WHERE kind='own' AND category IN ('Возврат вклада без выписки','Свой перевод без встречной стороны')"""
+PRIOR_GAP = """EXISTS (SELECT 1 FROM finance.deposit_gaps g
+ WHERE g.contract_day <= day AND day < g.returned_day)"""
 DAILY = f"""
-    WITH daily AS (
-        SELECT day, count(*) AS total,
+    WITH raw AS (
+        SELECT day, count(*) AS total, {PRIOR_GAP} AS prior_gap,
+               array_agg(account ORDER BY account) FILTER (WHERE {KNOWN}) AS members,
                count(*) FILTER (WHERE {KNOWN}) AS known,
                sum(amount) FILTER (WHERE {KNOWN}) / 100.0 AS subtotal,
                bool_and(coverage = 'verified') AS verified,
@@ -28,18 +33,22 @@ DAILY = f"""
         FROM finance.balances
         WHERE {PERIOD} AND {SCOPE} AND coverage <> 'closed'
         GROUP BY day
+    ), daily AS (
+        SELECT *, day IN ({BREAKS}) OR
+          coalesce(members <> lag(members) OVER (ORDER BY day),false) AS changed
+        FROM raw
     )
 """
 CAPITAL = (
     DAILY
     + """
     SELECT day::timestamp AT TIME ZONE 'Europe/Moscow' AS "time",
-           CASE WHEN known = total AND verified THEN subtotal END AS "Сверено",
-           CASE WHEN known = total AND NOT verified AND NOT estimated
+           CASE WHEN known = total AND NOT prior_gap AND verified THEN subtotal END AS "Сверено",
+           CASE WHEN known = total AND NOT prior_gap AND NOT verified AND NOT estimated
                 THEN subtotal END AS "Со снимками",
-           CASE WHEN known = total AND estimated THEN subtotal END AS "Оценка",
-           CASE WHEN known < total THEN subtotal END AS "Частичная сумма"
-    FROM daily ORDER BY day
+           CASE WHEN known = total AND NOT prior_gap AND estimated THEN subtotal END AS "Оценка",
+           CASE WHEN known < total OR prior_gap THEN subtotal END AS "Частичная сумма"
+    FROM daily WHERE NOT changed UNION ALL SELECT day::timestamp AT TIME ZONE 'Europe/Moscow',NULL,NULL,NULL,NULL FROM daily WHERE changed ORDER BY 1
 """
 )
 COVERAGE = (
@@ -172,7 +181,7 @@ def _model(uid, title, other, other_title, org_id):
         "editable": False,
         "tags": ["Notes", "Финансы"],
         "timezone": "Europe/Moscow",
-        "time": {"from": "now-1y/d", "to": "now"},
+        "time": {"from": "1970-01-01T00:00:00.000Z", "to": "now"},
         "refresh": "",
         "links": [
             {
@@ -293,7 +302,7 @@ def _annual(org_id):
         "Сверенный капитал",
         DAILY
         + f"""
-        SELECT CASE WHEN known = total AND verified THEN subtotal END AS "Капитал"
+        SELECT CASE WHEN known = total AND NOT prior_gap AND verified THEN subtotal END AS "Капитал"
         FROM daily WHERE day = ({LATEST})
     """,
         GREEN,
