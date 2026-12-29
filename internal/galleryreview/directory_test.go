@@ -80,3 +80,23 @@ func TestPublishDirectoryResponses(t *testing.T) {
 		require.ErrorIs(t, err, tc.want)
 	}
 }
+
+func TestPublishCreatedPersonRequiresCanonicalDirectory(t *testing.T) {
+	id := uuid.NewString()
+	const name = "Пример"
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("must not publish a missing, mismatched or ambiguous card")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer service.Close()
+	client, err := New(strings.TrimPrefix(service.URL, "http://"), "gallery.test", strings.Repeat("x", 48))
+	require.NoError(t, err)
+	for _, directory := range []diaryreview.People{
+		{},
+		{Names: []string{name}, IDs: map[string]string{name: uuid.NewString()}},
+		{Names: []string{"Другой"}, IDs: map[string]string{"Другой": id}, Aliases: map[string]string{name: "Другой"}},
+		{Names: []string{name, "Другой"}, IDs: map[string]string{name: id, "Другой": id}},
+	} {
+		require.ErrorIs(t, client.PublishCreatedPerson(t.Context(), directory, id, name), ErrConflict)
+	}
+}
