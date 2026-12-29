@@ -181,7 +181,7 @@ class Dashboards(unittest.TestCase):
                     get("Сверенный капитал", bank="А")[0]["Капитал"], 80000
                 )
                 self.assertEqual(
-                    get("Сумма известных", account="Б1")[0]["Сумма"], -4000
+                    get("Известные остатки", account="Б1")[0]["Сумма"], -4000
                 )
                 self.assertEqual(get("Сбережения")[0]["Сумма"], 80000)
                 self.assertEqual(get("Долги")[0]["Сумма"], 4000)
