@@ -40,6 +40,20 @@ class PlanTests(unittest.TestCase):
                 with patch.object(planner, "baseline", side_effect=ValueError), self.assertRaises(ValueError):
                     planner.prepare(notifications_only=True)
 
+    def test_handoff_requires_identical_reviewed_files_and_deployed_base(self):
+        scoped = [".github/workflows/ci-cd.yml", "frontends/web/Dockerfile",
+                  "monitoring/finance_grafana/overview.py"]
+        other = ["cmd/web/main.go", "cmd/core/main.go", "monitoring/other.py"]
+        with patch.object(planner.subprocess, "run") as run:
+            self.assertEqual(planner.handoff_changes("b" * 40, scoped + other), scoped + other)
+            run.assert_not_called()
+            self.assertEqual(planner.handoff_changes(planner.HANDOFF_BASE, scoped + other), other)
+            run.assert_any_call(["git", "merge-base", "--is-ancestor", planner.HANDOFF_HEAD, "HEAD"], check=True)
+            run.assert_any_call(["git", "diff", "--quiet", planner.HANDOFF_HEAD, "HEAD", "--", *scoped], check=True)
+            run.side_effect = subprocess.CalledProcessError(1, "git")
+            with self.assertRaises(subprocess.CalledProcessError):
+                planner.handoff_changes(planner.HANDOFF_BASE, scoped)
+
     def test_explicit_web_baseline_after_failed_push(self):
         base, failed = "a" * 40, "b" * 40
         tag = f"[web-base={base}]"

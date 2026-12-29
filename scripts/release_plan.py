@@ -77,7 +77,29 @@ def affected(paths, owners, *, notifications_only=False):
     return selected or SERVICES
 
 
-def plan(base, *, notifications_only=False):
+# The deployed release predates the private web builder handoff. Only the
+# reviewed, immutable handoff and dashboard files below may accompany a web
+# recovery. Do not ignore future changes to the workflow or build context.
+HANDOFF_BASE = "70df8cb77b2700525c5a301b72320ac95cf563a7"
+HANDOFF_HEAD = "57ec832ff407a20049a29f91a1f537345e91625e"
+
+
+def handoff_changes(base, changed):
+    if base != HANDOFF_BASE:
+        return changed
+    candidates = [p for p in changed if p in {
+        ".github/workflows/ci-cd.yml", "frontends/web/Dockerfile"
+    } or p.startswith("monitoring/finance_grafana/")]
+    if not candidates:
+        return changed
+    subprocess.run(["git", "merge-base", "--is-ancestor", HANDOFF_HEAD, "HEAD"], check=True)
+    subprocess.run(
+        ["git", "diff", "--quiet", HANDOFF_HEAD, "HEAD", "--", *candidates], check=True
+    )
+    return [p for p in changed if p not in candidates]
+
+
+def plan(base, *, notifications_only=False, web_recovery=False):
     if not re.fullmatch("[0-9a-f]{40}", base) or base == "0" * 40:
         return SERVICES
     try:
@@ -104,7 +126,12 @@ def plan(base, *, notifications_only=False):
         )
         if schema:
             return SERVICES
-        return affected(changed, dependencies(), notifications_only=notifications_only)
+        if web_recovery:
+            changed = handoff_changes(base, changed)
+        result = affected(changed, dependencies(), notifications_only=notifications_only)
+        if web_recovery and result != {"web"}:
+            return SERVICES
+        return result
     except (OSError, UnicodeError, subprocess.CalledProcessError):
         return SERVICES
 
@@ -266,7 +293,10 @@ if __name__ == "__main__":
     os.environ["RELEASE_BASE"] = release_base(subject, os.environ.get("RELEASE_BASE", ""))
     notifications_only = "[notifications-only]" in subject
     if sys.argv[1] == "plan":
-        selected = plan(os.environ["RELEASE_BASE"], notifications_only=notifications_only)
+        selected = plan(
+            os.environ["RELEASE_BASE"], notifications_only=notifications_only,
+            web_recovery="[web-base=" in subject,
+        )
         print("services=" + " ".join(sorted(selected)))
     elif sys.argv[1] == "prepare":
         prepare(web_only="[web-only]" in subject, notifications_only=notifications_only)
