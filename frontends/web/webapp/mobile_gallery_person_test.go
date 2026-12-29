@@ -231,6 +231,17 @@ func TestGalleryPhotoCreatePerson(t *testing.T) {
 	}
 	require.Zero(t, vault.creates)
 	check(body, 503) // Core committed the card but lost its acknowledgement.
+	// Only the vault survives a mobile service restart. A new operation
+	// cannot claim the name, while the original request can resume.
+	require.Len(t, vault.cards, 2)
+	require.Equal(t, id, vault.cards[1].ID)
+	restarted := testApp(t)
+	restarted.Core, restarted.Review = vault, albumDirectory{}
+	restarted.Gallery, err = galleryreview.New(strings.TrimPrefix(server.URL, "http://"), "gallery.test", strings.Repeat("x", 48))
+	require.NoError(t, err)
+	router = restarted.NewMobileRouter()
+	token = restarted.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	check(strings.Replace(body, request, uuid.NewString(), 1), 409)
 	calls <- `{"stored":false}`
 	check(body, 503)
 	for range 2 {
