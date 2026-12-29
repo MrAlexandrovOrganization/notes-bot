@@ -30,3 +30,10 @@ CREATE TABLE IF NOT EXISTS finance.deposit_gaps (
   n integer NOT NULL CHECK(n>0), PRIMARY KEY(contract_day,returned_day)
 );
 GRANT SELECT ON finance.deposit_gaps TO finance_reader;
+CREATE TABLE IF NOT EXISTS finance.split_daily (
+ day date PRIMARY KEY, opening bigint NOT NULL CHECK(opening>=0),
+ closing bigint CHECK(closing>=0), delta bigint, accrued bigint, paid bigint,
+ CHECK ((closing IS NULL) = (delta IS NULL)),
+ CHECK (closing = opening + delta)
+);
+GRANT SELECT ON finance.split_daily TO finance_reader;

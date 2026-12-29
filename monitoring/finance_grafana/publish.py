@@ -68,6 +68,7 @@ TABLES = {
     "edges": "day src dst kind amount n",
     "coverage": "bank account start_day end_day state n",
     "quality": "day state n",
+    "split_daily": "day opening closing delta accrued paid",
     "deposit_gaps": "contract_day returned_day n",
     "candidates": "alias suggestion n first_day last_day",
     "broker": "as_of currency balance available history_from history_through",

@@ -229,6 +229,7 @@ CREATE TABLE finance.quality(day date, state text, n int);
 CREATE TABLE finance.coverage(bank text, account text, start_day date, end_day date, state text, n int);
 CREATE TABLE finance.broker(as_of date, currency text, balance bigint, available bigint,
  history_from date, history_through date);
+CREATE TABLE finance.split_daily(day date,opening bigint,closing bigint,delta bigint,accrued bigint,paid bigint);
 CREATE TABLE finance.deposit_gaps(contract_day date,returned_day date,n int);
 CREATE TABLE finance.status(as_of date, refreshed_at timestamptz, entries int, pairs int, groups int, snapshots int);
 """

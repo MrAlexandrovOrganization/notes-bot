@@ -86,6 +86,10 @@ CREATE TABLE IF NOT EXISTS finance.candidates(
  alias text, suggestion text, n int, first_day date, last_day date);
 """
 DATA = """
+INSERT INTO finance.split_daily VALUES
+ ('2026-01-01',100000,100000,0,NULL,0),
+ ('2026-01-02',100000,60000,-40000,230,25),
+ ('2026-01-03',60000,NULL,NULL,0,NULL);
 INSERT INTO finance.balances VALUES
 ('2025-12-31','А','А1','Счёт',1000000,NULL,NULL,'verified',NULL),
 ('2026-01-01','А','А1','Счёт',1200000,NULL,NULL,'verified',NULL),
@@ -264,6 +268,12 @@ class Overview(unittest.TestCase):
         self.assertIsNone(populated[13][0]["За день"])
         self.assertIsNone(populated[13][0]["С начала"])
         self.assertEqual(len(populated[17]), 2)
+        self.assertIsNone(populated[23][-1]["Основной долг"])
+        self.assertEqual(len(populated[24]), 2)
+        self.assertEqual(populated[24][1]["С процентами"], 1002.3)
+        self.assertIsNone(populated[25][0]["На конец"])
+        self.assertEqual(populated[25][1]["Изменение"], -400)
+        self.assertEqual(populated[25][1]["Уплачено процентов"], 0.25)
         self.assertEqual(len(populated[18]), 1)
         self.assertEqual(populated[19][0]["Строк"], 100)
         for panel in board["panels"]:
