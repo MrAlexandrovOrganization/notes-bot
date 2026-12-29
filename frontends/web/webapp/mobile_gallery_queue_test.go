@@ -372,7 +372,15 @@ func TestGalleryAlbumQueueActionable(t *testing.T) {
 		return `{"section":"review","albums":[],"preparation":{"ready":0,"total":88,"actionable":{"revision":"` + rev + `",` + counts + `}}}`
 	}
 	valid := `"groups":1,"faces":5,"photos":4,"ranked_groups":0,"named":[` + group + `]`
-	check(path, "", 200, page(valid), 200)
+	// A person's unfinished groups stay actionable throughout rescoring.
+	// Never pass another person's group through the scoped queue.
+	personal := "queue?person_id=" + alias + "&section=review&singletons=1"
+	for _, ready := range []int{0, 3, 88} {
+		reply := strings.Replace(page(valid), `"ready":0`, fmt.Sprintf(`"ready":%d`, ready), 1)
+		check(path, "", 200, reply, 200)
+		check(personal, "", 200, reply, 200)
+		check(personal, "", 200, strings.Replace(reply, alias, strings.Repeat("c", 64), 1), 503)
+	}
 	check(path, "", 200, page(`"groups":0,"faces":0,"photos":0,"ranked_groups":0,"named":[]`), 200)
 	check(path, "", 200, page(`"groups":2,"faces":7,"photos":6,"ranked_groups":1,"named":[`+group+`]`), 200)
 	for _, bad := range []string{
