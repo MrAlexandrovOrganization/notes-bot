@@ -167,3 +167,77 @@ func TestGalleryAlbumsMobileCreatePerson(t *testing.T) {
 	require.Equal(t, 1, vault.creates)
 	require.Len(t, vault.cards, 2)
 }
+
+func TestGalleryPhotoCreatePerson(t *testing.T) {
+	const path = "/mobile/v1/review/gallery/people/create"
+	const request = "c458ee4b-286b-4452-bfde-65f7b910457d"
+	const body = `{"request_id":"` + request + `","name":"Лена"}`
+	oldID := uuid.NewString()
+	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("notes-bot:gallery-photo-person:"+request)).String()
+	calls := make(chan string, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || r.Method != "POST" || r.RequestURI != "/api/notes/people/directory" {
+			t.Error("expected directory publication only")
+			w.WriteHeader(500)
+			return
+		}
+		select {
+		case reply := <-calls:
+			if string(raw) != `{"people":[{"id":"`+oldID+`","name":"Ира"},{"id":"`+id+`","name":"Лена"}]}` {
+				t.Error("unexpected directory")
+			}
+			_, _ = io.WriteString(w, reply)
+		default:
+			t.Error("unexpected publication")
+			w.WriteHeader(500)
+		}
+	}))
+	defer server.Close()
+	a := testApp(t)
+	vault := &albumVault{cards: []personcard.Card{{ID: oldID, Name: "Ира", Aliases: []string{"Ирина"}}}, loseAck: true}
+	a.Core, a.Review = vault, albumDirectory{}
+	var err error
+	a.Gallery, err = galleryreview.New(strings.TrimPrefix(server.URL, "http://"), "gallery.test", strings.Repeat("x", 48))
+	require.NoError(t, err)
+	router := a.NewMobileRouter()
+	token := a.signSession(mobileSessionPrefix+newSessionID(), time.Now().Add(time.Hour))
+	check := func(input string, code int) {
+		t.Helper()
+		w := mobileRequest(router, "POST", path, token, input)
+		require.Equal(t, code, w.Code)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		require.Empty(t, calls)
+		if code == 200 {
+			require.JSONEq(t, `{"id":"`+id+`","name":"Лена"}`, w.Body.String())
+		} else {
+			require.NotContains(t, w.Body.String(), "Лена")
+		}
+	}
+	require.Equal(t, 401, mobileRequest(router, "POST", path, "", body).Code)
+	require.Equal(t, 400, mobileRequest(router, "POST", path+"?test=1", token, body).Code)
+	for _, bad := range []string{
+		`{}`, body + body, strings.Replace(body, request, strings.ToUpper(request), 1),
+		strings.Replace(body, request, uuid.Nil.String(), 1),
+		strings.Replace(body, "Лена", "../bad", 1), strings.Replace(body, "Лена", " Лена", 1),
+		strings.Replace(body, `"Лена"`, "null", 1), strings.Replace(body, "Лена", strings.Repeat("x", 49), 1),
+		strings.Replace(body, "name", "Name", 1), strings.Replace(body, "name", "id", 1),
+		strings.Replace(body, `"name"`, `"name":"Лена","name"`, 1),
+	} {
+		check(bad, 400)
+	}
+	for _, duplicate := range []string{"ира", "ИРИНА"} {
+		check(strings.Replace(body, "Лена", duplicate, 1), 409)
+	}
+	require.Zero(t, vault.creates)
+	check(body, 503) // Core committed the card but lost its acknowledgement.
+	calls <- `{"stored":false}`
+	check(body, 503)
+	for range 2 {
+		calls <- `{"stored":true}`
+		check(body, 200)
+	}
+	check(strings.Replace(body, "Лена", "Другой", 1), 409)
+	check(strings.Replace(body, request, uuid.NewString(), 1), 409)
+	require.Equal(t, 1, vault.creates)
+}

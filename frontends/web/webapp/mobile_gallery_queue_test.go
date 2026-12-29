@@ -362,3 +362,28 @@ func TestGalleryWeakReviewQuickReplay(t *testing.T) {
 		check("assign", intent, 0, "", 400)
 	}
 }
+
+func TestGalleryAlbumQueueActionable(t *testing.T) {
+	check := newAlbumQueueCheck(t)
+	const path = "queue?section=review&singletons=1"
+	rev, alias := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	group := fmt.Sprintf(`{"album_id":"%s","person_id":"%s","revision":"%s","faces":5}`, uuid.NewString(), alias, rev)
+	page := func(counts string) string {
+		return `{"section":"review","albums":[],"preparation":{"ready":0,"total":88,"actionable":{"revision":"` + rev + `",` + counts + `}}}`
+	}
+	valid := `"groups":1,"faces":5,"photos":4,"ranked_groups":0,"named":[` + group + `]`
+	check(path, "", 200, page(valid), 200)
+	check(path, "", 200, page(`"groups":0,"faces":0,"photos":0,"ranked_groups":0,"named":[]`), 200)
+	check(path, "", 200, page(`"groups":2,"faces":7,"photos":6,"ranked_groups":1,"named":[`+group+`]`), 200)
+	for _, bad := range []string{
+		strings.Replace(valid, alias, "bad", 1), strings.Replace(valid, rev, "bad", 1),
+		strings.Replace(valid, `"groups":1`, `"groups":0`, 1),
+		strings.Replace(valid, `"photos":4`, `"photos":6`, 1),
+		strings.Replace(valid, `"faces":5`, `"faces":6`, 1),
+		strings.Replace(valid, `"ranked_groups":0,`, "", 1),
+		`"groups":0,"faces":0,"photos":0,"ranked_groups":0,"named":null`,
+		`"groups":2,"faces":10,"photos":4,"ranked_groups":0,"named":[` + group + `,` + group + `]`,
+	} {
+		check(path, "", 200, page(bad), 503)
+	}
+}

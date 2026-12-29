@@ -22,8 +22,48 @@ type QueueAlbum struct {
 
 // Pointers distinguish missing counts from a completed empty queue (0/0).
 type QueuePreparation struct {
-	Ready *int `json:"ready"`
-	Total *int `json:"total"`
+	Actionable *QueueActionable `json:"actionable,omitempty"`
+	Ready      *int             `json:"ready"`
+	Total      *int             `json:"total"`
+}
+
+// Counts describe the complete actionable snapshot, independent of how many
+// unnamed groups have been recomputed or returned on this page.
+type QueueActionable struct {
+	Revision     string            `json:"revision"`
+	Groups       *int              `json:"groups"`
+	Faces        *int              `json:"faces"`
+	Photos       *int              `json:"photos"`
+	RankedGroups *int              `json:"ranked_groups"`
+	Named        []QueueNamedGroup `json:"named"`
+}
+
+type QueueNamedGroup struct {
+	AlbumID  string `json:"album_id"`
+	PersonID string `json:"person_id"`
+	Revision string `json:"revision"`
+	Faces    int    `json:"faces"`
+}
+
+func (q QueueActionable) valid(person string) bool {
+	if !digest.MatchString(q.Revision) || q.Named == nil || q.Groups == nil || q.Faces == nil ||
+		q.Photos == nil || q.RankedGroups == nil || *q.Groups < len(q.Named) ||
+		*q.Groups-len(q.Named) != *q.RankedGroups || *q.Photos < 0 || *q.Photos > *q.Faces ||
+		(*q.Groups == 0) != (*q.Photos == 0) {
+		return false
+	}
+	remaining := *q.Faces
+	seen := make(map[string]bool, len(q.Named))
+	for _, group := range q.Named {
+		if !validKey(group.AlbumID) || seen[group.AlbumID] || !digest.MatchString(group.PersonID) ||
+			!digest.MatchString(group.Revision) || person != "" && group.PersonID != person ||
+			group.Faces < 1 || group.Faces > remaining {
+			return false
+		}
+		remaining -= group.Faces
+		seen[group.AlbumID] = true
+	}
+	return remaining >= *q.RankedGroups && (*q.RankedGroups != 0 || remaining == 0)
 }
 
 type AlbumQueue struct {
@@ -124,7 +164,8 @@ func (c *Client) ReadAlbumQueue(ctx context.Context, section, cursor, person str
 	}
 	if p := page.Preparation; p != nil {
 		if (section != "suggestions" && section != "dismissed" && section != "review") || p.Ready == nil || p.Total == nil ||
-			*p.Ready < 0 || *p.Ready > *p.Total {
+			*p.Ready < 0 || *p.Ready > *p.Total ||
+			p.Actionable != nil && (section != "review" || !p.Actionable.valid(person)) {
 			return AlbumQueue{}, ErrUnavailable
 		}
 	}

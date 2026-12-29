@@ -89,3 +89,21 @@ func (c *Client) publishDirectory(ctx context.Context, directory diaryreview.Peo
 	}
 	return nil
 }
+
+// PublishCreatedPerson requires a live canonical choice and an acknowledged
+// directory update before the mobile picker can use the new ID.
+func (c *Client) PublishCreatedPerson(ctx context.Context, directory diaryreview.People, id, name string) error {
+	if !validKey(id) || !validCardName(name) {
+		return ErrInvalid
+	}
+	for _, person := range DirectoryChoices(directory, true) {
+		if person.ID == id && person.Name == name {
+			err := c.publishDirectory(ctx, directory)
+			if errors.Is(err, ErrMissing) {
+				return ErrUnavailable
+			}
+			return err
+		}
+	}
+	return ErrConflict
+}

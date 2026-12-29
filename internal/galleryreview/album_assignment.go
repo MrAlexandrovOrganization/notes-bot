@@ -71,6 +71,15 @@ func (ref AlbumRef) valid() bool {
 	return validKey(ref.ID) && digest.MatchString(ref.Revision)
 }
 
+func validCardName(name string) bool {
+	return validDirectoryName(name) && personcard.ValidName(name) && !strings.ContainsRune(name, '\uFFFD')
+}
+
+// ValidPersonCreation shares the constraints applied to new cards in album assignments.
+func ValidPersonCreation(requestID, name string) bool {
+	return validKey(requestID) && validCardName(name)
+}
+
 func (req AlbumAssignment) Validate() error {
 	if req.SuggestionRevision != "" {
 		return ErrInvalid
@@ -92,7 +101,7 @@ func (req AlbumAssignment) validateFields() error {
 	switch {
 	case req.CreatePersonName != "":
 		name := string(req.CreatePersonName)
-		if req.PersonID != "" || req.Label != "" || !validDirectoryName(name) || !personcard.ValidName(name) || strings.ContainsRune(name, '\uFFFD') {
+		if req.PersonID != "" || req.Label != "" || !validCardName(name) {
 			return ErrInvalid
 		}
 	case req.PersonID != "":
@@ -148,17 +157,7 @@ func (c *Client) AssignCreatedPerson(ctx context.Context, req AlbumAssignment, d
 	if req.Validate() != nil || req.CreatePersonName == "" || !validKey(id) {
 		return AlbumResult{}, ErrInvalid
 	}
-	found := false
-	for _, person := range DirectoryChoices(directory, true) {
-		if person.ID == id && person.Name == string(req.CreatePersonName) {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return AlbumResult{}, ErrConflict
-	}
-	if err := c.publishDirectory(ctx, directory); err != nil {
+	if err := c.PublishCreatedPerson(ctx, directory, id, string(req.CreatePersonName)); err != nil {
 		return AlbumResult{}, err
 	}
 	// Match Gallery's person alias domain. Never resolve a card by its label.
