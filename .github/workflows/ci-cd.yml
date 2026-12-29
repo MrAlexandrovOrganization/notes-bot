@@ -26,12 +26,11 @@ jobs:
 
   test:
     name: Lint & Test
-    # A single reviewed SHA can opt into a build-only rehearsal. Never turn
-    # every web release into a skipped release while publishing is separate.
+    # The private workflow runs these gates before publishing the web/mobile pair.
     if: >-
       !(github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       (contains(github.event.head_commit.message, '[private-web-build]') ||
-      (vars.NOTES_PRIVATE_WEB_BUILD_SHA == github.sha &&
+      (vars.NOTES_PRIVATE_WEB_RELEASE == 'enabled' &&
       startsWith(github.event.head_commit.message, '[web-only] ') &&
       !contains(github.event.head_commit.message, '[resources-only]') &&
       !contains(github.event.head_commit.message, '[notifications-only]'))))

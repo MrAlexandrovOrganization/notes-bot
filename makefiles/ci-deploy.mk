@@ -8,8 +8,9 @@ ci-deploy:
 	test "$$(git rev-parse --show-toplevel)" = "$$(pwd -P)"; \
 	test ! -e .retired || { echo 'Retired source host: deployment refused' >&2; exit 1; }; \
 	test -n "$${IMAGE_MANIFEST_B64:-}"; \
-	test -n "$${GHCR_USER:-}"; \
-	test -n "$${GHCR_TOKEN:-}"; \
+	if test "$${IMAGE_DEPLOY_WEB_PAIR:-}" != 1; then \
+		test -n "$${GHCR_USER:-}"; test -n "$${GHCR_TOKEN:-}"; \
+	fi; \
 	test "$${#DEPLOY_SHA}" -eq 40; \
 	case "$$DEPLOY_SHA" in *[!0-9a-f]*) exit 1 ;; esac; \
 	exec 9>"$(IMAGE_DEPLOY_LOCK)"; \
@@ -22,6 +23,8 @@ ci-deploy:
 	test "$$(git rev-parse HEAD)" = "$$DEPLOY_SHA"; \
 	DOCKER_CONFIG=$$(mktemp -d); export DOCKER_CONFIG; \
 	trap 'rm -rf "$$DOCKER_CONFIG"' EXIT; \
-	printf '%s' "$$GHCR_TOKEN" | docker login ghcr.io -u "$$GHCR_USER" --password-stdin; \
+	if test "$${IMAGE_DEPLOY_WEB_PAIR:-}" != 1; then \
+		printf '%s' "$$GHCR_TOKEN" | docker login ghcr.io -u "$$GHCR_USER" --password-stdin; \
+	fi; \
 	unset GHCR_TOKEN; \
 	IMAGE_DEPLOY_LOCKED=1 DEPLOY_LOCKED=1 make -f Makefile image-deploy

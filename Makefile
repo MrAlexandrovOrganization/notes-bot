@@ -324,7 +324,11 @@ else
 	$(IMAGE_COMPOSE) up -d --no-build --pull never --wait --wait-timeout 180
 endif
 
-.PHONY: release-plan release-prepare
+.PHONY: release-plan release-prepare private-release-plan
+# The router has checked [web-base] against production and pinned its own
+# reviewed transition. Only compute dependencies relative to that pin here.
+private-release-plan:
+	python3 -B scripts/release_plan.py private-plan
 release-plan:
 	python3 -B scripts/release_plan.py plan
 release-prepare:

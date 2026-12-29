@@ -302,6 +302,120 @@ def switch(command, names):
         )
 
 
+WEB_IMAGE = r"ghcr\.io/mralexandrovorganization/notes-bot/web@sha256:[0-9a-f]{64}"
+PAIR = ("web", "mobile")
+
+
+def web_digest(manifest):
+    ref = manifest["images"]["web"]
+    if manifest["platform"] != PLATFORM or not re.fullmatch(WEB_IMAGE, ref):
+        raise ValueError("Expected the immutable Notes web image")
+    return ref
+
+
+def pair_image_id(ref, expected_revision=None):
+    # The registry manifest digest may differ from the Docker config ID.
+    metadata = json.loads(run("docker", "image", "inspect", ref, capture=True))[0]
+    if (metadata["Os"] + "/" + metadata["Architecture"] != PLATFORM
+            or not re.fullmatch("sha256:[0-9a-f]{64}", metadata["Id"])):
+        raise ValueError("Unexpected local web image")
+    if expected_revision:
+        labels = metadata["Config"]["Labels"] or {}
+        if labels.get("org.opencontainers.image.revision") != expected_revision:
+            raise ValueError("Web image does not match the deployed revision")
+    return metadata["Id"]
+
+
+def pair_command(directory, manifest):
+    ref = web_digest(manifest)
+    override = directory / (manifest["revision"] + ".json")
+    write(override, {"services": {name: {"image": ref, "platform": PLATFORM} for name in PAIR}})
+    # Explicit interpolation takes precedence over a stale NOTES_MOBILE_IMAGE in .env.
+    return ["env", "NOTES_MOBILE_IMAGE=" + ref, *compose(runtime=True),
+            "-f", "compose/compose.mobile.yml", "-f", str(override)]
+
+
+def check_pair(command, ref, image_id):
+    for role in PAIR:
+        identifier = run(*command, "ps", "-q", role, capture=True).strip()
+        if not re.fullmatch("[0-9a-f]{12,64}", identifier):
+            raise ValueError(f"Missing or ambiguous running {role}")
+        actual = run(
+            "docker", "inspect", "-f",
+            '{{index .Config.Labels "com.docker.compose.service"}} '
+            "{{.Config.Image}} {{.Image}} {{.State.Running}} {{.State.Health.Status}}",
+            identifier, capture=True,
+        ).strip()
+        if actual != f"{role} {ref} {image_id} true healthy":
+            raise ValueError(f"Unexpected image or health for {role}")
+
+
+def deploy_web_pair(manifest, old, retry):
+    if (manifest.get("changed") != ["web"]
+            or os.environ.get("IMAGE_RUNTIME_ROLE") != "application"
+            or not re.fullmatch("[0-9a-f]{40}", manifest["base"])
+            or manifest["base"] == manifest["revision"]):
+        raise ValueError("Paired deployment requires a web-only application release")
+    ref = web_digest(manifest)
+    prior = web_digest(old)
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        directory = Path(tmp)
+        candidate = pair_command(directory, manifest)
+        check_tip()
+        if retry:
+            check_pair(candidate, ref, pair_image_id(ref, manifest["revision"]))
+            print("Web and mobile already active and healthy")
+            return
+
+        # selection_for_host has checked the old revision and all six prior refs.
+        if ref == prior:
+            raise ValueError("Unchanged web digest")
+        rollback = pair_command(directory, old)
+        old_id = pair_image_id(prior)
+        check_pair(rollback, prior, old_id)
+        run("docker", "pull", "--platform", PLATFORM, ref)
+        new_id = pair_image_id(ref, manifest["revision"])
+
+        # Prepare both configurations and all file replacements before touching
+        # containers. The default stack keeps its six-service manifest.
+        override = {"services": {
+            name: {"image": image, "platform": PLATFORM}
+            for name, image in manifest["images"].items()
+        }}
+        files = {"previous.json": old, "compose.json": override, "current.json": manifest}
+        for name, data in files.items():
+            write(directory / name, data)
+            if (STATE / name).exists():
+                (directory / ("backup-" + name)).write_bytes((STATE / name).read_bytes())
+        check_tip()
+        check_pair(rollback, prior, old_id)
+        replaced = []
+        try:
+            switch(candidate, PAIR)
+            check_pair(candidate, ref, new_id)
+            check_tip()
+            for name in files:
+                (directory / name).replace(STATE / name)
+                replaced.append(name)
+        except Exception:
+            try:
+                switch(rollback, PAIR)
+                check_pair(rollback, prior, old_id)
+                print("Restored and verified previous web and mobile images", file=sys.stderr)
+            except Exception:
+                print("Web/mobile rollback failed; inspect both roles", file=sys.stderr)
+                raise
+            finally:
+                for name in reversed(replaced):
+                    backup = directory / ("backup-" + name)
+                    if backup.exists():
+                        backup.replace(STATE / name)
+                    else:
+                        (STATE / name).unlink(missing_ok=True)
+            raise
+    print(f"Activated web and mobile for {manifest['revision']} at {ref}")
+
+
 def locked_deploy():
     if os.environ.get("IMAGE_DEPLOY_LOCKED") == "1":
         return deploy()
@@ -341,6 +455,8 @@ def deploy():
         selected = ["search"] if worker else sorted(manifest["changed"])
     else:
         selected = selection_for_host(manifest, old, worker)
+    if os.environ.get("IMAGE_DEPLOY_WEB_PAIR") == "1":
+        return deploy_web_pair(manifest, old, retry)
     active_images = manifest["images"]
     if os.environ.get("IMAGE_RUNTIME_ROLE") == "search-worker":
         if "search" not in active_images:
@@ -452,6 +568,7 @@ if __name__ == "__main__":
             "publish": publish,
             "deploy": locked_deploy,
             "compose": operate,
+            "mobile-image": lambda: print(web_digest(json.loads((STATE / "current.json").read_text()))),
         }[sys.argv[1]]()
     except (
         ValueError,

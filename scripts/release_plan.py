@@ -289,6 +289,12 @@ def release_base(subject, event_base):
 if __name__ == "__main__":
     import sys
 
+    if sys.argv[1] == "private-plan":
+        if plan(os.environ["RELEASE_BASE"]) != {"web"}:
+            raise SystemExit("Private release requires exactly web")
+        print("services=web")
+        raise SystemExit(0)
+
     subject = subprocess.check_output(["git", "log", "-1", "--format=%s"], text=True)
     os.environ["RELEASE_BASE"] = release_base(subject, os.environ.get("RELEASE_BASE", ""))
     notifications_only = "[notifications-only]" in subject

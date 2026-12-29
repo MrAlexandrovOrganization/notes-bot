@@ -6,6 +6,13 @@ permissions:
   contents: read
 jobs:
   package:
+    if: >-
+      !(github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (contains(github.event.head_commit.message, '[private-web-build]') ||
+      (vars.NOTES_PRIVATE_WEB_RELEASE == 'enabled' &&
+      startsWith(github.event.head_commit.message, '[web-only] ') &&
+      !contains(github.event.head_commit.message, '[resources-only]') &&
+      !contains(github.event.head_commit.message, '[notifications-only]'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

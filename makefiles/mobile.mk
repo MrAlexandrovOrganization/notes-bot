@@ -1,4 +1,9 @@
-MOBILE_COMPOSE = $(DOCKER_COMPOSE_BASE) $(COMPOSE_FLAGS) -f compose/compose.mobile.yml
+# Prefer the active web release over a stale .env value. Explicit operator
+# overrides still win and initial installations may use .env before activation.
+MOBILE_COMPOSE = if test -z "$${NOTES_MOBILE_IMAGE:-}" && test -f .images/current.json; then \
+    NOTES_MOBILE_IMAGE=$$(python3 -B scripts/images.py mobile-image) || exit 1; \
+    export NOTES_MOBILE_IMAGE; fi; \
+    $(DOCKER_COMPOSE_BASE) $(COMPOSE_FLAGS) -f compose/compose.mobile.yml
 .PHONY: mobile-config-check mobile-up mobile-status mobile-stop
 mobile-config-check:
 	$(MOBILE_COMPOSE) config --quiet
