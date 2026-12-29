@@ -445,3 +445,78 @@ class ProjectionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TransferCapital(unittest.TestCase):
+    def setUp(self):
+        if __package__:
+            from .projection import include_transfer_capital
+        else:
+            from projection import include_transfer_capital
+        self.apply = include_transfer_capital
+        self.days = [f"2025-01-0{i}" for i in range(1, 7)]
+        self.data = {
+            "balances": [
+                dict(
+                    day=d,
+                    account="A",
+                    product="Счёт",
+                    coverage="missing" if i < 4 else "snapshot",
+                    amount=None if i < 4 else 900,
+                )
+                for i, d in enumerate(self.days)
+            ],
+            "coverage": [
+                dict(
+                    account="A",
+                    start_day=self.days[0],
+                    end_day=self.days[3],
+                    state="missing",
+                    n=0,
+                )
+            ],
+            "broker_cash": [
+                dict(
+                    day=self.days[i],
+                    product=product,
+                    currency="RUB",
+                    kind=kind,
+                    amount=n,
+                )
+                for i, product, kind, n in [
+                    (0, "Брокерский", "Пополнение", 1000),
+                    (2, "ИИС", "Пополнение", 600),
+                    (3, "ИИС", "Расчёты по сделкам", -500),
+                    (4, "ИИС", "Вывод", -100),
+                ]
+            ],
+        }
+        self.transfers = {
+            "a": (self.days[1], 300),
+            "b": (self.days[3], 400),
+            "c": (self.days[4], 200),
+        }
+
+    def test_transfer_dates_without_double_count(self):
+        self.apply(self.data, "A", self.transfers)
+        rows = self.data["balances"]
+        self.assertEqual(
+            [x["amount"] for x in rows if x["account"] == "A"],
+            [None, 300, 300, 700, 900, 900],
+        )
+        self.assertEqual(
+            [x["amount"] for x in rows if x["product"] == "ИИС"], [600, 600, 500, 500]
+        )
+        self.assertEqual(rows[4]["coverage"], "snapshot")
+        self.assertEqual(self.data["coverage"][0]["end_day"], self.days[0])
+        self.assertEqual(self.data["coverage"][1]["end_day"], self.days[3])
+
+    def test_mismatch_rejected(self):
+        del self.transfers["b"]
+        with self.assertRaises(ValueError):
+            self.apply(self.data, "A", self.transfers)
+
+    def test_snapshot_difference_starts_on_snapshot_date(self):
+        self.data["balances"][4]["amount"] = 903
+        self.apply(self.data, "A", self.transfers, snapshot_difference=3)
+        self.assertEqual([x["amount"] for x in self.data["balances"][3:5]], [700, 903])

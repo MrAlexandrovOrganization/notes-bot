@@ -154,9 +154,7 @@ class Dashboards(unittest.TestCase):
                         for q in panel["targets"]:
                             query(render(q["rawSql"]))
                 self.assertEqual(get("Брокер · отчёты по счетам")[0]["Сделки"], 2)
-                self.assertEqual(
-                    get("Брокер · движение денег вне капитала")[0]["Сумма"], 123.45
-                )
+                self.assertEqual(get("Брокер · движение денег")[0]["Сумма"], 123.45)
                 check = get("Т-Банк · контрольные")[0]
                 self.assertIsNone(check["Остаток на экране"])
                 self.assertEqual(check["Расчёт на конец дня"], 120)
@@ -167,8 +165,8 @@ class Dashboards(unittest.TestCase):
                     chart,
                     [
                         {"Сверено": 97000},
-                        {},
-                        {},
+                        {"Смена покрытия": 80000},
+                        {"Смена покрытия": 79000},
                         {"Оценка": 76000},
                     ],
                 ):
