@@ -93,6 +93,7 @@ MONTHLY_TABLE = f"""
 PRODUCTS = f"""
     SELECT bank AS "Банк", account AS "Счёт", product AS "Продукт",
            CASE WHEN {KNOWN} THEN amount / 100.0 END AS "Остаток",
+           CASE WHEN {KNOWN} AND amount > 0 THEN interest / 100.0 END AS "В том числе проценты",
            CASE coverage WHEN 'verified' THEN 'Сверено' WHEN 'estimated' THEN 'Оценка'
                          WHEN 'snapshot' THEN 'Снимок' ELSE 'Нет данных' END AS "Основание",
            to_char(as_of, 'DD.MM.YYYY') AS "На дату"
@@ -397,7 +398,13 @@ def _annual(org_id):
         },
     )
     _panel(
-        dash, (0, 16, 14, 8), "Остатки по счетам", "table", PRODUCTS, money=["Остаток"]
+        dash,
+        (0, 16, 14, 8),
+        "Остатки по счетам",
+        "table",
+        PRODUCTS,
+        "Проценты на положительный остаток уже включены в сумму счёта. Прочерк означает отсутствие разбивки.",
+        money=["Остаток", "В том числе проценты"],
     )
     _panel(
         dash,
