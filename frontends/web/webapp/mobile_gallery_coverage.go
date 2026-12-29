@@ -90,17 +90,22 @@ func (a *App) galleryRetagPhotos(w http.ResponseWriter, r *http.Request) error {
 type galleryClearRequest galleryreview.ClearPhotos
 
 func (req *galleryClearRequest) UnmarshalJSON(data []byte) error {
-	var photos []json.RawMessage
-	if err := decodeMobileObject(data, map[string]any{
-		"request_id": &req.RequestID, "photos": &photos, "action": &req.Action,
+	return decodeGalleryPhotoBatch(data, &req.Photos, map[string]any{
+		"request_id": &req.RequestID, "action": &req.Action,
 		"source_id": &req.SourceID, "confirmed": &req.Confirmed,
 		"add_ids": &req.AddIDs, "remove_ids": &req.RemoveIDs,
-	}); err != nil {
+	})
+}
+
+func decodeGalleryPhotoBatch(data []byte, target *[]galleryreview.PhotoRevision, fields map[string]any) error {
+	var photos []json.RawMessage
+	fields["photos"] = &photos
+	if err := decodeMobileObject(data, fields); err != nil {
 		return err
 	}
-	req.Photos = make([]galleryreview.PhotoRevision, len(photos))
+	*target = make([]galleryreview.PhotoRevision, len(photos))
 	for i, raw := range photos {
-		p := &req.Photos[i]
+		p := &(*target)[i]
 		if err := decodeMobileObject(raw, map[string]any{"id": &p.ID, "revision": &p.Revision}); err != nil {
 			return err
 		}

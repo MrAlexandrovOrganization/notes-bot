@@ -62,6 +62,15 @@ func TestGalleryPhotoAlbumsMobile(t *testing.T) {
 	const upstream = endpoint + "?limit=12&offset=0"
 	check(endpoint, upstream, detail, 200, 200)
 	check(endpoint, upstream, both, 200, 200)
+	withTopics := func(fields string) string { return strings.Replace(detail, `"people":`, fields+`,"people":`, 1) }
+	check(endpoint, upstream, withTopics(`"topic_tags":[],"tag_revision":"`+rev+`"`), 200, 200)
+	for _, bad := range []string{
+		`"topic_tags":[]`, `"tag_revision":"` + rev + `"`,
+		`"topic_tags":[],"tag_revision":"bad"`,
+		`"topic_tags":["А","а"],"tag_revision":"` + rev + `"`,
+	} {
+		check(endpoint, upstream, withTopics(bad), 200, 503)
+	}
 	withEvidence := func(raw, evidence string) string {
 		return strings.Replace(raw, `"people":{`, `"people":{`+evidence+",", 1)
 	}

@@ -9,6 +9,7 @@ import (
 )
 
 type SearchRequest struct {
+	Category  string `json:"category,omitempty"`
 	Query     string `json:"query"`
 	SimilarID string `json:"similar_id"`
 	Limit     int    `json:"limit"`
@@ -23,6 +24,9 @@ type SearchPage struct {
 // headers, an arbitrary image or a query in a URL to the private service.
 func (c *Client) Search(ctx context.Context, req SearchRequest) (SearchPage, error) {
 	req.Query = strings.TrimSpace(req.Query)
+	if req.Category != "" && (req.Query == "" || (req.Category != "people" && req.Category != "places" && req.Category != "tags")) {
+		return SearchPage{}, ErrInvalid
+	}
 	if req.Limit == 0 {
 		req.Limit = 36
 	}
