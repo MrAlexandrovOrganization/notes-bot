@@ -311,7 +311,7 @@ def _annual(org_id):
     for x, title, expr, color, hint in (
         (
             6,
-            "Сумма известных остатков",
+            "Известные остатки",
             "amount",
             BLUE,
             "Включает снимки и оценки. При пропусках сумма неполная.",
@@ -416,10 +416,10 @@ def _annual(org_id):
         ),
         (
             6,
-            "Расходы за вычетом возвратов",
+            "Чистые расходы",
             "CASE WHEN kind IN ('expense','fee') THEN amount WHEN kind='refund' THEN -amount END",
             RED,
-            "Включая комиссии. Возвраты учитываются в день возврата.",
+            "Расходы с комиссиями за вычетом возвратов. Возвраты учитываются в день возврата.",
         ),
         (
             12,
@@ -512,10 +512,45 @@ def _annual(org_id):
     _panel(
         dash,
         (0, 67, 24, 6),
-        "Брокер · только деньги, вне капитала · оценка бумаг неизвестна",
+        "Брокер · обычный счёт, только деньги, вне капитала · оценка бумаг неизвестна",
         "table",
         BROKER,
         "Снимки за выбранный период в исходных валютах. Фильтры банка и счёта не применяются.",
+        defaults={"decimals": 2},
+    )
+    _panel(
+        dash,
+        (0, 73, 24, 8),
+        "Брокер · отчёты по счетам",
+        "table",
+        f"""SELECT product AS "Счёт", period_start::text AS "С", period_end::text AS "По",
+        cash_rows AS "Денежные операции", trades AS "Сделки", positions AS "Строки позиций"
+        FROM finance.broker_reports WHERE period_end >= {START} AND period_start <= {END}
+        ORDER BY period_end DESC, product""",
+        "Количество строк за весь отчётный период, пересекающий выбранные даты. Позиции из разных отчётов могут повторяться.",
+    )
+    _panel(
+        dash,
+        (0, 81, 24, 10),
+        "Брокер · движение денег вне капитала",
+        "table",
+        f"""SELECT day::text AS "Дата", product AS "Счёт", currency AS "Валюта",
+        kind AS "Операция", amount/100.0 AS "Сумма", n AS "Строк"
+        FROM finance.broker_cash WHERE day BETWEEN {START} AND {END}
+        ORDER BY day DESC, product, currency, kind""",
+        "В валюте счёта по дате операции. Если она неизвестна, указана дата исполнения. Пополнения и выводы показаны отдельно от банковских операций. В доходы, расходы и капитал эти суммы не добавляются.",
+        defaults={"decimals": 2},
+    )
+    _panel(
+        dash,
+        (0, 91, 24, 12),
+        "Т-Банк · контрольные значения и расчёт",
+        "table",
+        f"""SELECT day::text AS "Дата", product AS "Продукт", observed/100.0 AS "Остаток на экране",
+        grace/100.0 AS "Льготный платёж", estimate/100.0 AS "Расчёт на конец дня"
+        FROM finance.bank_history WHERE day BETWEEN {START} AND {END}
+        ORDER BY day DESC, product""",
+        "В рублях. Долг показан положительным числом. Льготный платёж относится к расчётному периоду. Оценки по датам операций показаны отдельно от капитала. Пропуски не заполняются.",
         defaults={"decimals": 2},
     )
     return dash

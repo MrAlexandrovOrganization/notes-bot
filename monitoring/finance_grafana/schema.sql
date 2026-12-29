@@ -37,3 +37,17 @@ CREATE TABLE IF NOT EXISTS finance.split_daily (
  CHECK (closing = opening + delta)
 );
 GRANT SELECT ON finance.split_daily TO finance_reader;
+CREATE TABLE IF NOT EXISTS finance.broker_reports (
+ product text, period_start date, period_end date, cash_rows integer, trades integer, positions integer,
+ PRIMARY KEY(product,period_start,period_end)
+);
+CREATE TABLE IF NOT EXISTS finance.broker_cash (
+ day date, product text, currency text, kind text, amount bigint, n integer,
+ PRIMARY KEY(day,product,currency,kind)
+);
+GRANT SELECT ON finance.broker_reports, finance.broker_cash TO finance_reader;
+CREATE TABLE IF NOT EXISTS finance.bank_history (
+ day date, product text, observed bigint, grace bigint, estimate bigint,
+ PRIMARY KEY(day,product), CHECK (coalesce(observed,grace,estimate) IS NOT NULL)
+);
+GRANT SELECT ON finance.bank_history TO finance_reader;

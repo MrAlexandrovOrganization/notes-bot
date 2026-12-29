@@ -71,6 +71,9 @@ TABLES = {
     "split_daily": "day opening closing delta accrued paid",
     "deposit_gaps": "contract_day returned_day n",
     "candidates": "alias suggestion n first_day last_day",
+    "bank_history": "day product observed grace estimate",
+    "broker_reports": "product period_start period_end cash_rows trades positions",
+    "broker_cash": "day product currency kind amount n",
     "broker": "as_of currency balance available history_from history_through",
     "status": "as_of entries pairs groups snapshots",
 }
@@ -213,8 +216,13 @@ def configure(org):
 
 
 def install_boards(org):
-    first = sql("SELECT to_char(min(day),'YYYY-MM-DD') FROM finance.balances")
+    bank_first = sql("SELECT to_char(min(day),'YYYY-MM-DD') FROM finance.balances")
     for board in dashboard.all_boards(org):
+        first = bank_first
+        if board["uid"] == dashboard.YEAR:
+            first = sql(
+                "SELECT to_char(min(d),'YYYY-MM-DD') FROM (SELECT min(day) d FROM finance.balances UNION ALL SELECT min(period_start) FROM finance.broker_reports) dates"
+            )
         if first:
             board["time"]["from"] = first + "T00:00:00+03:00"
         current = api("dashboards/uid/" + board["uid"], org=org, expect=(200, 404))

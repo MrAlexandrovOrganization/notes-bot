@@ -153,6 +153,14 @@ class Dashboards(unittest.TestCase):
                     for panel in dash["panels"]:
                         for q in panel["targets"]:
                             query(render(q["rawSql"]))
+                self.assertEqual(get("Брокер · отчёты по счетам")[0]["Сделки"], 2)
+                self.assertEqual(
+                    get("Брокер · движение денег вне капитала")[0]["Сумма"], 123.45
+                )
+                check = get("Т-Банк · контрольные")[0]
+                self.assertIsNone(check["Остаток на экране"])
+                self.assertEqual(check["Расчёт на конец дня"], 120)
+                self.assertEqual(check["Льготный платёж"], 100)
                 chart = get("Капитал и доступные")
                 self.assertEqual(len(chart), 4)
                 for day, expected in zip(
@@ -173,7 +181,7 @@ class Dashboards(unittest.TestCase):
                     get("Сверенный капитал", bank="А")[0]["Капитал"], 80000
                 )
                 self.assertEqual(
-                    get("Сумма известных", account="Б1")[0]["Сумма"], -4000
+                    get("Известные остатки", account="Б1")[0]["Сумма"], -4000
                 )
                 self.assertEqual(get("Сбережения")[0]["Сумма"], 80000)
                 self.assertEqual(get("Долги")[0]["Сумма"], 4000)
@@ -227,6 +235,12 @@ CREATE TABLE finance.flows(day date, bank text, category text, kind text, amount
 CREATE TABLE finance.edges(day date, src text, dst text, kind text, amount bigint, n int);
 CREATE TABLE finance.quality(day date, state text, n int);
 CREATE TABLE finance.coverage(bank text, account text, start_day date, end_day date, state text, n int);
+CREATE TABLE finance.bank_history(day date, product text, observed bigint, grace bigint, estimate bigint);
+INSERT INTO finance.bank_history VALUES ('2026-01-03','А',NULL,10000,12000);
+CREATE TABLE finance.broker_reports(product text, period_start date, period_end date, cash_rows int, trades int, positions int);
+CREATE TABLE finance.broker_cash(day date, product text, currency text, kind text, amount bigint, n int);
+INSERT INTO finance.broker_reports VALUES ('А','2025-01-01','2026-01-03',1,2,3);
+INSERT INTO finance.broker_cash VALUES ('2026-01-02','А','USD','Ввод',12345,1);
 CREATE TABLE finance.broker(as_of date, currency text, balance bigint, available bigint,
  history_from date, history_through date);
 CREATE TABLE finance.split_daily(day date,opening bigint,closing bigint,delta bigint,accrued bigint,paid bigint);
