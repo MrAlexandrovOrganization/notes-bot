@@ -43,12 +43,13 @@ CAPITAL = (
     DAILY
     + """
     SELECT day::timestamp AT TIME ZONE 'Europe/Moscow' AS "time",
-           CASE WHEN known = total AND NOT prior_gap AND verified THEN subtotal END AS "Сверено",
-           CASE WHEN known = total AND NOT prior_gap AND NOT verified AND NOT estimated
+           CASE WHEN NOT changed AND known = total AND NOT prior_gap AND verified THEN subtotal END AS "Сверено",
+           CASE WHEN NOT changed AND known = total AND NOT prior_gap AND NOT verified AND NOT estimated
                 THEN subtotal END AS "Со снимками",
-           CASE WHEN known = total AND NOT prior_gap AND estimated THEN subtotal END AS "Оценка",
-           CASE WHEN known < total OR prior_gap THEN subtotal END AS "Частичная сумма"
-    FROM daily WHERE NOT changed UNION ALL SELECT day::timestamp AT TIME ZONE 'Europe/Moscow',NULL,NULL,NULL,NULL FROM daily WHERE changed ORDER BY 1
+           CASE WHEN NOT changed AND known = total AND NOT prior_gap AND estimated THEN subtotal END AS "Оценка",
+           CASE WHEN NOT changed AND (known < total OR prior_gap) THEN subtotal END AS "Частичная сумма",
+           CASE WHEN changed THEN subtotal END AS "Смена покрытия"
+    FROM daily ORDER BY day
 """
 )
 COVERAGE = (
@@ -346,8 +347,8 @@ def _annual(org_id):
         "Капитал и доступные остатки",
         "timeseries",
         CAPITAL,
-        "Частичная сумма исключает неизвестные счета. Оценка возможна при полном наборе "
-        "значений, если часть из них вычислена. Снимки не заполняют соседние дни.",
+        "Семейные накопления учтены с дат переводов, ИИС — по чистым взносам без переоценки. "
+        "Частичная сумма исключает неизвестные счета. Красные точки отмечают смену покрытия или разрыв.",
         defaults={
             "unit": RUB,
             "decimals": 2,
@@ -365,6 +366,7 @@ def _annual(org_id):
             "Со снимками": BLUE,
             "Оценка": ORANGE,
             "Частичная сумма": "#A18CD1",
+            "Смена покрытия": RED,
         },
         options={
             "tooltip": {"mode": "multi"},
@@ -532,13 +534,13 @@ def _annual(org_id):
     _panel(
         dash,
         (0, 81, 24, 10),
-        "Брокер · движение денег вне капитала",
+        "Брокер · движение денег",
         "table",
         f"""SELECT day::text AS "Дата", product AS "Счёт", currency AS "Валюта",
         kind AS "Операция", amount/100.0 AS "Сумма", n AS "Строк"
         FROM finance.broker_cash WHERE day BETWEEN {START} AND {END}
         ORDER BY day DESC, product, currency, kind""",
-        "В валюте счёта по дате операции. Если она неизвестна, указана дата исполнения. Пополнения и выводы показаны отдельно от банковских операций. В доходы, расходы и капитал эти суммы не добавляются.",
+        "В валюте счёта по дате операции. Если она неизвестна, указана дата исполнения. В капитал входят только чистые взносы на ИИС. Покупки бумаг, комиссии и расчёты по сделкам повторно не учитываются.",
         defaults={"decimals": 2},
     )
     _panel(

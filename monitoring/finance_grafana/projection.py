@@ -539,3 +539,97 @@ def build(ledger, hints, today):
         dict(day=d, state=s, n=n) for (d, s), n in sorted(quality.items())
     ]
     return result
+
+
+def include_transfer_capital(data, family_account, transfers, *, snapshot_difference=0):
+    """Bridge the first family snapshot and include IIS at net paid-in cost.
+
+    transfers maps unique ledger IDs to (ISO day, signed RUB contribution).
+    Apply once to a fresh projection. Never change movements or cash-flow totals.
+    """
+    days = sorted({row["day"] for row in data["balances"]})
+    family = {
+        row["day"]: row for row in data["balances"] if row["account"] == family_account
+    }
+    anchor = min(day for day, row in family.items() if row["coverage"] == "snapshot")
+    daily = Counter()
+    for day, value in transfers.values():
+        if day not in family or day > anchor:
+            raise ValueError("family transfer outside first snapshot period")
+        daily[day] += value
+    start = min(daily)
+    if sum(daily.values()) + snapshot_difference != family[anchor]["amount"]:
+        raise ValueError("family contributions disagree with snapshot")
+    (gap,) = [
+        r
+        for r in data["coverage"]
+        if r["account"] == family_account and r["start_day"] <= start <= r["end_day"]
+    ]
+    if (
+        gap["state"] != "missing"
+        or gap["n"]
+        or gap["end_day"] != days[days.index(anchor) - 1]
+    ):
+        raise ValueError("family coverage overlap")
+    amount = 0
+    for day in days:
+        if start <= day < anchor:
+            row = family[day]
+            if row["coverage"] != "missing" or row["amount"] is not None:
+                raise ValueError("family balance overlap")
+            if day in daily:
+                amount += daily[day]
+                as_of = day
+            row.update(amount=amount, as_of=as_of, coverage="estimated")
+    bridge = dict(gap, start_day=start, state="estimated")
+    if gap["start_day"] == start:
+        data["coverage"].remove(gap)
+    else:
+        gap["end_day"] = days[days.index(start) - 1]
+    data["coverage"].append(bridge)
+
+    account = "ИИС · чистые взносы"
+    if any(
+        row["account"] == account or row["product"] == "ИИС" for row in data["balances"]
+    ):
+        raise ValueError("IIS already included")
+    funding = Counter()
+    for row in data["broker_cash"]:
+        if row["product"] != "ИИС" or row["kind"] not in ("Пополнение", "Вывод"):
+            continue
+        if row["currency"] != "RUB" or row["day"] not in days:
+            raise ValueError("unsupported IIS funding")
+        funding[row["day"]] += row["amount"]
+    if not funding:
+        return
+    first = min(funding)
+    amount = 0
+    for day in days[days.index(first) :]:
+        if day in funding:
+            amount += funding[day]
+            as_of = day
+        if amount < 0:
+            raise ValueError("IIS needs a valuation after withdrawals")
+        data["balances"].append(
+            dict(
+                day=day,
+                bank="Т-Банк",
+                account=account,
+                product="ИИС",
+                amount=amount,
+                principal=None,
+                interest=None,
+                coverage="estimated",
+                as_of=as_of,
+            )
+        )
+    data["coverage"].append(
+        dict(
+            bank="Т-Банк",
+            account=account,
+            start_day=first,
+            end_day=days[-1],
+            state="estimated",
+            n=0,
+        )
+    )
