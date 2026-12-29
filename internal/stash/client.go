@@ -1,4 +1,4 @@
-// Package stash reads the existing private Stash HTTP API used by stash-bot.
+// Package stash uses the existing private Stash HTTP API used by stash-bot.
 // It never stores originals, credentials or search results.
 package stash
 
@@ -101,7 +101,7 @@ func validID(s string) bool {
 	return err == nil && id.String() == s
 }
 
-// Match stash-bot's parseSearchQuery. Filtering and ranking happen in Stash
+// Extend stash-bot's parseSearchQuery with quoted tag labels. Filtering and ranking happen in Stash
 // before pagination, including when a text search falls back to /similar.
 func (s Search) params() (url.Values, error) {
 	if len(s.Query) > 2000 || s.Offset < 0 || s.Offset > 1000000 || s.Limit < 1 || s.Limit > 100 {
@@ -118,19 +118,9 @@ func (s Search) params() (url.Values, error) {
 	if s.ItemID != "" || (s.Mode != "search" && s.Mode != "similar") {
 		return nil, ErrInvalid
 	}
-	var text, include, exclude []string
-	for _, word := range strings.Fields(s.Query) {
-		if tag, ok := strings.CutPrefix(word, "-#"); ok {
-			if tag != "" {
-				exclude = append(exclude, tag)
-			}
-		} else if tag, ok := strings.CutPrefix(word, "#"); ok {
-			if tag != "" {
-				include = append(include, tag)
-			}
-		} else {
-			text = append(text, word)
-		}
+	text, include, exclude, err := splitSearch(s.Query)
+	if err != nil {
+		return nil, err
 	}
 	if len(include) > 50 || len(exclude) > 50 || s.Mode == "similar" && (len(text) == 0 || s.Offset != 0) {
 		return nil, ErrInvalid

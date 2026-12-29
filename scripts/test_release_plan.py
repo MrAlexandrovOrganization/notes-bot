@@ -107,6 +107,24 @@ class PlanTests(unittest.TestCase):
         owners["internal/apkg"].add("core")
         self.assertEqual(planner.affected(paths, owners), planner.SERVICES)
 
+    def test_stash_and_gallery_require_exclusive_web_ownership(self):
+        paths = [
+            "internal/stash/tags.go",
+            "internal/galleryreview/topics.go",
+            "frontends/web/webapp/mobile_stash_tags.go",
+            "scripts/release_plan.py",
+            "scripts/test_release_plan.py",
+        ]
+        owners = {"internal/galleryreview": {"web"}, "frontends/web/webapp": {"web"}}
+        for consumers in (None, {"search"}, {"web", "search"}, {"core", "web"}, {"web"}):
+            if consumers is not None:
+                owners["internal/stash"] = consumers
+            expected = {"web"} if consumers == {"web"} else planner.SERVICES
+            self.assertEqual(planner.affected(paths, owners), expected)
+        for path in ("internal/stash/schema.go", "internal/stash/query.sql",
+                     "internal/stash/subdir/request.go", "internal/stash/generated.go"):
+            self.assertEqual(planner.affected(paths + [path], owners), planner.SERVICES)
+
     def test_web_only_never_falls_back_to_full_build(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(
             planner, "Path", return_value=Path(tmp) / "selection.json"

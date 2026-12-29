@@ -32,9 +32,9 @@ func TestStashMobileAccess(t *testing.T) {
 	require.NoError(t, json.Unmarshal(login.Body.Bytes(), &session))
 	token := session["token"]
 	web := a.signSession(newSessionID(), time.Now().Add(time.Hour))
-	for _, path := range []string{"timeline", "search", "image", stashID + "/file", stashID + "/preview"} {
+	for _, path := range []string{"timeline", "search", "image", "tags", "tags/update", stashID + "/file", stashID + "/preview"} {
 		method := "POST"
-		if strings.Contains(path, "/") {
+		if path == "tags" || strings.HasPrefix(path, stashID+"/") {
 			method = "GET"
 		}
 		for _, bad := range []string{"", web} {

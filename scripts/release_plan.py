@@ -47,7 +47,7 @@ def affected(paths, owners, *, notifications_only=False):
         if path == "README.md" or (path.startswith("docs/") and path.endswith(".md")):
             continue
         if re.fullmatch(
-            r"internal/(?:learning|apkg)/[\w-]+\.go|"
+            r"internal/(?:learning|apkg|stash)/[\w-]+\.go|"
             r"internal/apkg/testdata/(?:[\w-]+\.apkg|compatibility\.(?:json|md)|generate_compatibility\.py)",
             path,
         ):
