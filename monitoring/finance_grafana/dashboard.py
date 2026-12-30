@@ -423,9 +423,9 @@ def _annual(org_id):
         (
             6,
             "Чистые расходы",
-            f"CASE WHEN kind IN ('expense','fee') THEN amount WHEN kind='refund' AND NOT ({monthly.UNMATCHED}) THEN -amount END",
+            "CASE WHEN kind IN ('expense','fee') THEN amount WHEN kind='refund' THEN -amount END",
             RED,
-            "Расходы с комиссиями за вычетом привязанных возвратов. Они учитываются в день возврата.",
+            "Расходы с комиссиями за вычетом всех возвратов. Они учитываются в день возврата.",
         ),
         (
             12,

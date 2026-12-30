@@ -146,9 +146,10 @@ def verify_monthly(uid):
           AND ({income_sum})=i."Доход без возвратов"
           AND ({expense_sum})=e."Чистые расходы"
           AND 100*i."Доход без возвратов"=coalesce(earned,0)
-          AND 100*e."Чистые расходы"=coalesce(spent-refunds,0)
+          AND 100*e."Чистые расходы"=coalesce(spent-refunds-pending,0)
+          AND 100*e."{groups.PENDING}"=-coalesce(pending,0)
           AND 100*coalesce(e."{groups.UNKNOWN}",0)=coalesce(unclear,0)
-          AND 100*(i."Доход без возвратов"-e."Чистые расходы")=coalesce(net,0)-coalesce(pending,0) AS ok
+          AND 100*(i."Доход без возвратов"-e."Чистые расходы")=coalesce(net,0) AS ok
         FROM i FULL JOIN e USING(time)
         FULL JOIN raw ON raw.m=to_char(i.time AT TIME ZONE 'Europe/Moscow','YYYY-MM')
       )

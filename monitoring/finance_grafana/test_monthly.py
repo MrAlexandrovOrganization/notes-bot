@@ -102,11 +102,13 @@ class Monthly(unittest.TestCase):
         self.assertEqual(inc[0]["Доход без возвратов"], 110)
         self.assertEqual(inc[0]["Зарплата"] + inc[0]["Проценты"], 110)
         self.assertEqual(inc[0][d.monthly.UNKNOWN], 7)
-        self.assertEqual([x["Чистые расходы"] for x in out], [30, 62, -30, 99, 125])
+        self.assertEqual([x["Чистые расходы"] for x in out], [-870, 62, -30, 99, 125])
         self.assertEqual(out[0]["Продукты"], 30)
+        self.assertEqual(out[0][d.monthly.PENDING], -900)
+        self.assertEqual(out[0]["Без детализации"], 0)
         self.assertEqual(out[1]["Прочее"], 57)
         self.assertEqual(out[1]["Подписки"], 2)
-        self.assertAlmostEqual(out[0][d.monthly.AVERAGE], 62 / 3, places=2)
+        self.assertAlmostEqual(out[0][d.monthly.AVERAGE], -838 / 3, places=2)
         self.assertEqual(out[1]["Комиссии"], 3)
         self.assertEqual(
             [x[d.monthly.AVERAGE] for x in out],

@@ -29,7 +29,9 @@ INCOME = [
     ("Подарки", "#E6AE50", ("Подарки полученные",)),
     ("Прочие доходы", "#76BDD2", ()),
 ]
+PENDING = "Без привязки · вычтено из итога"
 EXPENSE = [
+    (PENDING, "#A3AEBF", ()),
     ("Жильё", "#547FCD", ("Аренда жилья", "ЖКХ", "Дом и ЖКХ", "Ремонт и мебель")),
     ("Продукты", "#40B394", ("Продукты", "Магазины продуктов")),
     (
@@ -100,9 +102,7 @@ def statement(d, income, filtered, intervals):
             )
     fallback = groups[-1][0]
     amounts = (
-        "amount"
-        if income
-        else f"CASE WHEN {UNMATCHED} THEN 0 WHEN kind='refund' THEN -amount ELSE amount END"
+        "amount" if income else "CASE WHEN kind='refund' THEN -amount ELSE amount END"
     )
     kinds = "'income'" if income else "'expense','fee','refund'"
     total = "Доход без возвратов" if income else "Чистые расходы"
@@ -140,8 +140,7 @@ def statement(d, income, filtered, intervals):
     ), categorized AS (
       SELECT date_trunc('month',day)::date AS month,
         CASE WHEN kind='fee' THEN 'Комиссии'
-             WHEN kind='refund' AND category IN ('Возврат','Возвраты','Покрытие общих расходов','Компенсация общих расходов')
-               THEN 'Без детализации'
+             WHEN {UNMATCHED} THEN '{PENDING}'
              {" ".join(branches)} ELSE '{fallback}' END AS bucket,
         CASE WHEN kind IN ({kinds}) THEN {amounts} ELSE 0 END AS net,
         CASE WHEN kind='uncertain' THEN amount ELSE 0 END AS unclear
@@ -172,7 +171,7 @@ def add(d, dash, y, ids, *, filtered=False, mobile=False):
             "Точка показывает доход без возвратов. Возвраты и возмещения показаны отдельно ниже."
             if income
             else "Точка показывает расходы с комиссиями за вычетом возвратов. Возврат уменьшает свою категорию в день поступления. "
-            "Возмещения без привязки к расходу вынесены отдельно. Они влияют только на движение денег. "
+            "Возмещения без привязки к расходу вынесены отдельно. Они вычтены один раз только из общего итога и показаны в подсказке со знаком минус. "
             "Пунктир показывает среднее за целые месяцы выписок в выбранном периоде."
         )
         height = (12 if mobile else 11) + offset * 2
@@ -240,6 +239,18 @@ def add(d, dash, y, ids, *, filtered=False, mobile=False):
             )
         )
         if not income:
+            override(
+                d._override(
+                    PENDING,
+                    **{
+                        "custom.hideFrom": {
+                            "viz": True,
+                            "legend": True,
+                            "tooltip": False,
+                        }
+                    },
+                )
+            )
             override(
                 d._override(
                     AVERAGE,
@@ -348,7 +359,7 @@ def details(d, filtered):
             category AS "Категория", sum(amount)/100.0 AS "Сумма",sum(n) AS "Операций"
           FROM finance.flows WHERE {period} AND kind='refund'
           GROUP BY 1,2,3 ORDER BY 1 DESC,4 DESC""",
-            "В доходы не входят. Привязанные возвраты уменьшают расход один раз. Остальные показаны до уточнения. Возврат своего капитала и долга смотрите в движениях между счетами и финансировании.",
+            "В доходы не входят. Привязанные возвраты уменьшают расход один раз. Остальные уменьшают только общий итог расходов. Возврат своего капитала и долга смотрите в движениях между счетами и финансировании.",
         ),
         (
             82,
