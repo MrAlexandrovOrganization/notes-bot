@@ -423,9 +423,9 @@ def _annual(org_id):
         (
             6,
             "Чистые расходы",
-            "CASE WHEN kind IN ('expense','fee') THEN amount WHEN kind='refund' THEN -amount END",
+            f"CASE WHEN kind IN ('expense','fee') THEN amount WHEN kind='refund' AND NOT ({monthly.UNMATCHED}) THEN -amount END",
             RED,
-            "Расходы с комиссиями за вычетом возвратов. Возвраты учитываются в день возврата.",
+            "Расходы с комиссиями за вычетом привязанных возвратов. Они учитываются в день возврата.",
         ),
         (
             12,
@@ -546,7 +546,7 @@ def _annual(org_id):
     for item in dash["panels"]:
         if item["id"] >= 15:
             item["id"] += 1
-            item["gridPos"]["y"] += 28
+            item["gridPos"]["y"] += 58
     monthly.add(sys.modules[__name__], dash, 28, (15, 30, 31), filtered=True)
     dash["panels"].sort(key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
     return dash

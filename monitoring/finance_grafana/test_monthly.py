@@ -35,7 +35,7 @@ class Monthly(unittest.TestCase):
                 self.assertIn("Уточнить · оборот", sql)
                 self.assertIn("Неполный период", sql)
                 self.assertIn("false", sql)
-            self.assertIn("Возврат, не доход", bars[0]["targets"][0]["rawSql"])
+            self.assertNotIn("Возврат, не доход", bars[0]["targets"][0]["rawSql"])
 
     @unittest.skipUnless(
         os.name == "posix"
@@ -53,6 +53,7 @@ class Monthly(unittest.TestCase):
           ('2024-01-03','А','Проценты','income',1000,1),
           ('2024-01-03','А','Продукты','expense',5000,1),
           ('2024-01-04','А','Продукты','refund',2000,1),
+          ('2024-01-04','А','Возвраты','refund',90000,1),
           ('2024-01-04','А','Возврат вклада без выписки','own',500000,1),
           ('2024-01-04','А','Перевод','uncertain',700,1),
           ('2024-01-04','Б','Зарплата','income',3000,1),
@@ -99,9 +100,7 @@ class Monthly(unittest.TestCase):
         self.assertEqual(stats["Не разобрано"], 1)
         self.assertEqual(stats["Их оборот"], 7)
         self.assertEqual(inc[0]["Доход без возвратов"], 110)
-        self.assertEqual(
-            inc[0]["Зарплата"] + inc[0]["Проценты"] + inc[0][d.monthly.REFUND], 130
-        )
+        self.assertEqual(inc[0]["Зарплата"] + inc[0]["Проценты"], 110)
         self.assertEqual(inc[0][d.monthly.UNKNOWN], 7)
         self.assertEqual([x["Чистые расходы"] for x in out], [30, 62, -30, 99, 125])
         self.assertEqual(out[0]["Продукты"], 30)

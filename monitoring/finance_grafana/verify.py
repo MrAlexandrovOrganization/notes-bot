@@ -132,7 +132,8 @@ def verify_monthly(uid):
       WITH i AS ({income}), e AS ({expense}), raw AS (
         SELECT to_char(day,'YYYY-MM') AS m,
           sum(CASE WHEN kind='income' THEN amount ELSE 0 END) AS earned,
-          sum(CASE WHEN kind='refund' THEN amount ELSE 0 END) AS refunds,
+          sum(CASE WHEN kind='refund' AND NOT ({groups.UNMATCHED}) THEN amount ELSE 0 END) AS refunds,
+          sum(CASE WHEN {groups.UNMATCHED} THEN amount ELSE 0 END) AS pending,
           sum(CASE WHEN kind IN ('expense','fee') THEN amount ELSE 0 END) AS spent,
           sum(CASE WHEN kind='uncertain' THEN amount ELSE 0 END) AS unclear,
           sum({dashboard.NET}) AS net
@@ -145,10 +146,9 @@ def verify_monthly(uid):
           AND ({income_sum})=i."Доход без возвратов"
           AND ({expense_sum})=e."Чистые расходы"
           AND 100*i."Доход без возвратов"=coalesce(earned,0)
-          AND 100*coalesce(i."{groups.REFUND}",0)=coalesce(refunds,0)
           AND 100*e."Чистые расходы"=coalesce(spent-refunds,0)
           AND 100*coalesce(e."{groups.UNKNOWN}",0)=coalesce(unclear,0)
-          AND 100*(i."Доход без возвратов"-e."Чистые расходы")=coalesce(net,0) AS ok
+          AND 100*(i."Доход без возвратов"-e."Чистые расходы")=coalesce(net,0)-coalesce(pending,0) AS ok
         FROM i FULL JOIN e USING(time)
         FULL JOIN raw ON raw.m=to_char(i.time AT TIME ZONE 'Europe/Moscow','YYYY-MM')
       )
