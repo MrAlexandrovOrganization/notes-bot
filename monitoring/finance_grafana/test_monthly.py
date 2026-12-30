@@ -47,6 +47,7 @@ class Monthly(unittest.TestCase):
         sql = (
             SCHEMA
             + """
+        INSERT INTO finance.coverage VALUES ('А','А1','2024-01-01','2024-05-18','verified',5);
         INSERT INTO finance.status(as_of) VALUES ('2024-05-18');
         INSERT INTO finance.flows VALUES
           ('2024-01-03','А','Зарплата','income',10000,1),
@@ -102,6 +103,7 @@ class Monthly(unittest.TestCase):
         self.assertEqual(inc[0]["Доход без возвратов"], 110)
         self.assertEqual(inc[0]["Зарплата"] + inc[0]["Проценты"], 110)
         self.assertEqual(inc[0][d.monthly.UNKNOWN], 7)
+        self.assertAlmostEqual(inc[0][d.monthly.AVERAGE], 110 / 3, places=2)
         self.assertEqual([x["Чистые расходы"] for x in out], [-870, 62, -30, 99, 125])
         self.assertEqual(out[0]["Продукты"], 30)
         self.assertEqual(out[0][d.monthly.PENDING], -900)

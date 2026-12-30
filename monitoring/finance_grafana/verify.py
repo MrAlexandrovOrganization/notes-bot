@@ -113,7 +113,7 @@ print("people", len(people[0]), "operations", sum(people[5]))
 trend = columns(overview.TREND)
 require(len(set(trend[0])) == len(trend[0]), "duplicate dates")
 require(
-    all(sum(v is not None for v in day) <= 1 for day in zip(*trend[1:])), "coverage"
+    all(sum(v is not None for v in day) <= 1 for day in zip(*trend[1:-1])), "coverage"
 )
 
 

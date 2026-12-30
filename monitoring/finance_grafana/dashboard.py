@@ -4,6 +4,11 @@ import sys
 from textwrap import dedent
 
 if __package__:
+    from . import capital
+else:
+    import capital
+
+if __package__:
     from . import monthly
 else:
     import monthly
@@ -54,8 +59,12 @@ CAPITAL = (
                 THEN subtotal END AS "Со снимками",
            CASE WHEN NOT changed AND known = total AND NOT prior_gap AND estimated THEN subtotal END AS "Оценка",
            CASE WHEN NOT changed AND (known < total OR prior_gap) THEN subtotal END AS "Частичная сумма",
-           CASE WHEN changed THEN subtotal END AS "Смена покрытия"
-    FROM daily ORDER BY day
+           CASE WHEN changed THEN subtotal END AS "Смена покрытия", """
+    + capital.SMOOTH
+    + """
+    FROM daily """
+    + capital.WINDOW
+    + """ ORDER BY day
 """
 )
 COVERAGE = (
@@ -346,7 +355,7 @@ def _annual(org_id):
         "timeseries",
         CAPITAL,
         "Семейные накопления учтены с дат переводов, ИИС — по чистым взносам без переоценки. "
-        "Частичная сумма исключает неизвестные счета. Красные точки отмечают смену покрытия или разрыв.",
+        "Частичная сумма исключает неизвестные счета. Среднее за 7 дней прерывается при разрыве или смене состава. Красные точки отмечают смену покрытия или разрыв.",
         defaults={
             "unit": RUB,
             "decimals": 2,
@@ -364,6 +373,7 @@ def _annual(org_id):
             "Со снимками": BLUE,
             "Оценка": ORANGE,
             "Частичная сумма": "#A18CD1",
+            "7 дней · известная часть": "#00B8D9",
             "Смена покрытия": RED,
         },
         options={
@@ -546,8 +556,10 @@ def _annual(org_id):
     for item in dash["panels"]:
         if item["id"] >= 15:
             item["id"] += 1
-            item["gridPos"]["y"] += 58
-    monthly.add(sys.modules[__name__], dash, 28, (15, 30, 31), filtered=True)
+    bottom = monthly.add(sys.modules[__name__], dash, 28, (15, 30, 31), filtered=True)
+    for item in dash["panels"]:
+        if 16 <= item["id"] <= 29:
+            item["gridPos"]["y"] += bottom - 28
     dash["panels"].sort(key=lambda p: (p["gridPos"]["y"], p["gridPos"]["x"]))
     return dash
 

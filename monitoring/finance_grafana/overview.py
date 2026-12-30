@@ -1,6 +1,11 @@
 """Private finance overview for desktop and phone, using the same redacted projection."""
 
 if __package__:
+    from . import capital
+else:
+    import capital
+
+if __package__:
     from . import dashboard as d
 else:
     import dashboard as d
@@ -75,8 +80,13 @@ TREND = (
     SELECT {TIME}, CASE WHEN NOT changed THEN observed END AS "Сверка и снимки",
            CASE WHEN NOT changed THEN calculated END AS "Расчёт",
            CASE WHEN NOT changed THEN partial END AS "Частичная сумма",
-           CASE WHEN changed THEN subtotal END AS "Смена покрытия"
-    FROM series WHERE {PERIOD} ORDER BY day
+           CASE WHEN changed THEN subtotal END AS "Смена покрытия", """
+    + capital.SMOOTH
+    + """
+    FROM series WHERE """
+    + PERIOD
+    + capital.WINDOW
+    + """ ORDER BY day
 """
 )
 PARTS = (
@@ -450,10 +460,11 @@ def _board(org_id, mobile):
             "Сверка и снимки": d.BLUE,
             "Расчёт": d.ORANGE,
             "Частичная сумма": PURPLE,
+            "7 дней · известная часть": "#00B8D9",
             "Смена покрытия": d.RED,
         },
         "Расчёт означает, что по части счетов остатки восстановлены. "
-        "Красная точка отмечает изменение покрытия или свой перевод без встречной операции. Это не прирост капитала.",
+        "Среднее за 7 дней прерывается при разрыве или смене состава. Красная точка отмечает изменение покрытия или свой перевод без встречной операции. Это не прирост капитала.",
     )
     dash["panels"][-1]["fieldConfig"]["overrides"].append(
         d._override(
@@ -680,6 +691,11 @@ def _board(org_id, mobile):
         for key in [
             1,
             5,
+            91,
+            92,
+            93,
+            94,
+            95,
             26,
             27,
             28,

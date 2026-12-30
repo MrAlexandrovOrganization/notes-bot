@@ -4,6 +4,11 @@ from datetime import date
 import json
 from pathlib import Path
 
+if __package__:
+    from . import capital
+else:
+    import capital
+
 
 def coverage():
     """Only explicit statement coverage qualifies, never infer it from balances."""
@@ -118,12 +123,10 @@ def statement(d, income, filtered, intervals):
         )
         or "false"
     )
-    avg = (
-        ""
-        if income
-        else f""",
+    avg = f""",
         CASE WHEN complete THEN round(avg(total) FILTER (WHERE complete) OVER (),2) END AS "{AVERAGE}" """
-    )
+    if filtered:
+        covered = f"({covered}) AND ('Все' IN (${{bank:sqlstring}}) OR EXISTS (SELECT 1 FROM finance.coverage c WHERE {d.BANK} AND c.state NOT IN ('missing','closed') AND c.start_day<=m AND c.end_day>=finish))"
     # Midpoint of the visible part keeps clipped months inside the selected range.
     return f"""
     WITH months AS (
@@ -163,6 +166,15 @@ def statement(d, income, filtered, intervals):
 
 def add(d, dash, y, ids, *, filtered=False, mobile=False):
     intervals = coverage()
+    y = capital.add(
+        d,
+        dash,
+        y,
+        filtered,
+        mobile,
+        statement(d, True, filtered, intervals),
+        statement(d, False, filtered, intervals),
+    )
     for offset, income in enumerate((True, False)):
         groups = INCOME if income else EXPENSE
         colors = {name: color for name, color, _ in groups}
@@ -182,7 +194,7 @@ def add(d, dash, y, ids, *, filtered=False, mobile=False):
             "timeseries",
             statement(d, income, filtered, intervals),
             description
-            + " Оранжевые точки отмечают границу выбора, текущий месяц или месяц без полного периода выписок. "
+            + " Полные месяцы по основным выпискам. Внешние счета могут быть неполны. Пунктир — среднее за полные месяцы. Оранжевые точки отмечают границу выбора, текущий месяц или месяц без полного периода выписок. "
             "Они не зависят от заполнения категорий или сверки переводов. "
             "Оборот на уточнении виден в подсказке и исключён из итогов. Переводы себе исключены.",
             colors=colors,
@@ -251,21 +263,21 @@ def add(d, dash, y, ids, *, filtered=False, mobile=False):
                     },
                 )
             )
-            override(
-                d._override(
-                    AVERAGE,
-                    **{
-                        "custom.drawStyle": "line",
-                        "custom.lineWidth": 2,
-                        "custom.fillOpacity": 0,
-                        "custom.stacking": {"mode": "none", "group": "C"},
-                        "custom.showPoints": "always",
-                        "custom.pointSize": 4,
-                        "custom.lineStyle": {"fill": "dash", "dash": [6, 4]},
-                        "color": {"mode": "fixed", "fixedColor": "text"},
-                    },
-                )
+        override(
+            d._override(
+                AVERAGE,
+                **{
+                    "custom.drawStyle": "line",
+                    "custom.lineWidth": 2,
+                    "custom.fillOpacity": 0,
+                    "custom.stacking": {"mode": "none", "group": "C"},
+                    "custom.showPoints": "always",
+                    "custom.pointSize": 4,
+                    "custom.lineStyle": {"fill": "dash", "dash": [6, 4]},
+                    "color": {"mode": "fixed", "fixedColor": "text"},
+                },
             )
+        )
         y += height
     height = 7 if mobile else 4
     d._panel(
