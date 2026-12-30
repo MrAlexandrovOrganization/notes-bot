@@ -63,11 +63,21 @@ class Capital(unittest.TestCase):
           ('Проценты','income',1000),('Вклад','own',200000),('Еда','expense',3000)) t(c,k,v);
         """
         )
-        for query in [panels[95], panels[94], panels[5], empty]:
+        with patch.object(
+            capital,
+            "terms",
+            return_value="SELECT 'x'::text account, 12.5::numeric rate, DATE '2025-11-30' stamp,NULL::date maturity",
+        ):
+            rates = capital.rates(d, "true")
+        for query in [rates, panels[95], panels[94], panels[5], empty]:
             sql += (
                 f"SELECT coalesce(jsonb_agg(t),'null'::jsonb) FROM ({render(query)}) t;"
             )
-        forecast, pay, trend, missing = map(json.loads, _postgres(sql).splitlines())
+        rates_result, forecast, pay, trend, missing = map(
+            json.loads, _postgres(sql).splitlines()
+        )
+        self.assertEqual(rates_result[-1]["Годовых, %"], 12.5)
+        self.assertEqual(rates_result[-1]["Подтверждено"], 1000)
         self.assertEqual(forecast[1]["Через год"], 1960)
         self.assertEqual(pay[0]["Доход / мес."], 160)
         self.assertEqual(pay[0]["Зарплата / мес."], 100)
