@@ -2,6 +2,7 @@
 
 from datetime import date
 import json
+import re
 from pathlib import Path
 
 if __package__:
@@ -21,6 +22,20 @@ def coverage():
         if last < first:
             raise ValueError("Invalid statement interval")
         result.append((first, last))
+    return result
+
+
+def bank_coverage():
+    """Statement windows are independent of daily balance availability."""
+    path = Path(__file__).with_name("bank_flow_coverage.json")
+    if not path.exists():
+        return ()
+    result = []
+    for bank, start, end in json.loads(path.read_text(encoding="utf-8")):
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+        if last < first or not re.fullmatch(r"[а-яА-ЯёЁa-zA-Z0-9 .-]{1,70}", bank):
+            raise ValueError("Invalid bank statement interval")
+        result.append((bank, first, last))
     return result
 
 
@@ -127,7 +142,16 @@ def statement(d, income, filtered, intervals):
     avg = f""",
         CASE WHEN complete THEN round(avg(total) FILTER (WHERE complete) OVER (),2) END AS "{AVERAGE}" """
     if filtered:
-        covered = f"({covered}) AND ('Все' IN (${{bank:sqlstring}}) OR EXISTS (SELECT 1 FROM finance.coverage c WHERE {d.BANK} AND c.state NOT IN ('missing','closed') AND c.start_day<=m AND c.end_day>=finish))"
+        # Grafana expands All to the bank list. A selection with no active
+        # statements must not produce zero-valued synthetic months.
+        choices = (
+            " OR ".join(
+                f"('{bank}' IN (${{bank:sqlstring}}) AND m>=DATE '{start}' AND finish<=DATE '{end}')"
+                for bank, start, end in bank_coverage()
+            )
+            or "false"
+        )
+        covered = f"({covered}) AND ('Все' IN (${{bank:sqlstring}}) OR {choices})"
     # Midpoint of the visible part keeps clipped months inside the selected range.
     return f"""
     WITH months AS (

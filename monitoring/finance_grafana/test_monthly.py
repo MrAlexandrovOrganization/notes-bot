@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import unittest
+from unittest.mock import patch
 from datetime import date, datetime
 
 if __package__:
@@ -47,7 +48,7 @@ class Monthly(unittest.TestCase):
         sql = (
             SCHEMA
             + """
-        INSERT INTO finance.coverage VALUES ('А','А1','2024-01-01','2024-05-18','verified',5);
+        INSERT INTO finance.coverage VALUES ('А','А1','2024-01-01','2024-05-18','missing',5);
         INSERT INTO finance.status(as_of) VALUES ('2024-05-18');
         INSERT INTO finance.flows VALUES
           ('2024-01-03','А','Зарплата','income',10000,1),
@@ -76,7 +77,12 @@ class Monthly(unittest.TestCase):
             (False, "01-01", "05-31"),
             (False, "01-02", "02-15"),
         ]:
-            stmt = d.monthly.statement(d, income, True, intervals)
+            with patch.object(
+                d.monthly,
+                "bank_coverage",
+                return_value=[("А", date(2024, 1, 1), date(2024, 5, 18))],
+            ):
+                stmt = d.monthly.statement(d, income, True, intervals)
             for key, day, clock in [
                 ("from", start, "00:00:00"),
                 ("to", end, "23:59:59"),
